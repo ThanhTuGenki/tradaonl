@@ -6,7 +6,7 @@ import { listProjects } from "./project.mjs";
 import { printable } from "./text.mjs";
 
 export const AGENT_MARKER = "<!-- hub:agent -->";
-const FIELDS = "number,state,headRefOid,statusCheckRollup,mergeable,mergeStateStatus,author,reviews,comments";
+const FIELDS = "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,title,statusCheckRollup,mergeable,mergeStateStatus,author,reviews,comments";
 const BAD_CONCLUSIONS = ["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR"];
 const OK_CONCLUSIONS = ["SUCCESS", "NEUTRAL", "SKIPPED"];
 const NOT_MERGEABLE_STATES = ["BLOCKED", "DIRTY", "BEHIND", "UNKNOWN"];
@@ -40,20 +40,38 @@ export function factsOf(view) {
   return {
     state: view.state,
     headRefOid: view.headRefOid,
+    headRefName: printable(view.headRefName ?? ""),
+    baseRefName: printable(view.baseRefName ?? ""),
+    isCrossRepository: view.isCrossRepository !== false,
+    title: snippet(view.title),
     checks: checksState(view.statusCheckRollup),
     mergeable: view.mergeable === "MERGEABLE" && !NOT_MERGEABLE_STATES.includes(view.mergeStateStatus),
   };
 }
 
-const CODERABBIT = "coderabbitai[bot]";
+// Why this PR is not the part's own (its branch, the project's base, from this repository), or
+// null. `hub pr` may record any number, so the merge checks it; board/model.js has the same words.
+export function notThePartsPr(view, part, project) {
+  const f = factsOf(view);
+  const n = printable(String(view.number ?? part.pr ?? "?"));
+  if (f.headRefName !== part.branch) return `PR #${n} is from branch ${f.headRefName || "(none)"}, not ${part.branch}`;
+  if (f.baseRefName !== project.base_branch) return `PR #${n} targets ${f.baseRefName || "(none)"}, not ${project.base_branch}`;
+  if (f.isCrossRepository) return `PR #${n} comes from another repository`;
+  return null;
+}
+
+// gh reports the app's login without "[bot]" (GraphQL); the REST form is kept too. The org that owns
+// the app holds the bare login, so no person can sign up with it.
+const CODERABBIT = ["coderabbitai", "coderabbitai[bot]"];
+const isCodeRabbit = (item) => CODERABBIT.includes(item.author?.login);
 const TRUSTED_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
 // Text from anyone else may be an injection attempt: the agent must not act on it unprompted.
-const trusted = (item) => item.author?.login === CODERABBIT || TRUSTED_ASSOCIATIONS.includes(item.authorAssociation);
+const trusted = (item) => TRUSTED_ASSOCIATIONS.includes(item.authorAssociation);
 
 // Text from someone not trusted is left out of the event: the agent must not read it unprompted.
-function event(key, type, item, detail) {
+function event(key, type, item, detail, isTrusted = trusted(item)) {
   const login = printable(item.author?.login ?? "someone");
-  return trusted(item) ? { key, type, trusted: true, login, detail } : { key, type, trusted: false, login };
+  return isTrusted ? { key, type, trusted: true, login, detail } : { key, type, trusted: false, login };
 }
 
 // Merged and closed are keyed by PR, so a later part's merge is not taken for an earlier one's.
@@ -65,18 +83,25 @@ export function eventsOf(view, facts) {
   const events = [];
   if (facts.checks === "failing") events.push({ key: `ci:${facts.headRefOid}`, type: "ci-failed", trusted: true, detail: `checks failed on ${String(facts.headRefOid).slice(0, 7)}` });
   for (const r of view.reviews ?? []) {
+    // CodeRabbit is trusted for its reviews of the current head only. A review of an older commit
+    // is skipped, not held: CodeRabbit reviews each new head, and that review is the one that counts.
+    let ok = trusted(r);
+    if (isCodeRabbit(r)) {
+      if (!r.commit?.oid || r.commit.oid !== facts.headRefOid) continue;
+      ok = true;
+    }
     const who = printable(r.author?.login ?? "reviewer");
-    if (r.state === "CHANGES_REQUESTED") events.push(event(`review:${r.id}`, "changes-requested", r, snippet(r.body) || `${who} requested changes`));
+    if (r.state === "CHANGES_REQUESTED") events.push(event(`review:${r.id}`, "changes-requested", r, snippet(r.body) || `${who} requested changes`, ok));
     // A review that only comments counts when someone trusted wrote something in it (a CodeRabbit summary).
-    else if (r.state === "COMMENTED" && trusted(r) && snippet(r.body)) events.push(event(`review:${r.id}`, "review-comment", r, `${who}: ${snippet(r.body)}`));
+    else if (r.state === "COMMENTED" && ok && snippet(r.body)) events.push(event(`review:${r.id}`, "review-comment", r, `${who}: ${snippet(r.body)}`, ok));
   }
   const prAuthor = view.author?.login;
   for (const c of view.comments ?? []) {
     const login = c.author?.login ?? "";
-    const bot = login === CODERABBIT;
     // The agent marker counts only on a trusted comment: anyone else could paste it to hide a comment.
+    // CodeRabbit's comments are not trusted (a reply can quote anyone), so they are held like others.
     const agent = trusted(c) && (c.body ?? "").includes(AGENT_MARKER);
-    if (bot || (!agent && login !== prAuthor)) {
+    if (!agent && login !== prAuthor) {
       events.push(event(`comment:${c.id}`, "comment", c, `${printable(login)}: ${snippet(c.body)}`));
     }
   }
@@ -175,6 +200,8 @@ export function prepareMerge(project, flow, n, head) {
   } catch (e) {
     refuse(`could not read PR #${p.pr}: ${printable(e.message)}`);
   }
+  const wrong = notThePartsPr({ number: p.pr, ...view }, p, project);
+  if (wrong) refuse(wrong);
   const facts = factsOf(view);
   if (facts.state !== "OPEN") refuse(`PR is ${facts.state}`);
   if (facts.headRefOid !== head) refuse(`head moved (the board showed ${head}, the PR is at ${facts.headRefOid})`);

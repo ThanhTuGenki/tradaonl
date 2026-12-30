@@ -139,7 +139,10 @@ test("with a github project, review leads to pr and merged", { skip }, () => {
   fs.writeFileSync(report, "ok");
   assert.equal(run(["review", "01", "1", "--status", "APPROVED_WITH_NOTES", "--file", report]).code, 0);
   assert.equal(flowJson("01-thing").parts[0].state, "pr");
-  assert.equal(run(["pr", "01", "1", "42"]).code, 0);
+  // No PR to read here (the fixture has none): the number is recorded, and the merge checks it.
+  const gh = path.join(base, "gh.json");
+  fs.writeFileSync(gh, "{}");
+  assert.equal(run(["pr", "01", "1", "42"], { env: { HUB_GH_FIXTURE: gh } }).code, 0);
   assert.equal(flowJson("01-thing").parts[0].pr, 42);
   assert.equal(run(["merged", "01", "1"]).code, 0);
   assert.equal(flowJson("01-thing").status, "done");

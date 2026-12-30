@@ -19,7 +19,7 @@ import { v_flex, h_flex, Popover } from "gpui-base";
 import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checking, props, openOverlay, nextCommand,
   knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
 import { sections, launchRequests, STEP_LABELS } from "./board/model.js";
-import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, shortHead,
+import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, mergeDialog,
   MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge } from "./board/panel.js";
 import * as C from "./controls.js";
 import { sh } from "./sh.js";
@@ -310,15 +310,14 @@ export default class Hub extends View {
     this.pending = { id, token, key: rowKey(row), args, pr: action.pr, project: row.project, flow: row.flow, at: Date.now() };
     ASKING = {
       id, token,
-      title: `Merge PR #${action.pr}?`,
-      detail: `“${row.title}” in ${row.project}, at commit ${shortHead(action.head)}. Hub merges it only if GitHub still has this commit, every check passed and the PR can merge.`,
+      ...mergeDialog(row, action),
     };
     cx.timer.after(MERGE_TTL_MS, (cx) => {
       if (this.pending?.token !== token) return;
       this.dropMerge(token);
       cx.notify();
     });
-    openOverlay({ mod: MOD, kind: "dialog", width: 420, height: 200, props: { confirm: true } });
+    openOverlay({ mod: MOD, kind: "dialog", width: 420, height: 230, props: { confirm: true } });
   }
 
   // An agent (Claude Code) with `task` as its first message: in a space on this computer with a

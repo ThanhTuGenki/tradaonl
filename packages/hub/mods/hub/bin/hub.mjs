@@ -16,7 +16,7 @@ import {
   detectProject, initProject, loadProject, setProjectKey, listProjects,
 } from "../lib/project.mjs";
 import { withLock } from "../lib/fsx.mjs";
-import { prCheck, prepareMerge, executeMerge } from "../lib/github.mjs";
+import { prCheck, prepareMerge, executeMerge, fetchPr, notThePartsPr } from "../lib/github.mjs";
 import { printable } from "../lib/text.mjs";
 import { setup } from "../lib/setup.mjs";
 
@@ -274,6 +274,19 @@ const HANDLERS = {
     need(pos, 3, "pr <flow> <n> <number>");
     const n = num(pos[1], "part number");
     const number = num(pos[2], "PR number");
+    // A wrong number is refused here when the PR can be read; the merge checks it again either way.
+    const project = currentProject(flags);
+    const part = loadFlow(project.name, resolveFlow(project.name, pos[0])).parts.find((x) => x.n === n);
+    if (project.github && part) {
+      let view = null;
+      try {
+        view = fetchPr(project.github, number);
+      } catch (e) {
+        process.stderr.write(`hub: could not read PR #${number} to check its branch (${printable(e.message)}); recorded anyway, the merge checks it\n`);
+      }
+      const wrong = view && notThePartsPr({ number, ...view }, part, project);
+      if (wrong) fail(`PR not recorded: ${wrong}`);
+    }
     change(pos, flags, "pr <flow> <n> <number>", (cur) => F.recordPr(cur, n, number));
   },
   async merged(pos, flags) {

@@ -43,12 +43,23 @@ const loginOf = (e) => {
   return /^([^\s:]+): /.exec(d)?.[1] ?? /^(\S+) requested changes$/.exec(d)?.[1] ?? "someone";
 };
 
+// Why the PR is not the part's own (the same words as `notThePartsPr()` in lib/github.mjs), or null.
+function notThePartsPr(project, f, e) {
+  const p = (f.parts ?? []).find((x) => x.n === e.part);
+  const x = e.facts;
+  if (!p || !x) return null;
+  if (x.headRefName !== p.branch) return `PR #${e.pr} is from branch ${x.headRefName || "(none)"}, not ${p.branch}`;
+  if (x.baseRefName !== project.base_branch) return `PR #${e.pr} targets ${x.baseRefName || "(none)"}, not ${project.base_branch}`;
+  if (x.isCrossRepository !== false) return `PR #${e.pr} comes from another repository`;
+  return null;
+}
+
 // Can the user merge this PR from the board? (`anyChecks`: leave the checks out of it.)
 function ready(project, f, e, anyChecks = false) {
   const p = (f.parts ?? []).find((x) => x.n === e.part);
   const x = e.facts;
   return Boolean(
-    p && p.state === "pr" && p.pr && p.pr === e.pr && x && x.state === "OPEN" && x.mergeable === true &&
+    p && p.state === "pr" && p.pr && p.pr === e.pr && x && x.state === "OPEN" && x.mergeable === true && !notThePartsPr(project, f, e) &&
       (anyChecks || x.checks === "passing" || (x.checks === "none" && project.require_checks === false)),
   );
 }
@@ -60,6 +71,8 @@ function waitingMessage(project, f, entries) {
   for (const e of entries) {
     const x = e.facts;
     if (!x || x.state !== "OPEN") continue;
+    const wrong = notThePartsPr(project, f, e);
+    if (wrong) return wrong;
     if (x.checks === "pending") return "Waiting for CI";
     if (x.checks === "failing") return "Checks failed";
     // Approve & merge held back by require_checks alone: say how to allow it (a terminal only).
@@ -146,7 +159,7 @@ export function sections(status, prCheck) {
         }
         const e = project.auto_merge === true ? entries.find((x) => ready(project, f, x)) : null;
         if (e) {
-          const merge = { type: "approve-merge", part: e.part, pr: e.pr, head: e.facts.headRefOid };
+          const merge = { type: "approve-merge", part: e.part, pr: e.pr, head: e.facts.headRefOid, title: e.facts.title, branch: e.facts.headRefName };
           needs.push(row(project, f, `PR #${e.pr} ready to merge`, actionsOf(project, f, entries, [merge])));
           continue;
         }

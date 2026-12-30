@@ -146,3 +146,15 @@ test("tokens come from crypto.getRandomValues when it is there", async () => {
     if (saved) Object.defineProperty(globalThis, "crypto", saved); else delete globalThis.crypto;
   }
 });
+
+test("the merge dialog names the PR's number, title, head branch and short commit", async () => {
+  const { mergeDialog } = await import("../mods/hub/board/panel.js");
+  const d = mergeDialog({ project: "p", title: "Flow X" }, { pr: 7, head: "abc1234def", title: "Add the thing", branch: "hub/01-x-1" });
+  assert.equal(d.title, "Merge PR #7?");
+  assert.match(d.detail, /“Add the thing” from hub\/01-x-1 at commit abc1234/);
+  assert.match(d.detail, /“Flow X” in p/);
+  const long = mergeDialog({ project: "p", title: "F" }, { pr: 7, head: "a", title: "t".repeat(300), branch: "b" });
+  assert.ok(long.detail.length < 400);
+  const bare = mergeDialog({ project: "p", title: "F" }, { pr: 7, head: "a" });
+  assert.match(bare.detail, /unknown title/);
+});

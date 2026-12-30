@@ -9,7 +9,7 @@ const flow = (o = {}) => ({
   current_part: 1, next_action: "Build part 1", waiting_for: null, dir: "/h/p/flows/01-x", ...o,
 });
 const prFlow = (o = {}) => flow({ phase: "pr", parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "pr", review_rounds: 0 }], ...o });
-const facts = (o = {}) => ({ state: "OPEN", headRefOid: "abc123", checks: "passing", mergeable: true, ...o });
+const facts = (o = {}) => ({ state: "OPEN", headRefOid: "abc123", headRefName: "b", baseRefName: "main", isCrossRepository: false, title: "Add A", checks: "passing", mergeable: true, ...o });
 const entry = (o = {}) => ({ project: "p", flow: "01-x", part: 1, pr: 7, facts: facts(), events: [], ...o });
 const status = (projects) => ({ projects });
 const byKey = (s, k) => s.find((x) => x.key === k).rows;
@@ -74,13 +74,13 @@ test("a ready PR with auto_merge gives an approve-merge row in needs with part, 
   const s = sections(status([proj({ flows: [prFlow()] })]), { flows: [entry()] });
   const row = byKey(s, "needs")[0];
   assert.equal(row.flow, "01-x");
-  assert.deepEqual(row.actions.find((a) => a.type === "approve-merge"), { type: "approve-merge", part: 1, pr: 7, head: "abc123" });
+  assert.deepEqual(row.actions.find((a) => a.type === "approve-merge"), { type: "approve-merge", part: 1, pr: 7, head: "abc123", title: "Add A", branch: "b" });
   assert.equal(byKey(s, "running").length, 0);
 });
 
 test("approve-merge carries the part number, not the PR number", () => {
-  const f = prFlow({ parts: [{ n: 1, title: "A", pr: 5, state: "merged", review_rounds: 0 }, { n: 2, title: "B", pr: 9, state: "pr", review_rounds: 0 }], current_part: 2 });
-  const s = sections(status([proj({ flows: [f] })]), { flows: [entry({ part: 2, pr: 9 })] });
+  const f = prFlow({ parts: [{ n: 1, title: "A", pr: 5, state: "merged", review_rounds: 0 }, { n: 2, title: "B", branch: "b2", pr: 9, state: "pr", review_rounds: 0 }], current_part: 2 });
+  const s = sections(status([proj({ flows: [f] })]), { flows: [entry({ part: 2, pr: 9, facts: facts({ headRefName: "b2" }) })] });
   const a = byKey(s, "needs")[0].actions.find((x) => x.type === "approve-merge");
   assert.equal(a.part, 2);
   assert.equal(a.pr, 9);
@@ -109,6 +109,17 @@ test("not mergeable, failing checks, closed or merged PR is not approve-merge", 
   noMerge({}, { facts: facts({ checks: "failing" }) });
   noMerge({}, { facts: facts({ state: "CLOSED" }) });
   noMerge({}, { facts: facts({ state: "MERGED" }) });
+});
+test("a PR that is not the part's (branch, base, fork) is not approve-merge and says why", () => {
+  for (const [over, why] of [
+    [{ headRefName: "x" }, "PR #7 is from branch x, not b"],
+    [{ baseRefName: "dev" }, "PR #7 targets dev, not main"],
+    [{ isCrossRepository: true }, "PR #7 comes from another repository"],
+  ]) {
+    const s = sections(status([proj({ flows: [prFlow()] })]), { flows: [entry({ facts: facts(over) })] });
+    assert.ok(!s.flatMap((x) => x.rows).some((r) => r.actions.some((a) => a.type === "approve-merge")));
+    assert.equal(byKey(s, "running")[0].message, why);
+  }
 });
 test("a part that is not in state pr is not approve-merge", () => {
   const f = prFlow({ parts: [{ n: 1, title: "A", pr: 7, state: "review", review_rounds: 0 }] });
