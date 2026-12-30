@@ -622,3 +622,51 @@ test("the Agents filter lists every agent by status under a heading, with its sp
   u.groups = new Map();
   assert.equal(text(u.statusRows(t, [])[0]), "No agents");
 });
+
+// The rail: under each space's mark, one portrait per agent (agent-row.js portrait(), 26 px: the
+// 32 px cell holds its ring, its status dot and the turning arc), a click focuses the agent.
+test("rail shows one portrait per agent with its status ring", () => {
+  const drawn = [], ran = [];
+  const element = () => {
+    const props = { children: [] };
+    const el = new Proxy({}, { get: (_, key) => key === "props" ? props : (...a) => {
+      if (key === "when") { if (a[0]) a[1](el); return el; }
+      if (key === "child") props.children.push(a[0]);
+      else props[key] = a[0];
+      return el;
+    } });
+    return el;
+  };
+  const portrait = (_t, a, size) => { drawn.push([a.address, size]); return { portrait: a.address }; };
+  const host = {
+    ...rows, TaskReader, TaskView, portrait, h_flex: element, div: element,
+    nameUnder: ({ more }) => more, STATUS_WORD: { blocked: "Needs you", working: "Working", done: "Done", idle: "Idle" },
+    alias: { label: (text) => `alias of ${text}` }, run: (...args) => ran.push(args), readDetails: () => null,
+  };
+  const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
+  const u = new UnderSpaces();
+  const list = [
+    agent("t1", "a", { status: "blocked", pane: "p1", program: { name: "Claude Code" } }),
+    agent("t2", "a", { status: "working", pane: "p2" }),
+    agent("t3", "a", { status: "idle", pane: "p3" }),
+    agent("t4", "b", { status: "idle", pane: "p4" }),
+  ];
+  u.groups = bySpace(list, []);
+  u.labelOf = (a) => ({ label: `name of ${a.address}`, more: `name of ${a.address}` });
+  u.hidden = false;
+  const cells = u.rail({}, "a");
+  assert.equal(cells.length, 3); // one per agent of the space, none for another space's
+  assert.equal(JSON.stringify(drawn), JSON.stringify([["t1", 26], ["t2", 26], ["t3", 26]]));
+  const inner = (c) => c.props.children[0]; const props = inner(cells[0]).props;
+  assert.equal(JSON.stringify(props.children), JSON.stringify([{ portrait: "t1" }]));
+  assert.equal(props.tooltip, "name of t1 · Needs you");
+  props.on_click();
+  assert.equal(JSON.stringify(ran), JSON.stringify([["pane.focus", { pane: "p1" }]]));
+  // Hidden names alias the name in the tooltip.
+  u.hidden = true;
+  assert.equal(inner(u.rail({}, "a")[0]).props.tooltip, "alias of name of t1 · Needs you");
+  // A space folded in the list keeps what needs you or is done on the rail, and drops the rest.
+  u.folded.add("a");
+  assert.equal(u.rail({}, "a").map((c) => inner(c).props.id).join(), "rail-agent-t1");
+  assert.equal(u.rail({}, "none").length, 0);
+});

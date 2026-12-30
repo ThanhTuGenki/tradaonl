@@ -20,8 +20,8 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, spaces, focused, layoutOptions, machines, exec, appHome, window, agents, shared, setShared } from "herdr";
-import { labelsOf, nameUnder, helperChoices, helpersOf, kidStatus, agentRow, subRow, RANK, twoLined, TWO_LINE, duration } from "./agent-row.js";
+import { panes, spaces, focused, layoutOptions, machines, run, exec, appHome, window, agents, shared, setShared } from "herdr";
+import { labelsOf, nameUnder, helperChoices, helpersOf, kidStatus, agentRow, subRow, RANK, twoLined, TWO_LINE, duration, portrait, STATUS_WORD } from "./agent-row.js";
 import { openAgentMenu } from "./agent-menu.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
@@ -198,6 +198,28 @@ export class UnderSpaces {
       this.idleRow(t, id, pl, idleLine(idle.length, oldest, duration), open),
       ...(open ? idle.flatMap((a) => this.agentRows(t, a, pl)) : []),
     ];
+  }
+
+  // The rail's portraits of space `id`: one 26 px portrait per agent in a cell of the rail's 32 px (its
+  // status dot and arc stay inside it), the status as its ring. A click focuses the agent; the tooltip
+  // says its name (aliased while names are hidden) and its status. A space folded in the list keeps
+  // the agents that need you or are done: a warning survives folding. No name is drawn.
+  rail(t, id) {
+    const folded = this.folded.has(id);
+    return (this.groups?.get(id) ?? [])
+      .filter((a) => !folded || a.status === "blocked" || a.status === "done")
+      .map((a) => {
+        const { label, more } = this.labelOf(a);
+        const name = nameUnder({ label, more }, a) || a.program?.name || "Agent";
+        const shown = this.hidden ? alias.label(name, a.program?.name) : name;
+        // Wrapped as the rail's other cells are (`railCell()` in main.js), so it centers in the rail.
+        return h_flex().flex_none().justify_center().child(
+          h_flex().id(`rail-agent-${a.address}`).flex_none().w(32).h(30).items_center().justify_center()
+            .rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+            .tooltip(`${shown} · ${STATUS_WORD[a.status] ?? STATUS_WORD.idle}`)
+            .on_click(() => run("pane.focus", { pane: a.pane }))
+            .child(portrait(t, a, 26)));
+      });
   }
 
   // "☾ 3 idle · oldest 9d", 22 px as a helper row, 11 px `t.dim`, with the fold's chevron.

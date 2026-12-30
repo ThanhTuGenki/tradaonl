@@ -1039,6 +1039,8 @@ export default class Spaces extends View {
         const ends = last && !below.length;
         const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, depth, first: j === 0, last: ends, closes: ends ? closes : [] };
         out.push({ el: collapsed ? this.compact(r, t) : this.row(r, t, at), reveal: r.w.active });
+        // On the rail, the space's agents as portraits under its mark (agents.js).
+        if (collapsed && this.showAgents) this.agentsUnder.rail(t, r.w.id).forEach((el) => out.push({ el, reveal: false }));
         below.forEach((el, k) => {
           const end = last && k === below.length - 1;
           out.push({ el: this.underRow(el, r.w, { ...at, first: false, last: end, closes: end ? closes : [] }, t, `${r.w.id}-${k}`), reveal: false });
