@@ -31,7 +31,9 @@ function waitingGate(f) {
   if (f.status !== "needs-you") return null;
   if (f.phase !== "spec" && f.phase !== "plan") return null;
   const gate = gateOf(f);
-  return f.approvals?.[gate] ? null : gate;
+  if (f.approvals?.[gate]) return null;
+  // `hub wait` is also the generic question mechanism: only the skill's approval request counts.
+  return String(f.waiting_for ?? "").startsWith(`Approve the ${gate}`) ? gate : null;
 }
 
 const loginOf = (e) => {
@@ -86,6 +88,7 @@ const row = (project, f, message, actions) => ({
   steps: steps(f, Boolean(project.github)),
   partLabel: f.parts?.length ? `Part ${f.current_part}/${f.parts.length}` : "",
   dir: f.dir,
+  itemId: null,
   status: f.status,
   message,
   actions,
@@ -99,6 +102,9 @@ const errorRow = (project, id, error) => ({
   phaseLabel: "",
   steps: [],
   partLabel: "",
+  dir: null,
+  itemId: null,
+  status: null,
   message: `Can't read ${String(error).split(": ")[0]}`,
   actions: [],
 });
@@ -146,7 +152,7 @@ export function sections(status, prCheck) {
     }
     for (const it of project.items ?? []) {
       if (it.done) continue;
-      items.push({ project: project.name, flow: null, itemId: it.id, title: it.text, level: null, phaseLabel: "", steps: [], partLabel: "", message: "", actions: [] });
+      items.push({ project: project.name, flow: null, itemId: it.id, title: it.text, level: null, phaseLabel: "", steps: [], partLabel: "", dir: null, status: null, message: "", actions: [] });
     }
   }
   return [

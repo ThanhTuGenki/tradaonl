@@ -40,9 +40,9 @@ test("needs-you and blocked flows are needs rows with their message", () => {
 });
 
 test("an approval gate waiting gives an approve action carrying the gate", () => {
-  const large = flow({ level: "large", phase: "spec", status: "needs-you", approvals: { spec: null, plan: null }, parts: [], waiting_for: "Spec ready" });
-  const plan = flow({ id: "02-y", level: "large", phase: "plan", status: "needs-you", approvals: { spec: "t", plan: null }, parts: [] });
-  const med = flow({ id: "03-z", phase: "plan", status: "needs-you", approvals: { spec: null, plan: null }, parts: [] });
+  const large = flow({ level: "large", phase: "spec", status: "needs-you", approvals: { spec: null, plan: null }, parts: [], waiting_for: "Approve the spec: /d/spec.md" });
+  const plan = flow({ id: "02-y", level: "large", phase: "plan", status: "needs-you", approvals: { spec: "t", plan: null }, parts: [], waiting_for: "Approve the plan: /d/plan.md" });
+  const med = flow({ id: "03-z", phase: "plan", status: "needs-you", approvals: { spec: null, plan: null }, parts: [], waiting_for: "Approve the plan: /d/plan.md" });
   const s = sections(status([proj({ flows: [large, plan, med] })]), { flows: [] });
   const gates = byKey(s, "needs").map((r) => r.actions.find((a) => a.type === "approve")?.gate);
   assert.deepEqual(gates, ["spec", "plan", "plan"]);
@@ -92,10 +92,11 @@ test("a PR with pending checks stays in running with message Waiting for CI", ()
   assert.equal(byKey(s, "needs").length, 0);
 });
 
-const noMerge = (p, e, row = "running") => {
+const noMerge = (p, e) => {
   const s = sections(status([proj({ flows: [prFlow()], ...p })]), { flows: [entry(e)] });
   assert.ok(!s.flatMap((x) => x.rows).some((r) => r.actions.some((a) => a.type === "approve-merge")));
-  return s;
+  assert.equal(byKey(s, "running").length, 1);
+  assert.equal(byKey(s, "needs").length, 0);
 };
 
 test("checks none with require_checks true is not approve-merge", () => noMerge({}, { facts: facts({ checks: "none" }) }));
@@ -213,4 +214,24 @@ test("launchRequests keeps trusted keys when an untrusted event sits beside them
   const evs = [{ key: "comment:1", type: "comment", trusted: false, detail: "m: x" }, { key: "ci:a", type: "ci-failed", trusted: true, detail: "" }];
   const r = launchRequests({ flows: [entry({ events: evs })] }, status([proj({ flows: [prFlow()] })]));
   assert.equal(r[0].task, "/hub continue 01-x --events ci:a");
+});
+
+test("a plain question in plan phase is a needs row without approve", () => {
+  const f = flow({ phase: "plan", status: "needs-you", approvals: { spec: null, plan: null }, parts: [], waiting_for: "Which database should it use?" });
+  const row = byKey(sections(status([proj({ flows: [f] })]), { flows: [] }), "needs")[0];
+  assert.equal(row.message, "Which database should it use?");
+  assert.ok(!row.actions.some((a) => a.type === "approve"));
+});
+
+test("a stale spec approval request after the spec was approved offers no approve", () => {
+  const f = flow({ level: "large", phase: "spec", status: "needs-you", approvals: { spec: "t", plan: null }, parts: [], waiting_for: "Approve the spec: d/spec.md" });
+  const row = byKey(sections(status([proj({ flows: [f] })]), { flows: [] }), "needs")[0];
+  assert.ok(!row.actions.some((a) => a.type === "approve"));
+});
+
+test("every row has the same keys", () => {
+  const s = sections(status([proj({ items: [{ id: "1", text: "a", done: false }], flows: [flow(), { id: "02", error: "/x/flow.json: bad" }] }), { name: "q", error: "/y: bad" }]), { flows: [] });
+  const keys = s.flatMap((x) => x.rows).map((r) => Object.keys(r).sort().join());
+  assert.equal(keys.length, 4);
+  assert.equal(new Set(keys).size, 1);
 });
