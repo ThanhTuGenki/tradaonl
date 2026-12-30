@@ -13,5 +13,6 @@ The flow is done when every part is merged (or done, without GitHub). The CLI se
    Write nothing until the user chooses. No lesson is fine.
 4. If `flow.notion` is set, remind the user to update the linked Notion task, following their team rules.
 5. Unfinished side work: `hub item add "<text>" --from agent` for each.
+6. Each merged part's worktree (`~/.herdr/worktrees/<name>/hub-<flow>-<n>`, build.md): offer `git worktree remove <wt>` and run it when the user agrees. Never delete it any other way.
 
 Do not start new work in this flow. New work starts with `/hub new`.

@@ -9,7 +9,7 @@ The session that wrote the code does not judge it. A fresh-context subagent revi
 3. Collect for the reviewer, as paths or text:
    - `<dir>/spec.md` (large work) and `<dir>/plan.md`;
    - this part's section of the plan and `<dir>/parts/part_NN.md`;
-   - the diff: `git diff <base>...HEAD` on the part branch;
+   - the diff: `git -C <wt> diff <base>...HEAD`, in the part's worktree `<wt>` (build.md), and that folder for the checks;
    - the part's check commands from the plan.
 
 ## Dispatch

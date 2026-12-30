@@ -101,3 +101,26 @@ test("SKILL.md states the general rules", () => {
     assert.ok(s.includes(needle), `SKILL.md lacks ${needle}`);
   }
 });
+
+test("spec.md and plan.md ask for approval with the words the board looks for", () => {
+  // board/model.js offers Approve only when waiting_for starts with "Approve the <gate>".
+  assert.ok(read("spec.md").includes('hub wait <flow> "Approve the spec: '));
+  assert.ok(read("plan.md").includes('hub wait <flow> "Approve the plan: '));
+  const model = fs.readFileSync(path.join(DIR, "..", "board", "model.js"), "utf8");
+  assert.ok(model.includes("startsWith(`Approve the ${gate}`)"));
+});
+
+test("pr.md handles merged and closed before looking in pr-check", () => {
+  const t = read("pr.md");
+  const merged = t.indexOf("`merged:<pr>`"), check = t.indexOf("hub pr-check --json");
+  assert.ok(merged >= 0 && check >= 0 && merged < check, "merged/closed come first");
+});
+
+test("build.md works in a worktree per part and never switches the main checkout", () => {
+  const t = read("build.md");
+  assert.match(t, /git (?:-C \S+ )?worktree add \S+ -b <branch> origin\/<base_branch>/);
+  assert.ok(t.includes("~/.herdr/worktrees"));
+  for (const l of lines(t)) if (/git switch|git checkout/.test(l)) assert.match(l, /\bnever\b/i, l);
+  assert.ok(read("done.md").includes("git worktree remove"));
+  assert.ok(!read("done.md").includes("rm -rf"));
+});

@@ -51,6 +51,7 @@ Read the flow with `hub show <flow> --json`: `flow.phase`, `flow.status`, `flow.
 - Every claim about code cites `file:line`.
 - Keep facts, assumptions and decisions apart; record each decision with `hub log <flow> "<decision>" --undo "<how>"`.
 - Push, PRs and merges follow the autonomy rules: after plan approval you may commit, push `hub/*` branches and open PRs; you never merge.
+- Code changes happen in the part's own git worktree (build.md); never switch branches in the user's main checkout.
 - Superpowers skills to use inside Hub: test-driven-development, verification-before-completion. Not brainstorming or writing-plans: they write into the repo.
 - The user's global PR rules (language, reviewers, CodeRabbit replies) still apply.
 - When started for PR events (`--events`), handle only those events.
