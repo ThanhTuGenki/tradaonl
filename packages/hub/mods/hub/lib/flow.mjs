@@ -1,5 +1,6 @@
 // The flow state machine. Every function is pure: it returns {flow, log} (a new
 // flow object plus one log line) or throws HubRuleError.
+import { printable } from "./text.mjs";
 
 export class HubRuleError extends Error {
   constructor(message) {
@@ -13,6 +14,8 @@ const RESULTS = ["APPROVED", "APPROVED_WITH_NOTES", "REJECTED"];
 const MAX_REJECTIONS = 3;
 
 const now = () => new Date().toISOString();
+// Text a person or an agent passes in is stored on one line, without control characters.
+const line = (s) => printable(s ?? "").trim();
 const fail = (msg) => { throw new HubRuleError(msg); };
 
 function edit(flow, fn) {
@@ -37,13 +40,22 @@ function part(f, n) {
 const finished = (p) => p.state === "merged" || p.state === "done";
 const PART_PHASE = { todo: "build", doing: "build", review: "review", pr: "pr" };
 
+// The holds this module sets about one part: a closed PR, and three rejections.
+const closedText = (pr, n) => `PR #${pr} was closed without merging; decide what to do with part ${n}`;
+const rejectedText = (n) => `Part ${n} was rejected ${MAX_REJECTIONS} times in review; decide how to go on`;
+const HOLD_ABOUT_PART = [/^PR #\d+ was closed without merging; decide what to do with part (\d+)$/, /^Part (\d+) was rejected \d+ times in review/];
+const holdIsAbout = (f, n) => HOLD_ABOUT_PART.some((re) => Number(re.exec(f.waiting_for ?? "")?.[1]) === n);
+
+// A pause, a block or a question stays when a part finishes, unless it was about that part.
 function moveOn(f, n) {
   const next = f.parts.filter((p) => p.n !== n && !finished(p)).sort((a, b) => a.n - b.n)[0];
   if (next) {
     f.current_part = next.n;
     f.phase = PART_PHASE[next.state];
-    f.status = "active";
-    f.waiting_for = null;
+    if (f.status === "active" || holdIsAbout(f, n)) {
+      f.status = "active";
+      f.waiting_for = null;
+    }
     f.next_action = `Continue with part ${next.n}: ${next.title}`;
   } else {
     f.phase = "done";
@@ -67,7 +79,7 @@ export function newFlow({ id, title, level, notion = null }) {
     current_part: 1,
     next_action: level === "large" ? "Write the spec" : "Write the plan",
     waiting_for: null,
-    notion: notion ?? null,
+    notion: notion ? line(notion) : null,
     dispatched: {},
     updated: now(),
   };
@@ -118,6 +130,7 @@ export function advance(flow, phase) {
 export function addPart(flow, title) {
   return edit(flow, (f) => {
     const n = f.parts.length + 1;
+    title = line(title);
     f.parts.push({ n, title, branch: `hub/${f.id}-${n}`, pr: null, state: "todo", review_rounds: 0 });
     return `added part ${n}: ${title}`;
   });
@@ -161,7 +174,7 @@ export function recordReview(flow, n, result, hasGithub) {
       f.phase = "build";
       if (p.review_rounds >= MAX_REJECTIONS) {
         f.status = "needs-you";
-        f.waiting_for = `Part ${n} was rejected ${MAX_REJECTIONS} times in review; decide how to go on`;
+        f.waiting_for = rejectedText(n);
         f.next_action = "Wait for your decision";
       } else {
         f.next_action = `Fix part ${n} after review`;
@@ -208,7 +221,7 @@ export function partClosed(flow, n) {
     const p = part(f, n);
     if (p.state !== "pr" || p.pr === null) fail(`part ${n} has no open PR`);
     f.status = "needs-you";
-    f.waiting_for = `PR #${p.pr} was closed without merging; decide what to do with part ${n}`;
+    f.waiting_for = closedText(p.pr, n);
     f.next_action = "Wait for your decision";
     return `part ${n} PR #${p.pr} closed without merging`;
   });
@@ -217,16 +230,27 @@ export function partClosed(flow, n) {
 export function wait(flow, text) {
   return edit(flow, (f) => {
     f.status = "needs-you";
-    f.waiting_for = text;
-    return `waiting for you: ${text}`;
+    f.waiting_for = line(text);
+    return `waiting for you: ${f.waiting_for}`;
+  });
+}
+
+// Asks for the user without dropping a hold already there: an active flow waits; a flow that
+// already needs the user, is blocked or paused keeps its status and adds `text` to what it waits for.
+export function holdFor(flow, text) {
+  if (flow.status === "active") return wait(flow, text);
+  return edit(flow, (f) => {
+    const add = line(text);
+    f.waiting_for = f.waiting_for ? `${f.waiting_for}; ${add}` : add;
+    return `waiting for you (${f.status}): ${add}`;
   });
 }
 
 export function block(flow, text) {
   return edit(flow, (f) => {
     f.status = "blocked";
-    f.waiting_for = text;
-    return `blocked: ${text}`;
+    f.waiting_for = line(text);
+    return `blocked: ${f.waiting_for}`;
   });
 }
 

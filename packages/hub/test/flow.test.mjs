@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   HubRuleError, newFlow, approve, advance, addPart, startPart, partToReview,
-  recordReview, recordPr, partMerged, partClosed, wait, block, pause, resume,
+  recordReview, recordPr, partMerged, partClosed, wait, block, pause, resume, holdFor,
 } from "../mods/hub/lib/flow.mjs";
 
 const large = () => newFlow({ id: "01-x", title: "X", level: "large", notion: null });
@@ -193,4 +193,59 @@ test("a review needs a part in review", () => {
   f = recordReview(partToReview(f, 1).flow, 1, "APPROVED", true).flow;
   assert.throws(() => recordReview(f, 1, "APPROVED", true), /not in review/);
   assert.throws(() => recordReview(newFlow({ id: "1-a", title: "t", level: "medium" }), 1, "APPROVED", true), /no part 1/);
+});
+
+// Two parts both waiting on their PRs (#14 and #15).
+function twoPrs() {
+  let f = recordReview(ready(2), 1, "APPROVED", true).flow;
+  f = recordPr(f, 1, 14).flow;
+  f = partToReview(startPart(f, 2).flow, 2).flow;
+  f = recordReview(f, 2, "APPROVED", true).flow;
+  return recordPr(f, 2, 15).flow;
+}
+
+test("a part merging keeps a pause, a block or a question about something else", () => {
+  let f = pause(recordPr(recordReview(ready(2), 1, "APPROVED", true).flow, 1, 14).flow).flow;
+  f = partMerged(f, 1).flow;
+  assert.equal(f.status, "paused");
+  assert.equal(f.current_part, 2);
+  const q = partMerged(wait(twoPrs(), "Comment from mallory needs you").flow, 2).flow;
+  assert.equal(q.status, "needs-you");
+  assert.equal(q.waiting_for, "Comment from mallory needs you");
+  assert.equal(q.current_part, 1);
+  const b = partMerged(block(twoPrs(), "no access").flow, 1).flow;
+  assert.equal(b.status, "blocked");
+  assert.equal(b.waiting_for, "no access");
+});
+
+test("a part merging clears a hold that was about that part", () => {
+  const closed = partMerged(partClosed(twoPrs(), 1).flow, 1).flow;
+  assert.equal(closed.status, "active");
+  assert.equal(closed.waiting_for, null);
+  const other = partMerged(partClosed(twoPrs(), 1).flow, 2).flow;
+  assert.equal(other.status, "needs-you", "the closed PR of part 1 still needs the user");
+  assert.match(other.waiting_for, /PR #14 was closed/);
+});
+
+test("holdFor waits on an active flow and adds to an existing hold", () => {
+  const a = holdFor(medium(), "Comment from bob needs you").flow;
+  assert.equal(a.status, "needs-you");
+  assert.equal(a.waiting_for, "Comment from bob needs you");
+  const q = holdFor(wait(medium(), "which db?").flow, "Comment from bob needs you").flow;
+  assert.equal(q.status, "needs-you");
+  assert.equal(q.waiting_for, "which db?; Comment from bob needs you");
+  const p = holdFor(pause(medium()).flow, "Comment from bob needs you").flow;
+  assert.equal(p.status, "paused");
+  assert.equal(p.waiting_for, "Comment from bob needs you");
+  const b = holdFor(block(medium(), "no access").flow, "Comment from bob needs you").flow;
+  assert.equal(b.status, "blocked");
+  assert.equal(b.waiting_for, "no access; Comment from bob needs you");
+});
+
+test("stored wait, block, part and notion text has no line breaks or control characters", () => {
+  const bad = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e]/;
+  assert.ok(!bad.test(wait(medium(), "a\nb\u001b[2J").flow.waiting_for));
+  assert.ok(!bad.test(block(medium(), "a\r\nb").flow.waiting_for));
+  assert.ok(!bad.test(addPart(medium(), "p\u2028q").flow.parts[0].title));
+  assert.ok(!bad.test(newFlow({ id: "01-x", title: "X", level: "medium", notion: "https://n.example/x\nforged" }).notion));
 });

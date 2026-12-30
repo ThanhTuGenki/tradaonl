@@ -95,16 +95,21 @@ export function initProject(cwd, name) {
   if (!root) throw new HubRuleError("not inside a git repository; cd into the project checkout first");
   const pname = safeId("project", name || path.basename(root));
   const file = projectFile(pname);
+  const github = parseGithubRemote(git(root, ["remote", "get-url", "origin"]));
   return withLock(file, () => {
     if (fs.existsSync(file)) {
       const p = loadProject(pname);
       if (!p.repos.includes(root)) {
+        // Two clones that share a folder name are one project only when they share the GitHub
+        // repository: else pr-check and Approve & merge would act on the wrong one.
+        if ((p.github ?? null) !== github) {
+          throw new HubRuleError(`project ${pname} already tracks ${p.github ?? "a repository without GitHub"}; pass --name <other>`);
+        }
         p.repos.push(root);
         saveProject(p);
       }
       return p;
     }
-    const github = parseGithubRemote(git(root, ["remote", "get-url", "origin"]));
     const head = git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
     const base_branch = head ? head.replace(/^origin\//, "") : "main";
     let auto_merge = false;
@@ -132,7 +137,8 @@ export function setProjectKey(name, key, value) {
       if (!MERGE_METHODS.includes(value)) throw new HubRuleError(`merge_method must be one of ${MERGE_METHODS.join(", ")}`);
       p.merge_method = value;
     } else if (key === "repos") {
-      const dir = path.resolve(value);
+      let dir;
+      try { dir = fs.realpathSync(path.resolve(value)); } catch { throw new HubRuleError(`no such folder: ${value}`); }
       if (!p.repos.includes(dir)) p.repos.push(dir);
     } else if (key === "github") {
       if (!/^[^/\s]+\/[^/\s]+$/.test(value)) throw new HubRuleError("github must look like owner/repo");

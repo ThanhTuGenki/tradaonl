@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { setProjectKey } from "../mods/hub/lib/project.mjs";
 
 export const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "mods", "hub", "bin", "hub.mjs");
 
@@ -36,3 +37,16 @@ export function hub(args, { cwd, home, env = {}, input } = {}) {
 
 export const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hub-cli-"));
 export const rm = (d) => fs.rmSync(d, { recursive: true, force: true });
+
+// `project set github|auto_merge|require_checks` is for a terminal only (a TTY and "yes"); tests set
+// those keys through the library instead, against their own HUB_HOME.
+export function setKey(home, project, key, value) {
+  const before = process.env.HUB_HOME;
+  process.env.HUB_HOME = home;
+  try {
+    return setProjectKey(project, key, value);
+  } finally {
+    if (before === undefined) delete process.env.HUB_HOME;
+    else process.env.HUB_HOME = before;
+  }
+}

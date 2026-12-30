@@ -71,18 +71,33 @@ const emit = (obj, text) => {
   else if (text !== undefined) process.stdout.write(safeText(text.endsWith("\n") ? text : text + "\n"));
 };
 
-function flowText(flow, dir) {
+// Every stored field goes through printable() on its own: a line break inside one cannot make a line.
+const pt = (v) => printable(v ?? "");
+
+function flowText(flow, dir, unhandled = []) {
   const lines = [
-    `${flow.id}  ${flow.title}`,
-    `level ${flow.level}, phase ${flow.phase}, status ${flow.status}`,
-    `next: ${flow.next_action || "-"}`,
+    `${pt(flow.id)}  ${pt(flow.title)}`,
+    `level ${pt(flow.level)}, phase ${pt(flow.phase)}, status ${pt(flow.status)}`,
+    `next: ${pt(flow.next_action) || "-"}`,
   ];
-  if (flow.waiting_for) lines.push(`waiting for: ${flow.waiting_for}`);
-  if (flow.notion) lines.push(`notion: ${flow.notion}`);
-  lines.push(`approvals: spec ${flow.approvals.spec ?? "-"}, plan ${flow.approvals.plan ?? "-"}`);
-  for (const p of flow.parts) lines.push(`  part ${p.n} [${p.state}] ${p.title}${p.pr ? ` (PR #${p.pr})` : ""}`);
-  lines.push(`dir: ${dir}`);
+  if (flow.waiting_for) lines.push(`waiting for: ${pt(flow.waiting_for)}`);
+  if (flow.notion) lines.push(`notion: ${pt(flow.notion)}`);
+  lines.push(`approvals: spec ${pt(flow.approvals.spec ?? "-")}, plan ${pt(flow.approvals.plan ?? "-")}`);
+  for (const p of flow.parts) lines.push(`  part ${pt(p.n)} [${pt(p.state)}] ${pt(p.title)}${p.pr ? ` (PR #${pt(p.pr)})` : ""}`);
+  if (unhandled.length) lines.push(`unhandled events: ${unhandled.map(pt).join(", ")}`);
+  lines.push(`dir: ${pt(dir)}`);
   return lines.join("\n");
+}
+
+// The PR events handed out for this flow (`dispatched`) that no agent has logged as handled
+// ("handled <key>" in log.md, written by `hub log`), leaving out the untrusted ones held for the
+// user ("held <key>"). The board passes them to `/hub continue <flow> --events`.
+function unhandledEvents(flow, dir) {
+  let log = "";
+  try { log = fs.readFileSync(path.join(dir, "log.md"), "utf8"); } catch { /* no log yet */ }
+  const esc = (k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const seen = (word, k) => new RegExp(`\\b${word} (?:[^\\n]*, )?${esc(k)}(?![\\w-])`).test(log);
+  return Object.keys(flow.dispatched ?? {}).filter((k) => !seen("handled", k) && !seen("held", k));
 }
 
 // ---- commands
@@ -133,21 +148,26 @@ function itemCmd(sub, pos, flags) {
     emit({ id: pos[0] }, `${sub} ${pos[0]}`);
   } else {
     const items = listItems(project);
-    emit({ items }, items.map((i) => `${i.done ? "[x]" : "[ ]"} ${i.id}  ${i.text}`).join("\n") || "no items");
+    emit({ items }, items.map((i) => `${i.done ? "[x]" : "[ ]"} ${pt(i.id)}  ${pt(i.text)}`).join("\n") || "no items");
   }
 }
+
+const USER_KEYS = ["github", "auto_merge", "require_checks"];
 
 async function projectCmd(sub, pos, flags) {
   if (sub === "init") {
     const p = initProject(process.cwd(), flags.name);
-    emit({ project: p }, `project ${p.name}: ${p.repos.join(", ")}${p.github ? ` (${p.github})` : ""}`);
+    emit({ project: p }, `project ${pt(p.name)}: ${p.repos.map(pt).join(", ")}${p.github ? ` (${pt(p.github)})` : ""}`);
   } else if (sub === "show") {
     const p = currentProject(flags);
-    emit({ project: p }, Object.entries(p).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`).join("\n"));
+    emit({ project: p }, Object.entries(p).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map(pt).join(", ") : pt(v)}`).join("\n"));
   } else {
     need(pos, 2, "project set <key> <value>");
-    if (pos[0] === "auto_merge" || pos[0] === "require_checks") {
-      await userGate(flags, `Set ${pos[0]} to ${pos[1]}?`, "not changed");
+    // What and where Approve & merge merges: only the user, at a terminal. The board has no button
+    // for these, so --from-board does not count here.
+    if (USER_KEYS.includes(pos[0])) {
+      if (!process.stdin.isTTY) fail(`only the user can change ${pos[0]}: run this in a terminal and type yes`);
+      if (!(await confirmTty(`Set ${pos[0]} to ${pos[1]}?`))) fail("not changed");
     }
     const p = setProjectKey(currentProject(flags).name, pos[0], pos[1]);
     emit({ project: p }, `set ${pos[0]}`);
@@ -165,9 +185,9 @@ function statusCmd(flags) {
     return { ...p, items: listItems(p.name), flows };
   });
   const text = out.map((p) => {
-    if (p.error) return `${p.name}: ERROR ${p.error}`;
-    const rows = p.flows.map((f) => (f.error ? `  ${f.id}  ERROR ${f.error}` : `  ${f.id}  ${f.phase}/${f.status}  ${f.next_action || ""}`));
-    return [`${p.name}${p.github ? ` (${p.github})` : ""}, ${p.items.filter((i) => !i.done).length} open items`, ...(rows.length ? rows : ["  no flows"])].join("\n");
+    if (p.error) return `${pt(p.name)}: ERROR ${pt(p.error)}`;
+    const rows = p.flows.map((f) => (f.error ? `  ${pt(f.id)}  ERROR ${pt(f.error)}` : `  ${pt(f.id)}  ${pt(f.phase)}/${pt(f.status)}  ${pt(f.next_action)}`));
+    return [`${pt(p.name)}${p.github ? ` (${pt(p.github)})` : ""}, ${p.items.filter((i) => !i.done).length} open items`, ...(rows.length ? rows : ["  no flows"])].join("\n");
   }).join("\n");
   emit({ projects: out }, text || "no projects");
 }
@@ -212,7 +232,8 @@ const HANDLERS = {
     const id = resolveFlow(project, pos[0]);
     const flow = loadFlow(project, id);
     const dir = flowDir(project, id);
-    emit({ flow, dir }, flowText(flow, dir));
+    const unhandled = unhandledEvents(flow, dir);
+    emit({ flow, dir, unhandled }, flowText(flow, dir, unhandled));
   },
   async advance(pos, flags) {
     need(pos, 2, "advance <flow> <phase>");
@@ -261,9 +282,10 @@ const HANDLERS = {
   async "pr-check"(_pos, flags) {
     const res = prCheck({ claim: Boolean(flags.claim) });
     const text = res.flows.map((f) => {
-      const head = `${f.project}/${f.flow} part ${f.part} PR #${f.pr}`;
-      if (f.error) return `${head}: ERROR ${f.error}`;
-      return [`${head}: ${f.facts.state}, checks ${f.facts.checks}`, ...f.events.map((e) => `  ${e.type}: ${e.detail}`)].join("\n");
+      const head = `${pt(f.project)}/${pt(f.flow)} part ${f.part} PR #${f.pr}`;
+      if (f.error) return `${head}: ERROR ${pt(f.error)}`;
+      const line = (e) => (e.trusted === false ? `  ${e.type}: from ${pt(e.login)} (not trusted, text left out)` : `  ${e.type}: ${pt(e.detail)}`);
+      return [`${head}: ${pt(f.facts.state)}, checks ${pt(f.facts.checks)}`, ...f.events.map(line)].join("\n");
     }).join("\n");
     emit(res, text || "no open pull requests");
   },
@@ -312,7 +334,7 @@ async function main() {
   json = argv.includes("--json");
   try {
     const { pos, flags } = parseArgs(argv);
-    // The first word must be the command, so prefix deny rules like `Bash(hub approve*)` always match.
+    // The first word must be the command, so deny rules like `Bash(*hub approve*)` match every real call.
     const cmd = argv[0];
     if (!cmd) fail(`usage: hub <${COMMANDS.join("|")}> ...`);
     if (!COMMANDS.includes(cmd)) fail(`unknown command "${cmd}"`);
@@ -322,9 +344,10 @@ async function main() {
     if (!handler) fail(`"${cmd}" is not available yet`);
     await handler(rest, flags);
   } catch (e) {
-    if (!(e instanceof HubRuleError || e instanceof HubFileError)) throw e;
-    if (json) process.stdout.write(JSON.stringify({ error: e.message }) + "\n");
-    else process.stderr.write(`hub: ${printable(e.message)}\n`);
+    // Every error, also one below the rules (a file system error): one line, never a stack.
+    const message = String(e?.message ?? e);
+    if (json) process.stdout.write(JSON.stringify({ error: message }) + "\n");
+    else process.stderr.write(`hub: ${printable(message)}\n`);
     process.exitCode = 1;
   }
 }

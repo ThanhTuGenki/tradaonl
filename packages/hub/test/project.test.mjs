@@ -110,10 +110,8 @@ test("project set changes a key and validates it", { skip }, () => {
   const repo = mkRepo(base);
   hub(["project", "init"], { cwd: repo, home });
   assert.equal(hub(["project", "set", "merge_method", "rebase"], { cwd: repo, home }).code, 0);
-  assert.equal(hub(["project", "set", "auto_merge", "true", "--from-board"], { cwd: repo, home }).code, 0);
   const { data } = parseFrontmatter(fs.readFileSync(projectFile("repo"), "utf8"));
   assert.equal(data.merge_method, "rebase");
-  assert.equal(data.auto_merge, true);
   const bad = hub(["project", "set", "merge_method", "yolo"], { cwd: repo, home });
   assert.equal(bad.code, 1);
   assert.match(bad.err, /merge_method/);
@@ -127,4 +125,39 @@ test("a hand-broken project.md is named in the error", { skip }, () => {
   const r = hub(["project", "show"], { cwd: repo, home, });
   assert.equal(r.code, 1);
   assert.ok(r.err.includes(projectFile("repo")), r.err);
+});
+
+test("project init refuses a second repo of the same name with another GitHub origin", { skip }, () => {
+  const fx = path.join(base, "gh.json");
+  fs.writeFileSync(fx, JSON.stringify({ "api user --jq .login": "octo" }));
+  const a = mkRepo(path.join(base, "one"), "api");
+  git(a, "remote", "add", "origin", "git@github.com:octo/api.git");
+  assert.equal(hub(["project", "init"], { cwd: a, home, env: { HUB_GH_FIXTURE: fx } }).code, 0);
+  const before = fs.readFileSync(projectFile("api"), "utf8");
+  const b = mkRepo(path.join(base, "two"), "api");
+  git(b, "remote", "add", "origin", "git@github.com:some-org/api.git");
+  const r = hub(["project", "init"], { cwd: b, home, env: { HUB_GH_FIXTURE: fx } });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /project api already tracks octo\/api; pass --name <other>/);
+  assert.equal(fs.readFileSync(projectFile("api"), "utf8"), before);
+  // a repo without GitHub does not join a GitHub project either
+  const c = mkRepo(path.join(base, "three"), "api");
+  assert.equal(hub(["project", "init"], { cwd: c, home }).code, 1);
+  // a second clone of the same origin joins
+  const d = mkRepo(path.join(base, "four"), "api");
+  git(d, "remote", "add", "origin", "https://github.com/octo/api.git");
+  assert.equal(hub(["project", "init"], { cwd: d, home, env: { HUB_GH_FIXTURE: fx } }).code, 0);
+  assert.deepEqual(parseFrontmatter(fs.readFileSync(projectFile("api"), "utf8")).data.repos, [a, d]);
+  assert.equal(hub(["project", "init", "--name", "api-org"], { cwd: b, home, env: { HUB_GH_FIXTURE: fx } }).code, 0);
+});
+
+test("project set repos stores the real path", { skip }, () => {
+  const repo = mkRepo(base);
+  hub(["project", "init"], { cwd: repo, home });
+  const other = mkRepo(base, "other");
+  const link = path.join(base, "link");
+  fs.symlinkSync(other, link);
+  assert.equal(hub(["project", "set", "repos", link], { cwd: repo, home }).code, 0);
+  assert.deepEqual(parseFrontmatter(fs.readFileSync(projectFile("repo"), "utf8")).data.repos, [repo, fs.realpathSync(other)]);
+  assert.equal(hub(["project", "set", "repos", path.join(base, "missing")], { cwd: repo, home }).code, 1);
 });

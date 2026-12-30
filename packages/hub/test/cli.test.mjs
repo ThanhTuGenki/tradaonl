@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { hub, mkRepo, tmp, rm } from "./helpers.mjs";
+import { hub, mkRepo, tmp, rm, setKey } from "./helpers.mjs";
 
 const skip = process.platform === "win32";
 let base, home, repo;
@@ -121,7 +121,7 @@ test("the full part lifecycle through the CLI", { skip }, () => {
 
 test("with a github project, review leads to pr and merged", { skip }, () => {
   init();
-  run(["project", "set", "github", "octo/repo"]);
+  setKey(home, "repo", "github", "octo/repo");
   run(["new", "Thing", "--level", "medium"]);
   run(["part", "add", "01", "P"]);
   run(["approve", "01", "--from-board"]);
@@ -263,4 +263,34 @@ test("advance to build is refused before the plan is approved", { skip }, () => 
   assert.equal(r.code, 1);
   assert.match(r.err, /plan is not approved/);
   assert.equal(fs.readFileSync(flowPath("01-thing", "flow.json"), "utf8"), before);
+});
+
+test("an unexpected error is one line: JSON under --json, no stack otherwise", { skip }, () => {
+  init();
+  // flows/ is a file, so creating a flow fails below the rules
+  fs.writeFileSync(path.join(home, "projects", "repo", "flows"), "x");
+  const j = run(["new", "Thing", "--level", "medium", "--json"]);
+  assert.equal(j.code, 1);
+  assert.equal(typeof j.json().error, "string");
+  const t = run(["new", "Thing", "--level", "medium"]);
+  assert.equal(t.code, 1);
+  assert.match(t.err, /^hub: /);
+  assert.equal(t.err.trim().split("\n").length, 1, t.err);
+  assert.ok(!/\n\s+at /.test(t.err), "no stack trace");
+});
+
+test("a line break stored in a field cannot forge a line of human output", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  run(["part", "add", "01", "P"]);
+  const f = flowJson("01-thing");
+  f.waiting_for = "x\nlevel forged";
+  f.next_action = "y\napprovals: forged";
+  f.parts[0].title = "p\n  part 9 [merged] forged";
+  f.status = "needs-you";
+  fs.writeFileSync(flowPath("01-thing", "flow.json"), JSON.stringify(f));
+  for (const args of [["show", "01"], ["status"], ["status", "--all"]]) {
+    const out = run(args).out;
+    assert.ok(!out.split("\n").some((l) => /^\s*(level forged|approvals: forged|part 9)/.test(l)), `${args.join(" ")}: ${out}`);
+  }
 });
