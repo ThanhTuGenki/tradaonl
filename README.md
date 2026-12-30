@@ -2,7 +2,7 @@
 
 A personal set of mods and a layout for the [Herdr](https://herdr.dev) desktop app (macOS first).
 It keeps you close to the code while agents work: edit files, search, review Git changes, browse
-databases, watch agent quotas, keep a to-do list with your agents, manage their skills and plugins,
+databases, watch agent quotas, manage their skills and plugins,
 and review an agent's plan as diagrams before it writes code.
 
 ## What's inside
@@ -23,7 +23,6 @@ and review an agent's plan as diagrams before it writes code.
 | `hide-names` | Swap real names for made-up ones before you share your screen |
 | `back-and-forward`, `quick-actions`, `pane-menu` | Go back to where you were, saved project commands, equalize panes |
 | `tradaonl-settings` | One dialog to turn features on and off |
-| `todos` | Per-project to-do lists shared with your agents, with the `todo` command |
 | `extensions` | Skills, plugins and MCP servers of Claude Code and Codex in one panel |
 | `architect` | Agents write a plan with D2 diagrams; review it in a Plan tab before they build |
 
@@ -47,9 +46,7 @@ shortcuts under a `layout:tradaonl` section of `keys.json` (other sections only 
 free; a backup is kept as `keys.json.bak-before-tradaonl`), sets up the `architect` CLI and skill,
 and checks each mod. It does not switch your layout: press Cmd+Shift+L and pick **tradaonl**.
 
-Optional, once: build the Database Explorer helper (see `packages/database-explorer/RECIPE.md`), and
-turn on the To-do agent rule from the To-do panel (it adds a marked block to `~/.claude/CLAUDE.md`,
-the `todo` command in `~/.local/bin` and a Claude Code hook).
+Optional, once: build the Database Explorer helper (see `packages/database-explorer/RECIPE.md`).
 
 ## Develop
 
@@ -60,6 +57,6 @@ node --test packages/<name>/**/*.test.mjs
 
 ## License
 
-tradaonl combines and modifies Herdr Power Tools (Apache-2.0), Over9k's To-do and Extensions
-panels (MIT) and herdr-architect (MIT). See [NOTICE](NOTICE) and [LICENSES/](LICENSES/).
+tradaonl combines and modifies Herdr Power Tools (Apache-2.0), Over9k's Extensions
+panel (MIT) and herdr-architect (MIT). See [NOTICE](NOTICE) and [LICENSES/](LICENSES/).
 New files in this repository are released under the Apache License 2.0.

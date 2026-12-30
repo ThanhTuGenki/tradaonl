@@ -12,15 +12,14 @@ license texts are kept unchanged in LICENSES/.
    is its layouts/herdr-powertools.json).
    Changes in tradaonl: renamed to tradaonl (mod tradaonl-settings, shared keys
    tradaonl.*, layout tradaonl); Spotify Mini removed; global shortcuts moved to
-   the layout:tradaonl section; To-do and Extensions panels added to the layout
+   the layout:tradaonl section; an Extensions panel added to the layout
    and tab bar; tests adjusted to those changes.
 
-2. Over9k (To-do and Extensions panels)
+2. Over9k (Extensions panel)
    Copyright (c) 2026 the Over9k authors
    MIT License (LICENSES/MIT-herdr-over9k.txt)
-   Files: packages/todos/, packages/extensions/
-   Changes in tradaonl: renamed (mods todos and extensions, data under
-   ~/.local/share/tradaonl, marker <!-- tradaonl:todo -->).
+   Files: packages/extensions/
+   Changes in tradaonl: renamed (mod extensions).
 
 3. herdr-architect
    Copyright (c) 2026 Jordy van Vorselen

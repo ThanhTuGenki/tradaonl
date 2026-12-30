@@ -486,13 +486,6 @@
                           }
                         },
                         {
-                          "id": "todos",
-                          "type": "block",
-                          "content": {
-                            "mod": "todos"
-                          }
-                        },
-                        {
                           "id": "extensions",
                           "type": "block",
                           "content": {
