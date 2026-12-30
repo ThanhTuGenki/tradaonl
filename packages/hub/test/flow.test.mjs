@@ -250,11 +250,18 @@ test("stored wait, block, part and notion text has no line breaks or control cha
   assert.ok(!bad.test(newFlow({ id: "01-x", title: "X", level: "medium", notion: "https://n.example/x\nforged" }).notion));
 });
 
-test("a closed-PR hold with more text appended is still about that part", () => {
+test("a part merging takes only its own hold off waiting_for", () => {
   let f = partClosed(twoPrs(), 1).flow;
   f = holdFor(f, "Comment from mallory needs you").flow;
   assert.match(f.waiting_for, /; Comment from mallory needs you$/);
   const m = partMerged(f, 1).flow;
-  assert.equal(m.status, "active");
-  assert.equal(m.waiting_for, null);
+  assert.equal(m.status, "needs-you");
+  assert.equal(m.waiting_for, "Comment from mallory needs you");
+  // nothing else waits: active again
+  const alone = partMerged(partClosed(twoPrs(), 1).flow, 1).flow;
+  assert.equal(alone.status, "active");
+  assert.equal(alone.waiting_for, null);
+  // part 12's hold is not part 1's
+  const other = { ...partClosed(twoPrs(), 1).flow, waiting_for: "PR #9 was closed without merging; decide what to do with part 12" };
+  assert.equal(partMerged(other, 1).flow.status, "needs-you");
 });

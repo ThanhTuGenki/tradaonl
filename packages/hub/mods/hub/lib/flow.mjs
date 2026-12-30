@@ -43,8 +43,20 @@ const PART_PHASE = { todo: "build", doing: "build", review: "review", pr: "pr" }
 // The holds this module sets about one part: a closed PR, and three rejections.
 const closedText = (pr, n) => `PR #${pr} was closed without merging; decide what to do with part ${n}`;
 const rejectedText = (n) => `Part ${n} was rejected ${MAX_REJECTIONS} times in review; decide how to go on`;
-const HOLD_ABOUT_PART = [/^PR #\d+ was closed without merging; decide what to do with part (\d+)/, /^Part (\d+) was rejected \d+ times in review/];
-const holdIsAbout = (f, n) => HOLD_ABOUT_PART.some((re) => Number(re.exec(f.waiting_for ?? "")?.[1]) === n);
+const HOLD_ABOUT_PART = [/^PR #\d+ was closed without merging; decide what to do with part (\d+)/, /^Part (\d+) was rejected \d+ times in review; decide how to go on/];
+// The rest of waiting_for once the hold about part n is taken off its front ("" when nothing else
+// waits), or null when the hold is not about part n. Holds added later follow after "; " (holdFor).
+function holdWithout(f, n) {
+  const text = f.waiting_for ?? "";
+  for (const re of HOLD_ABOUT_PART) {
+    const m = re.exec(text);
+    if (!m || Number(m[1]) !== n) continue;
+    const rest = text.slice(m[0].length);
+    if (rest === "") return "";
+    if (rest.startsWith("; ")) return rest.slice(2);
+  }
+  return null;
+}
 
 // A pause, a block or a question stays when a part finishes, unless it was about that part.
 function moveOn(f, n) {
@@ -52,9 +64,12 @@ function moveOn(f, n) {
   if (next) {
     f.current_part = next.n;
     f.phase = PART_PHASE[next.state];
-    if (f.status === "active" || holdIsAbout(f, n)) {
+    const rest = f.status === "active" ? "" : holdWithout(f, n);
+    if (rest === "") {
       f.status = "active";
       f.waiting_for = null;
+    } else if (rest !== null) {
+      f.waiting_for = rest; // another hold still waits: keep the status
     }
     f.next_action = `Continue with part ${next.n}: ${next.title}`;
   } else {
