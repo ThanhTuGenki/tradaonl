@@ -29,10 +29,10 @@ Give it the material, not your opinion of the code.
 
 1. Save its report to a temporary file outside the repo (`mktemp`).
 2. Run `hub review <flow> <n> --status <RESULT> --file <that file>`. The CLI copies it to `<dir>/reviews/review_NN.md`.
-3. Then follow the result:
+3. If the flow is now `needs-you` (three rejections), stop and report the findings to the user. Do not start a fix.
+4. Otherwise follow the result:
    - `APPROVED` or `APPROVED_WITH_NOTES`, project with GitHub: read pr.md; list the notes in the PR description.
    - Same, project without GitHub: the part is done; run `hub show <flow> --json` and follow SKILL.md's table.
    - `REJECTED`: read build.md and fix the findings, then come back here.
-4. If the flow is now `needs-you` (three rejections), stop and report the findings to the user.
 
 Do not argue findings into approval. If you think a finding is wrong, say so in the handoff and let the next review judge.

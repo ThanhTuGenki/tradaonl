@@ -61,10 +61,9 @@ test("merging and board-only paths appear only as prohibitions", () => {
   for (const f of files()) {
     for (const l of lines(read(f))) {
       assert.ok(!l.includes("gh pr merge --auto"), `${f}: GitHub auto-merge`);
-      for (const bad of ["gh pr merge", "--from-board"]) {
-        if (l.includes(bad)) assert.match(l, /\bnever\b/i, `${f}: "${bad}" outside a never-rule: ${l}`);
-      }
-      if (/(?<![\w/~.-])hub (approve|merge)\b/.test(l)) assert.match(l, /\bnever\b/i, `${f}: user-only command outside a never-rule: ${l}`);
+      // "never" must come before the first forbidden string on the line.
+      const at = l.search(/gh pr merge|--from-board|(?<![\w/~.-])hub (?:approve|merge)\b/);
+      if (at >= 0) assert.match(l.slice(0, at), /\bnever\b/i, `${f}: forbidden command outside a never-rule: ${l}`);
     }
   }
 });
@@ -73,9 +72,32 @@ test("no file points the agent at the repo's docs/superpowers", () => {
   for (const f of files()) assert.ok(!read(f).includes("docs/superpowers"), `${f} mentions docs/superpowers`);
 });
 
+// Flags the CLI accepts per command (--json and --project work everywhere).
+const FLAGS = {
+  project: ["--name"], new: ["--level", "--notion"], status: ["--all"], review: ["--status", "--file"],
+  log: ["--undo"], item: ["--from"], "pr-check": ["--claim"], approve: ["--gate", "--from-board"],
+  merge: ["--head", "--from-board"],
+};
+const GLOBAL_FLAGS = ["--json", "--project"];
+
+test("every flag in a `hub …` code span is one the command accepts", () => {
+  let seen = 0;
+  for (const f of files()) {
+    // Spans starting with "hub " are CLI calls; "/hub …" (with --events) is the skill's own invocation.
+    for (const m of read(f).matchAll(/`hub ([a-z-]+)([^`]*)`/g)) {
+      for (const flag of m[2].match(/--[a-z-]+/g) ?? []) {
+        seen++;
+        const ok = GLOBAL_FLAGS.includes(flag) || (FLAGS[m[1]] ?? []).includes(flag);
+        assert.ok(ok, `${f}: "hub ${m[1]}" does not take ${flag}`);
+      }
+    }
+  }
+  assert.ok(seen > 10, "expected flags in the skill's hub calls");
+});
+
 test("SKILL.md states the general rules", () => {
   const s = read("SKILL.md");
-  for (const needle of ["flow.json", "hub wait", "needs-you", "test-driven-development", "verification-before-completion", "file:line", "trusted:false"]) {
+  for (const needle of ["flow.json", "hub wait", "needs-you", "test-driven-development", "verification-before-completion", "file:line", "trusted:false", "/hub continue <flow> --events"]) {
     assert.ok(s.includes(needle), `SKILL.md lacks ${needle}`);
   }
 });

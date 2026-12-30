@@ -2,6 +2,8 @@
 
 Medium work has no separate spec: go to plan.md.
 
+Re-entry: if `<dir>/spec.md` exists and the flow is `needs-you` waiting for the spec approval, run nothing, tell the user it waits for their approval, and stop.
+
 1. Run `hub show <flow> --json`. Write to `<dir>/spec.md`, where `<dir>` is its `dir` field.
 2. Read the code first. Ask the user only what the code cannot answer, one question at a time.
 3. Write `spec.md` with these sections:
