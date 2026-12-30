@@ -1,0 +1,200 @@
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { hub, mkRepo, tmp, rm, BIN, cleanEnv } from "./helpers.mjs";
+
+const skip = process.platform === "win32";
+const VIEW = "pr view 14 --repo o/r --json state,headRefOid,statusCheckRollup,mergeable,mergeStateStatus,author,reviews,comments";
+let base, home, repo, fixture;
+beforeEach(() => {
+  base = tmp();
+  home = path.join(base, "home");
+  repo = mkRepo(base);
+  fixture = path.join(base, "gh.json");
+});
+afterEach(() => rm(base));
+
+const run = (args, o = {}) => hub(args, { cwd: repo, home, env: { HUB_GH_FIXTURE: fixture }, ...o });
+const flowPath = (f) => path.join(home, "projects", "repo", "flows", "01-thing", f);
+const flowJson = () => JSON.parse(fs.readFileSync(flowPath("flow.json"), "utf8"));
+const calls = () => (fs.existsSync(`${fixture}.calls`) ? fs.readFileSync(`${fixture}.calls`, "utf8") : "");
+
+const pr = (over = {}) => ({
+  state: "OPEN", headRefOid: "bbb", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
+  mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", author: { login: "alice" }, reviews: [], comments: [], ...over,
+});
+const setGh = (view, extra = {}) => fs.writeFileSync(fixture, JSON.stringify({ [VIEW]: view, ...extra }));
+
+// A flow whose part 1 is in state "pr" with PR #14, in project "repo" (github o/r).
+function setup({ autoMerge = true } = {}) {
+  const ok = (r) => { assert.equal(r.code, 0, r.err + r.out); return r; };
+  ok(hub(["project", "init"], { cwd: repo, home }));
+  ok(hub(["project", "set", "github", "o/r"], { cwd: repo, home }));
+  ok(hub(["project", "set", "auto_merge", String(autoMerge)], { cwd: repo, home }));
+  ok(hub(["new", "Thing", "--level", "medium"], { cwd: repo, home }));
+  ok(hub(["approve", "01", "--from-board"], { cwd: repo, home }));
+  ok(hub(["part", "add", "01", "First"], { cwd: repo, home }));
+  ok(hub(["part", "start", "01", "1"], { cwd: repo, home }));
+  ok(hub(["part", "review", "01", "1"], { cwd: repo, home }));
+  const rep = path.join(base, "rep.md");
+  fs.writeFileSync(rep, "ok\n");
+  ok(hub(["review", "01", "1", "--status", "APPROVED", "--file", rep], { cwd: repo, home }));
+  ok(hub(["pr", "01", "1", "14"], { cwd: repo, home }));
+}
+
+test("merged PR advances the flow once", { skip }, () => {
+  setup();
+  setGh(pr({ state: "MERGED" }));
+  const r = run(["pr-check", "--claim", "--json"]);
+  assert.equal(r.code, 0, r.err);
+  const ev = r.json().flows.flatMap((f) => f.events);
+  assert.deepEqual(ev.map((e) => e.type), ["merged"]);
+  assert.equal(flowJson().parts[0].state, "merged");
+  const again = run(["pr-check", "--claim", "--json"]);
+  assert.equal(again.code, 0, again.err);
+  assert.deepEqual(again.json().flows.flatMap((f) => f.events), []);
+});
+
+test("two claims at once dispatch an event once", { skip }, async () => {
+  setup();
+  setGh(pr({ statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }] }));
+  const go = () => new Promise((res) => {
+    const p = spawn(process.execPath, [BIN, "pr-check", "--claim", "--json"], {
+      cwd: repo, env: cleanEnv({ HUB_HOME: home, HUB_GH_FIXTURE: fixture }),
+    });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.on("close", (code) => res({ code, out }));
+  });
+  const results = await Promise.all([go(), go()]);
+  for (const r of results) assert.equal(r.code, 0, r.out);
+  const ev = results.flatMap((r) => JSON.parse(r.out).flows.flatMap((f) => f.events));
+  assert.equal(ev.filter((e) => e.type === "ci-failed").length, 1);
+  assert.equal(ev.length, 1);
+});
+
+test("agent comments are ignored and CodeRabbit is not", { skip }, () => {
+  setup();
+  setGh(pr({
+    comments: [
+      { id: "c1", author: { login: "alice" }, body: "Fixed it.\n<!-- hub:agent -->" },
+      { id: "c2", author: { login: "alice" }, body: "my own note" },
+      { id: "c3", author: { login: "coderabbitai[bot]" }, body: "Consider a null check" },
+      { id: "c4", author: { login: "bob" }, body: "please rename this" },
+    ],
+  }));
+  const ev = run(["pr-check", "--json"]).json().flows.flatMap((f) => f.events);
+  assert.deepEqual(ev.map((e) => e.key).sort(), ["comment:c3", "comment:c4"]);
+  assert.ok(ev.every((e) => e.type === "comment"));
+});
+
+test("only CHANGES_REQUESTED reviews count", { skip }, () => {
+  setup();
+  setGh(pr({ reviews: [
+    { id: "r1", author: { login: "bob" }, state: "APPROVED", body: "" },
+    { id: "r2", author: { login: "bob" }, state: "CHANGES_REQUESTED", body: "fix it" },
+  ] }));
+  const ev = run(["pr-check", "--json"]).json().flows.flatMap((f) => f.events);
+  assert.deepEqual(ev.map((e) => [e.type, e.key]), [["changes-requested", "review:r2"]]);
+});
+
+test("gh failure changes nothing", { skip }, () => {
+  setup();
+  fs.writeFileSync(fixture, JSON.stringify({ [VIEW]: { error: "gh: not logged in" } }));
+  const before = fs.readFileSync(flowPath("flow.json"), "utf8");
+  const r = run(["pr-check", "--claim", "--json"]);
+  assert.equal(r.code, 0, r.err);
+  const f = r.json().flows[0];
+  assert.match(f.error, /not logged in/);
+  assert.equal(fs.readFileSync(flowPath("flow.json"), "utf8"), before);
+});
+
+test("closed PR needs the user", { skip }, () => {
+  setup();
+  setGh(pr({ state: "CLOSED" }));
+  const r = run(["pr-check", "--claim", "--json"]);
+  assert.deepEqual(r.json().flows[0].events.map((e) => e.type), ["closed"]);
+  const f = flowJson();
+  assert.equal(f.status, "needs-you");
+  assert.match(f.waiting_for, /PR #14 was closed/);
+  assert.equal(f.parts[0].state, "pr");
+});
+
+const mergeArgs = (head = "bbb") => ["merge", "01", "1", "--head", head, "--from-board", "--json"];
+const mergeCalls = () => calls().split("\n").filter((l) => l.startsWith("pr merge"));
+
+test("merge refuses a moved head", { skip }, () => {
+  setup();
+  setGh(pr());
+  const r = run(mergeArgs("aaa"));
+  assert.equal(r.code, 1);
+  assert.match(r.json().error, /^not merged: .*head moved/);
+  assert.deepEqual(mergeCalls(), []);
+  assert.equal(flowJson().parts[0].state, "pr");
+});
+
+test("merge refuses failing or pending checks", { skip }, () => {
+  setup();
+  setGh(pr({ statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }] }));
+  assert.match(run(mergeArgs()).json().error, /not merged: checks are failing/);
+  setGh(pr({ statusCheckRollup: [{ status: "IN_PROGRESS", conclusion: "" }] }));
+  const r = run(mergeArgs());
+  assert.equal(r.code, 1);
+  assert.match(r.json().error, /not merged: checks are pending/);
+  assert.deepEqual(mergeCalls(), []);
+});
+
+test("merge refuses when not mergeable", { skip }, () => {
+  setup();
+  for (const over of [{ mergeable: "CONFLICTING" }, { mergeStateStatus: "BEHIND" }, { mergeStateStatus: "BLOCKED" }, { mergeStateStatus: "UNKNOWN" }, { mergeStateStatus: "DIRTY" }]) {
+    setGh(pr(over));
+    const r = run(mergeArgs());
+    assert.equal(r.code, 1);
+    assert.match(r.json().error, /not merged: not mergeable/);
+  }
+  assert.deepEqual(mergeCalls(), []);
+});
+
+test("merge refuses when the PR is not open", { skip }, () => {
+  setup();
+  setGh(pr({ state: "CLOSED" }));
+  assert.match(run(mergeArgs()).json().error, /not merged: PR is CLOSED/);
+});
+
+test("merge refuses when auto-merge is off for the project", { skip }, () => {
+  setup({ autoMerge: false });
+  setGh(pr());
+  const r = run(mergeArgs());
+  assert.equal(r.code, 1);
+  assert.equal(r.json().error, "not merged: auto-merge is off for this project");
+  assert.deepEqual(mergeCalls(), []);
+});
+
+test("merge runs gh with the project's method and the matched head", { skip }, () => {
+  setup();
+  setGh(pr(), { "pr merge 14 --repo o/r --squash --match-head-commit bbb": "" });
+  const r = run(mergeArgs());
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.deepEqual(mergeCalls(), ["pr merge 14 --repo o/r --squash --match-head-commit bbb"]);
+  assert.equal(flowJson().parts[0].state, "merged");
+  assert.ok(!calls().includes("--auto"));
+});
+
+test("a checks 'none' PR can be merged", { skip }, () => {
+  setup();
+  setGh(pr({ statusCheckRollup: [] }), { "pr merge 14 --repo o/r --squash --match-head-commit bbb": "" });
+  assert.equal(run(mergeArgs()).code, 0);
+});
+
+test("merge without TTY or --from-board is refused", { skip }, () => {
+  setup();
+  setGh(pr());
+  const before = fs.readFileSync(flowPath("flow.json"), "utf8");
+  const r = run(["merge", "01", "1", "--head", "bbb"], { input: "yes\n" });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /only the user can approve/);
+  assert.deepEqual(mergeCalls(), []);
+  assert.equal(fs.readFileSync(flowPath("flow.json"), "utf8"), before);
+});

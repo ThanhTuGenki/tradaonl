@@ -17,8 +17,11 @@ export function runGh(args) {
     }
     return { stdout: typeof v === "string" ? v : JSON.stringify(v) };
   }
-  const r = spawnSync("gh", args, { encoding: "utf8" });
-  if (r.error) throw new Error(r.error.code === "ENOENT" ? "gh is not installed" : r.error.message);
+  const r = spawnSync("gh", args, { encoding: "utf8", timeout: 30_000, maxBuffer: 10 * 1024 * 1024 });
+  if (r.error) {
+    const why = { ENOENT: "gh is not installed", ETIMEDOUT: "gh timed out after 30 s", ENOBUFS: "gh output was too large" }[r.error.code];
+    throw new Error(why ?? r.error.message);
+  }
   if (r.status !== 0) throw new Error((r.stderr || `gh exited with ${r.status}`).trim());
   return { stdout: r.stdout };
 }

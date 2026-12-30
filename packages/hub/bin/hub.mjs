@@ -14,10 +14,11 @@ import {
   detectProject, initProject, loadProject, setProjectKey, listProjects,
 } from "../mods/hub/lib/project.mjs";
 import { withLock } from "../mods/hub/lib/fsx.mjs";
+import { prCheck, prepareMerge, executeMerge } from "../mods/hub/lib/github.mjs";
 import { printable } from "../mods/hub/lib/text.mjs";
 
 const { HubRuleError } = F;
-const BOOLEAN_FLAGS = new Set(["json", "all", "from-board"]);
+const BOOLEAN_FLAGS = new Set(["json", "all", "from-board", "claim"]);
 
 function parseArgs(argv) {
   const pos = [];
@@ -89,17 +90,20 @@ async function confirmTty(summary) {
   return String(answer).trim() === "yes";
 }
 
+// Only the user acts: the board passes --from-board, a terminal asks for "yes".
+async function userGate(flags, question, refusal) {
+  if (flags["from-board"]) return;
+  if (!process.stdin.isTTY) fail("only the user can approve: run this in a terminal and type yes, or press the button on the board");
+  if (!(await confirmTty(question))) fail(refusal);
+}
+
 async function approveCmd(pos, flags) {
   need(pos, 1, "approve <flow> [--from-board]");
   const project = currentProject(flags);
   const id = resolveFlow(project.name, pos[0]);
   const f = loadFlow(project.name, id);
   const gate = flags.gate ?? (f.level === "large" && !f.approvals.spec ? "spec" : "plan");
-  if (!flags["from-board"]) {
-    if (!process.stdin.isTTY) fail("only the user can approve: run this in a terminal and type yes, or press Approve on the board");
-    const ok = await confirmTty(`Approve the ${gate} of ${f.id} (${f.title})?`);
-    if (!ok) fail("not approved");
-  }
+  await userGate(flags, `Approve the ${gate} of ${f.id} (${f.title})?`, "not approved");
   const via = flags["from-board"] ? "board" : "terminal";
   const r = updateFlow(project.name, id, (cur) => {
     const res = F.approve(cur, gate);
@@ -241,6 +245,27 @@ const HANDLERS = {
     need(pos, 2, "merged <flow> <n>");
     const n = num(pos[1], "part number");
     change(pos, flags, "merged <flow> <n>", (cur) => F.partMerged(cur, n));
+  },
+  async "pr-check"(_pos, flags) {
+    const res = prCheck({ claim: Boolean(flags.claim) });
+    const text = res.flows.map((f) => {
+      const head = `${f.project}/${f.flow} part ${f.part} PR #${f.pr}`;
+      if (f.error) return `${head}: ERROR ${f.error}`;
+      return [`${head}: ${f.facts.state}, checks ${f.facts.checks}`, ...f.events.map((e) => `  ${e.type}: ${e.detail}`)].join("\n");
+    }).join("\n");
+    emit(res, text || "no open pull requests");
+  },
+  async merge(pos, flags) {
+    need(pos, 2, "merge <flow> <n> --head <oid> [--from-board]");
+    if (!flags.head) fail("--head <oid> is required");
+    if (!flags["from-board"] && !process.stdin.isTTY) await userGate(flags, "", "");
+    const project = currentProject(flags);
+    const id = resolveFlow(project.name, pos[0]);
+    const n = num(pos[1], "part number");
+    const number = prepareMerge(project, loadFlow(project.name, id), n, flags.head);
+    await userGate(flags, `Merge PR #${number} of ${id} at ${flags.head}?`, "not merged: not confirmed");
+    const r = executeMerge(project, id, n, number, flags.head);
+    emit({ flow: r.flow, merged: { pr: number, head: flags.head } }, `${id}: merged PR #${number}`);
   },
   async wait(pos, flags) { need(pos, 2, 'wait <flow> "<text>"'); change(pos, flags, "wait", (cur) => F.wait(cur, pos[1])); },
   async block(pos, flags) { need(pos, 2, 'block <flow> "<text>"'); change(pos, flags, "block", (cur) => F.block(cur, pos[1])); },

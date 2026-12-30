@@ -1,0 +1,156 @@
+// Pull request logic: what changed on each open PR (pr-check) and the guarded merge.
+import { runGh } from "./gh.mjs";
+import * as F from "./flow.mjs";
+import { listFlows, updateFlow } from "./store.mjs";
+import { listProjects } from "./project.mjs";
+import { printable } from "./text.mjs";
+
+export const AGENT_MARKER = "<!-- hub:agent -->";
+const FIELDS = "state,headRefOid,statusCheckRollup,mergeable,mergeStateStatus,author,reviews,comments";
+const BAD_CONCLUSIONS = ["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"];
+const OK_CONCLUSIONS = ["SUCCESS", "NEUTRAL", "SKIPPED"];
+const NOT_MERGEABLE_STATES = ["BLOCKED", "DIRTY", "BEHIND", "UNKNOWN"];
+
+const snippet = (s) => printable(s ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+
+export function fetchPr(github, number) {
+  const { stdout } = runGh(["pr", "view", String(number), "--repo", github, "--json", FIELDS]);
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    throw new Error(`gh returned unreadable output for PR #${number}`);
+  }
+}
+
+// "passing" | "failing" | "pending" | "none" from a statusCheckRollup array.
+export function checksState(rollup) {
+  const list = Array.isArray(rollup) ? rollup : [];
+  if (list.length === 0) return "none";
+  let pending = false;
+  for (const c of list) {
+    const verdict = c.conclusion || c.state || "";
+    if (BAD_CONCLUSIONS.includes(verdict) || verdict === "FAILURE" || verdict === "ERROR") return "failing";
+    if (OK_CONCLUSIONS.includes(verdict)) continue;
+    pending = true;
+  }
+  return pending ? "pending" : "passing";
+}
+
+export function factsOf(view) {
+  return {
+    state: view.state,
+    headRefOid: view.headRefOid,
+    checks: checksState(view.statusCheckRollup),
+    mergeable: view.mergeable === "MERGEABLE" && !NOT_MERGEABLE_STATES.includes(view.mergeStateStatus),
+  };
+}
+
+export function eventsOf(view, facts) {
+  if (facts.state === "MERGED") return [{ key: "merged", type: "merged", detail: "PR was merged" }];
+  if (facts.state === "CLOSED") return [{ key: "closed", type: "closed", detail: "PR was closed without merging" }];
+  const events = [];
+  if (facts.checks === "failing") events.push({ key: `ci:${facts.headRefOid}`, type: "ci-failed", detail: `checks failed on ${String(facts.headRefOid).slice(0, 7)}` });
+  for (const r of view.reviews ?? []) {
+    if (r.state === "CHANGES_REQUESTED") events.push({ key: `review:${r.id}`, type: "changes-requested", detail: snippet(r.body) || `${r.author?.login ?? "reviewer"} requested changes` });
+  }
+  const prAuthor = view.author?.login;
+  for (const c of view.comments ?? []) {
+    const login = c.author?.login ?? "";
+    const bot = login.includes("coderabbit");
+    if (bot || (!(c.body ?? "").includes(AGENT_MARKER) && login !== prAuthor)) {
+      events.push({ key: `comment:${c.id}`, type: "comment", detail: `${printable(login)}: ${snippet(c.body)}` });
+    }
+  }
+  return events;
+}
+
+class NothingToClaim extends Error {}
+
+// Record events as dispatched and apply merged/closed, all under the flow lock.
+// Returns the events that this call won.
+function claim(project, flowId, n, number, events) {
+  try {
+    let won = [];
+    updateFlow(project, flowId, (cur) => {
+      const p = cur.parts.find((x) => x.n === n);
+      if (!p || p.state !== "pr" || p.pr !== number) throw new NothingToClaim();
+      const done = cur.dispatched ?? {};
+      won = events.filter((e) => !(e.key in done));
+      if (won.length === 0) throw new NothingToClaim();
+      const at = new Date().toISOString();
+      let flow = { ...structuredClone(cur), dispatched: { ...done, ...Object.fromEntries(won.map((e) => [e.key, at])) } };
+      const logs = [`claimed ${won.map((e) => e.key).join(", ")} for part ${n}`];
+      for (const e of won) {
+        if (e.type === "merged" || e.type === "closed") {
+          const r = (e.type === "merged" ? F.partMerged : F.partClosed)(flow, n);
+          flow = r.flow;
+          logs.push(r.log);
+        }
+      }
+      return { flow, log: logs.join("; ") };
+    });
+    return won;
+  } catch (e) {
+    if (e instanceof NothingToClaim) return [];
+    throw e;
+  }
+}
+
+export function prCheck({ claim: doClaim = false } = {}) {
+  const out = [];
+  for (const proj of listProjects()) {
+    if (proj.error || !proj.github) continue;
+    for (const entry of listFlows(proj.name)) {
+      if (entry.error) continue;
+      for (const p of entry.flow.parts) {
+        if (p.state !== "pr" || !Number.isInteger(p.pr)) continue;
+        const item = { project: proj.name, flow: entry.flow.id, part: p.n, pr: p.pr };
+        try {
+          const view = fetchPr(proj.github, p.pr);
+          const facts = factsOf(view);
+          let events = eventsOf(view, facts);
+          if (doClaim) events = claim(proj.name, entry.flow.id, p.n, p.pr, events);
+          out.push({ ...item, facts, events });
+        } catch (e) {
+          out.push({ ...item, facts: null, events: [], error: printable(e.message) });
+        }
+      }
+    }
+  }
+  return { flows: out };
+}
+
+const refuse = (why) => { throw new F.HubRuleError(`not merged: ${why}`); };
+
+// Check everything that can be checked before the user confirms. Returns the PR number.
+export function prepareMerge(project, flow, n, head) {
+  if (!project.github) refuse("this project has no GitHub repository");
+  if (project.auto_merge !== true) refuse("auto-merge is off for this project");
+  const p = flow.parts.find((x) => x.n === n);
+  if (!p) refuse(`no part ${n}`);
+  if (p.state !== "pr" || !Number.isInteger(p.pr)) refuse(`part ${n} has no open PR (it is ${p.state})`);
+  let view;
+  try {
+    view = fetchPr(project.github, p.pr);
+  } catch (e) {
+    refuse(`could not read PR #${p.pr}: ${printable(e.message)}`);
+  }
+  const facts = factsOf(view);
+  if (facts.state !== "OPEN") refuse(`PR is ${facts.state}`);
+  if (facts.headRefOid !== head) refuse(`head moved (the board showed ${head}, the PR is at ${facts.headRefOid})`);
+  if (facts.checks === "failing" || facts.checks === "pending") refuse(`checks are ${facts.checks}`);
+  if (!facts.mergeable) refuse(`not mergeable (mergeable ${view.mergeable}, status ${view.mergeStateStatus})`);
+  return p.pr;
+}
+
+export function executeMerge(project, flowId, n, number, head) {
+  try {
+    runGh(["pr", "merge", String(number), "--repo", project.github, `--${project.merge_method}`, "--match-head-commit", head]);
+  } catch (e) {
+    refuse(`gh refused: ${printable(e.message)}`);
+  }
+  return updateFlow(project.name, flowId, (cur) => {
+    const r = F.partMerged(cur, n);
+    return { flow: r.flow, log: `${r.log} (PR #${number} merged at ${head})` };
+  });
+}
