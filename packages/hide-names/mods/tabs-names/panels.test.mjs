@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { panelTools } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain } from "./panels.js";
 import { formatShortcut } from "./shortcut.js";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
@@ -8,47 +8,79 @@ const files = { id: "files", content: { mod: "file-explorer" } };
 const changes = { id: "changes", content: { mod: "git-panel" } };
 const search = { id: "search", content: { mod: "project-search" } };
 const body = { children: [files, changes, search] };
+const flat = tools => [...tools.main, ...tools.more];
 
-test("toolbar order and label widths are independent of stack order", () => {
-  const { buttons, enabled } = panelTools(body, null);
-  assert.deepEqual(buttons.map(b => [b.id, b.label, b.width, b.open]), [
-    ["files", "Files", 64, undefined],
-    ["search", "Search", 78, "project-search.open"],
-    ["changes", "Git", 54, undefined],
-  ]);
-  assert.deepEqual(enabled, new Set(["files", "search", "changes"]));
+test("panelTools splits definitions into main and more", () => {
+  const issues = { id: "issues", content: { mod: "issues" } }, database = { id: "database", content: { mod: "database-explorer" } };
+  const tools = panelTools({ children: [issues, search, database, changes, files] }, null);
+  assert.deepEqual(tools.main.map(b => [b.id, b.group, b.label, b.width]), [["files", "main", "Files", 64], ["changes", "main", "Git", 54]]);
+  assert.deepEqual(tools.more.map(b => [b.id, b.group, b.open]), [
+    ["search", "more", "project-search.open"], ["database", "more", undefined], ["issues", "more", undefined]]);
+  assert.deepEqual(tools.enabled, new Set(["files", "changes", "search", "database", "issues"]));
+});
+
+test("hidden stack children are left out of both groups", () => {
+  const tools = panelTools({ children: [{ ...files, hidden: true }, changes, { ...search, hidden: true }] }, null);
+  assert.deepEqual(flat(tools).map(b => b.id), ["changes"]);
+  assert.ok(!tools.enabled.has("files") && !tools.enabled.has("search"));
+});
+
+test("more is empty when none of its panels is installed", () => {
+  assert.deepEqual(panelTools({ children: [files, changes] }, null).more, []);
+  assert.deepEqual(panelTools({ children: [] }, null), { main: [], more: [], enabled: new Set() });
+});
+
+test("Changes has a count, Files has none, and Commissions' slot is skipped while its child is absent", () => {
+  const tools = panelTools(body, null);
+  assert.equal(typeof tools.main.find(b => b.id === "changes").count, "function");
+  assert.equal(tools.main.find(b => b.id === "files").count, undefined);
+  assert.ok(!flat(tools).some(b => b.id === "commissions"));
+});
+
+test("labels default to on when the shared key is unset", () => {
+  assert.equal(toolbarLabels(undefined), true);
+  assert.equal(toolbarLabels(null), true);
+  assert.equal(toolbarLabels(true), true);
+  assert.equal(toolbarLabels(false), false);
+});
+
+test("the count of changes is the number of lines git status --porcelain prints", () => {
+  assert.equal(countPorcelain(" M a.js\n?? b.js\nA  c.js\n"), 3);
+  assert.equal(countPorcelain(""), 0);
+  assert.equal(countPorcelain(null), null);
 });
 
 test("Herdr's Changes keeps its own label and does not qualify for the Git shortcut", () => {
-  const { buttons } = panelTools({ children: [files, { id: "changes", content: { mod: "changes" } }] });
-  assert.equal(buttons[1].label, "Changes");
-  assert.equal(buttons[1].width, 86);
-  assert.notEqual(buttons[1].mod, "git-panel");
+  const { main } = panelTools({ children: [files, { id: "changes", content: { mod: "changes" } }] });
+  assert.equal(main[1].label, "Changes");
+  assert.equal(main[1].width, 86);
+  assert.notEqual(main[1].mod, "git-panel");
 });
 
 test("Issues stands after Git, only while its block shows its mod and is not hidden", () => {
   const issues = { id: "issues", content: { mod: "issues" } }, database = { id: "database", content: { mod: "database-explorer" } };
-  const { buttons, enabled } = panelTools({ children: [files, changes, database, search, issues] }, null);
-  assert.deepEqual(buttons.map(b => b.label), ["Files", "Search", "Git", "Issues", "Databases"]);
-  assert.ok(enabled.has("issues"), "a space's choice of it is restored");
+  const tools = panelTools({ children: [files, changes, database, search, issues] }, null);
+  assert.deepEqual(flat(tools).map(b => b.label), ["Files", "Git", "Search", "Databases", "Issues"]);
+  assert.ok(tools.enabled.has("issues"), "a space's choice of it is restored");
   for (const child of [{ ...issues, hidden: true }, { id: "issues", content: { mod: "other" } }]) {
     const off = panelTools({ children: [files, child] }, ["files", "issues"]);
-    assert.deepEqual(off.buttons.map(b => b.id), ["files"]);
+    assert.deepEqual(flat(off).map(b => b.id), ["files"]);
     assert.ok(!off.enabled.has("issues"));
   }
 });
 
 test("workspace switches apply to Files and Changes and preserve custom choices", () => {
-  const { buttons, enabled } = panelTools(body, ["custom"]);
-  assert.deepEqual(buttons.map(b => b.id), ["search"]);
+  const { main, more, enabled } = panelTools(body, ["custom"]);
+  assert.deepEqual(main, []);
+  assert.deepEqual(more.map(b => b.id), ["search"]);
   assert.deepEqual(enabled, new Set(["custom", "search"]));
 });
 
 test("stale preferences cannot draw or restore an unavailable panel", () => {
   for (const children of [[], [{ ...search, hidden: true }], [{ id: "search", content: { mod: "other" } }]]) {
-    const { buttons, enabled } = panelTools({ children }, ["files", "changes", "search"]);
-    assert.deepEqual(buttons, []);
-    assert.equal(enabled.size, 0);
+    const tools = panelTools({ children }, ["files", "changes", "search"]);
+    assert.deepEqual(flat(tools), []);
+    assert.equal(tools.enabled.size, 0);
   }
 });
 
@@ -56,22 +88,22 @@ test("a tooltip has the key that is bound to what its button does, and Herdr's o
   const { tipOf } = functionsFrom(new URL("./main.js", import.meta.url), { View: class {}, formatShortcut, window: () => ({ platform: "macos" }) }, ["tipOf"]);
   const bindings = [["terminal", "alt-1", "tabs-names.toggle-git"], ["global", "ctrl-cmd-g", "tabs-names.toggle-git"], ["global", "ctrl-cmd-d", "tabs-names.toggle-database"]]
     .map(([section, keys, action]) => ({ section, keys, action }));
-  const tips = (children, bindings) => panelTools({ children }).buttons.map(b => tipOf(b.label, b.toggle, bindings));
+  const tips = (children, bindings) => flat(panelTools({ children })).map(b => tipOf(b.label, b.toggle, bindings));
   const database = { id: "database", content: { mod: "database-explorer" } };
-  assert.deepEqual(tips([files, changes, search, database], bindings), ["Files", "Search", "Git (⌃⌘G)", "Databases (⌃⌘D)"]);
+  assert.deepEqual(tips([files, changes, search, database], bindings), ["Files", "Git (⌃⌘G)", "Search", "Databases (⌃⌘D)"]);
   assert.deepEqual(tips([changes, database], []), ["Git", "Databases"]);
   assert.deepEqual(tips([{ id: "changes", content: { mod: "changes" } }], bindings), ["Changes"]);
 });
 
 test("Hub stands after Extensions, only while its block shows its mod", () => {
   const extensions = { id: "extensions", content: { mod: "extensions" } }, hub = { id: "hub", type: "block", content: { mod: "hub" } };
-  const { buttons, enabled } = panelTools({ children: [hub, files, changes, search, extensions] }, null);
-  assert.deepEqual(buttons.map(b => [b.label, b.width]), [["Files", 64], ["Search", 78], ["Git", 54], ["Extensions", 102], ["Hub", 60]]);
-  assert.equal(buttons.at(-1).icon, "mods/hub/hub.svg");
-  assert.ok(enabled.has("hub"), "a space's choice of it is restored");
+  const tools = panelTools({ children: [hub, files, changes, search, extensions] }, null);
+  assert.deepEqual(flat(tools).map(b => [b.label, b.width]), [["Files", 64], ["Git", 54], ["Search", 78], ["Extensions", 102], ["Hub", 60]]);
+  assert.equal(tools.more.at(-1).icon, "mods/hub/hub.svg");
+  assert.ok(tools.enabled.has("hub"), "a space's choice of it is restored");
   for (const child of [{ ...hub, hidden: true }, { id: "hub", content: { mod: "other" } }]) {
     const off = panelTools({ children: [files, child] }, ["files", "hub"]);
-    assert.deepEqual(off.buttons.map(b => b.id), ["files"]);
+    assert.deepEqual(flat(off).map(b => b.id), ["files"]);
     assert.ok(!off.enabled.has("hub"));
   }
 });

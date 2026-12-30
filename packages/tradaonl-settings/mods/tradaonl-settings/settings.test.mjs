@@ -376,10 +376,10 @@ test("Features switches share choices across layouts and keep the interval throu
   // Each feature is under the part of the window it shows in.
   assert.deepEqual(groups.map(group => group.slice(0, 3)), [["Sidebar", "Agent Usage", "Machine Stats"], ["Right panel", "Issues", "Database Explorer"],
     ["Tabs and pane headers", "Toolbar labels", "Holiday Goodies"], ["Status bar", "Music player", "Music app"]]);
-  // The labels are no feature: their switch has a key of its own, and is off at first.
-  assert.equal(controls.get("toolbar-labels").on, false);
+  // The labels are no feature: their switch has a key of its own, and is on at first.
+  assert.equal(controls.get("toolbar-labels").on, true);
   controls.get("toolbar-labels").click();
-  assert.deepEqual(state, { "tabs-names.toolbarLabels": true });
+  assert.deepEqual(state, { "tabs-names.toolbarLabels": false });
   refresh.click("30");
   const app = controls.get("music-player");
   assert.deepEqual([app.value, ...Array.from(app.choices, c => c[1])], ["spotify", "Spotify", "Apple Music"]);
@@ -471,9 +471,9 @@ test("a switch has the name of its row in both states", () => {
   mod.appRow({}, custom, 0, true);
   mod.appRow({}, custom, 0, false);
   mod.features({});
-  state["tabs-names.toolbarLabels"] = true;
+  state["tabs-names.toolbarLabels"] = false;
   mod.features({});
-  assert.deepEqual(labels, [["Studio", true], ["Studio", false], ["Toolbar labels", false], ["Toolbar labels", true]]);
+  assert.deepEqual(labels, [["Studio", true], ["Studio", false], ["Toolbar labels", true], ["Toolbar labels", false]]);
 });
 
 test("the first choice keeps what the layout's options show, and nothing else of them", () => {

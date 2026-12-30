@@ -408,7 +408,7 @@ export default class TradaonlSettings extends View {
     }
     // The names beside the tab row's buttons, or icons only. It is no feature of its own: tabs-names
     // reads the key on its next draw.
-    const labels = shared(TOOLBAR_LABELS) === true;
+    const labels = shared(TOOLBAR_LABELS) !== false;
     const tabs = [row(t, "Toolbar labels",
       "Names beside the Editor, Files, Search and Git buttons. Off, they are icons, each named in its tooltip. A window too narrow for the names shows the icons, and one too narrow for the icons hides the buttons.",
       toggle(t, "toolbar-labels", "Toolbar labels", labels, () => setShared(TOOLBAR_LABELS, !labels))),
