@@ -441,6 +441,8 @@ export async function deliver(card, choice, io, store = defaultStore()) {
   const prose = card.guard.delivery === "send";
   const option = typeof choice === "number" ? card.options.find((o) => o.n === choice) : null;
   if (typeof choice === "number" && !option) throw new Error(`No option ${choice} on this card`);
+  // Typed text only on a prose card (delivery "send"): a numbered dialog takes keys, never text.
+  if (typeof choice === "object" && !prose) throw new Error("Typed answers go only to a prose card");
   if (prose || typeof choice === "object") {
     const message = typeof choice === "object" ? String(choice?.text ?? "") : option.label.replace(/\s*\(recommended\)\s*$/i, "");
     if (!message) throw new Error("Nothing to send");

@@ -220,7 +220,7 @@ export default class Commissions extends View {
 
   sendTyped(cx) {
     const card = this.shown?.find((c) => c.id === this.typing), text = this.input.value().trim();
-    if (!card || !text) return;
+    if (!card || !text || card.guard?.delivery !== "send") return;
     this.answer(card, { text }, cx, text);
   }
 

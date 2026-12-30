@@ -188,6 +188,18 @@ test("deliver sends nothing to the same options under a different command", asyn
   assert.deepEqual(texts, []);
 });
 
+test("deliver refuses typed text on a numbered card, even with its dialog still shown", async () => {
+  const t2 = term("t2", { status: "blocked", report: PERMISSION_REPORT });
+  const [card] = await scan([t2], screens({ t2: fixture("claude-bash") }));
+  assert.notEqual(card.guard.delivery, "send");
+  const { keys, sendKeys } = keyLog();
+  const texts = [];
+  await assert.rejects(deliver(card, { text: "yes" }, { readScreen: screens({ t2: fixture("claude-bash") }), sendKeys,
+    sendText: async (a, x) => { texts.push(x); }, terminal: liveAs(t2) }), /prose card/);
+  assert.deepEqual(keys, []);
+  assert.deepEqual(texts, []);
+});
+
 test("deliver sends nothing once the turn has moved on", async () => {
   const t1 = term("t1", { status: "blocked", report: DIALOG_REPORT });
   const [card] = await scan([t1], screens({ t1: fixture("claude-dialog") }));

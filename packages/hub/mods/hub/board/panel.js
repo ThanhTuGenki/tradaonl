@@ -193,7 +193,6 @@ export function enterMerges(e, keyUpSeen, openedAt, now = Date.now()) {
   return Boolean(keyUpSeen) || now - Number(openedAt) >= ENTER_QUIET_MS;
 }
 
-// A manual launch of the same flow and task within this long is a second press: ignored.
 // The watch of ~/hub failed (no folder yet, or Herdr refused the watch). Every NO_FOLDER_MS the runner
 // looks whether the folder is there; it reads status only when the folder has just appeared, or at
 // most every NO_WATCH_MS while it is there and cannot be watched. Never while it is missing.
@@ -205,6 +204,7 @@ export function fallbackRead(there, wasThere, lastRead, now = Date.now()) {
   return now - lastRead >= NO_WATCH_MS;
 }
 
+// A manual launch of the same flow and task within this long is a second press: ignored.
 export const RELAUNCH_MS = 10000;
 export function pressedAgain(recent, once, now = Date.now()) {
   const at = recent.get(once);
