@@ -14,13 +14,14 @@
 // tasks while the agents are here; this view reads them instead (`start()`), unless the Agent tasks
 // switch is off.
 
-import { panes, spaces, focused, layoutOptions, machines } from "herdr";
+import { panes, spaces, focused, layoutOptions, machines, exec, appHome, window, agents } from "herdr";
 import { labelsOf, nameUnder, helperChoices, helpersOf, kidStatus, agentRow, subRow, RANK } from "./agent-row.js";
 import { openAgentMenu } from "./agent-menu.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
 import { hidden as namesHidden } from "./names.js";
 import { TaskReader, TaskView } from "./tasks.js";
+import { startDetails } from "./agent-details.js";
 
 const MOD = "spaces-sidebar";
 const FOLDED = "agents.folded";
@@ -117,6 +118,8 @@ export class UnderSpaces {
   // From the sidebar's `init`, outside a check: reads tasks only while the agents are drawn here.
   start(cx) {
     this.tasks.start(cx, under);
+    // Model, effort and context of the Claude agents (agent-details.js): one python3 run for all of them.
+    startDetails(cx, () => ({ exec, appHome, window, agents }));
   }
 
   // Once per render, before the rows.

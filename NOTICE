@@ -18,7 +18,9 @@ license texts are kept unchanged in LICENSES/.
 2. Over9k (Extensions panel)
    Copyright (c) 2026 the Over9k authors
    MIT License (LICENSES/MIT-herdr-over9k.txt)
-   Files: packages/extensions/
+   Files: packages/extensions/, and agent-info.py in packages/spaces-sidebar/
+   (adapted from claude-info.py: macOS and Linux only; keeps model, effort and
+   context; reads the conversation from its end; writes under ~/.cache/tradaonl).
    Changes in tradaonl: renamed (mod extensions).
 
 3. herdr-architect

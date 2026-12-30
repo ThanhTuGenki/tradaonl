@@ -12,7 +12,9 @@ class TaskView {
   rows(_t, a, tasks, { indent }) { return tasks ? [`tasks of ${a.address} at ${indent}`] : []; }
   chip(_t, a, tasks) { return tasks ? `chip of ${a.address}` : null; }
 }
-const { bySpace, treeHere, agentOrder, agentSnapshot, UnderSpaces, under } = functionsFrom(source("./agents.js"), { ...rows, TaskReader, TaskView }, ["bySpace", "treeHere", "agentOrder", "agentSnapshot", "UnderSpaces", "under"]);
+const detailsStarted = [];
+const startDetails = (cx) => { detailsStarted.push(cx); };
+const { bySpace, treeHere, agentOrder, agentSnapshot, UnderSpaces, under } = functionsFrom(source("./agents.js"), { ...rows, TaskReader, TaskView, startDetails }, ["bySpace", "treeHere", "agentOrder", "agentSnapshot", "UnderSpaces", "under"]);
 
 const agent = (address, space, more = {}) => ({ address, space, status: "idle", pinned: false, ...more });
 const live = (address, parent, status) => ({ address, parent, state: "live", status });
@@ -295,8 +297,10 @@ test("each agent's tasks go between its row and its helpers, a kept helper's und
 
 test("the sidebar reads tasks only while the agents are under their spaces", () => {
   started.length = 0;
+  detailsStarted.length = 0;
   new UnderSpaces().start({});
   assert.deepEqual(started, [under]);
+  assert.equal(detailsStarted.length, 1); // and the Claude agents' details are read (agent-details.js)
 });
 
 test("the rail ends with the expand row only while the agents are under their spaces", () => {
