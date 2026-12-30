@@ -11,7 +11,7 @@ import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, setCount, getCount, COUNT_WIDTH } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, setCount, getCount, fitPanels, TOOL_ICON_WIDTH } from "./panels.js";
 // names: the key in a toolbar button's tooltip.
 import { formatShortcut } from "./shortcut.js";
 
@@ -47,13 +47,10 @@ function savedPanels() {
 }
 
 // names: Editor toggles a pane and sits apart from the panel buttons.
-const EDITOR_WIDTH = 71;
-const TOOL_ICON_WIDTH = 28;
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
 // names: the ⋯ button of the more menu, and how often the Changes count is read.
-const MORE_WIDTH = 28;
 const CHANGES_EVERY = 5000;
-const EDITOR_GAP = 4;
+const EDITOR_GAP = 4; // same as panels.js
 // names: a toolbar button's tooltip, with the key bound to the command of this mod that does the same.
 function tipOf(text, command, bindings) {
   const bound = command && bindings.find(b => b.section === "global" && b.action === `tabs-names.${command}`)?.keys;
@@ -448,12 +445,12 @@ export default class Tabs extends View {
     const tabRoom = rowWidth - left - right - restore - captionWidth - tabButtons;
     // Keep room for the active tab before giving any of it to the panels.
     // names: the main buttons are pills with a label and a count; the rest go behind one ⋯ button.
-    const moreWidth = moreTools.length ? MORE_WIDTH + EDITOR_GAP : 0;
-    const panelWidths = main.reduce((sum, button) => sum + button.width + (countOf(button) ? COUNT_WIDTH : 0) + EDITOR_GAP, moreWidth + (editor ? EDITOR_WIDTH + EDITOR_GAP : 0));
-    const iconWidths = main.length * (TOOL_ICON_WIDTH + EDITOR_GAP) + moreWidth + (editor ? TOOL_ICON_WIDTH + EDITOR_GAP : 0);
-    const panelLabels = toolbarLabels(shared(TOOLBAR_LABELS)) && tabRoom >= 110 + panelWidths;
-    const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
-    const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
+    // Labels when they fit, else icons, else Editor and the main panels join the ⋯ popup (see fitPanels()).
+    const fit = fitPanels({ room: tabRoom - 110, main, more: moreTools, editor, labels: toolbarLabels(shared(TOOLBAR_LABELS)), count: countOf });
+    const panelLabels = fit.mode === "labels";
+    const panelIcons = fit.mode !== "popup";
+    const popupItems = [...fit.popup, ...moreTools.map(b => ({ ...b, group: "more" }))];
+    const tabWidth = tabRoom - fit.need[fit.mode];
     const narrowTab = tabWidth < 145;
 
     const stop = (_e, cx) => cx.stop_propagation();
@@ -567,13 +564,13 @@ export default class Tabs extends View {
       return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx), panelLabels ? null : tipOf(label, toggle, bindings), countOf(button));
     };
     // names: the ⋯ button lists the other panels in the tabs-more popup, which runs tabs-names.panel-<id>.
-    const moreOn = panel && !panel.hidden && moreTools.some(b => b.id === body?.active);
+    const moreOn = panel && !panel.hidden && popupItems.some(b => b.id === body?.active);
     const moreButton = () => h_flex().id("panel-more").size(TOOL_ICON_WIDTH).flex_none().items_center().justify_center().rounded(PILL_HEIGHT / 2)
       .role("button").accessibility_label("More panels").tooltip("More panels")
       .border_1().border_color(moreOn ? t.border : t.chrome + "00").when(moreOn, el => el.bg(t.raised)).text_color(moreOn ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-      .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: moreTools.length * 31 + 10, at: "pointer",
-        props: { items: moreTools.map(({ id, label, icon }) => ({ id, label, icon })) } }))
+      .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: popupItems.length * 31 + 10 + (fit.popup.length && moreTools.length ? 7 : 0), at: "pointer",
+        props: { items: popupItems.map(({ id, label, icon, command, group }) => ({ id, label, icon, command, group })) } }))
       .child(svg("mods/tabs-names/more.svg").size(15));
     const windowIcon = name => svg(`mods/tabs-names/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
@@ -631,10 +628,10 @@ export default class Tabs extends View {
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         // names: Editor, then the panels of panels.js.
-        .when(panelIcons && editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
+        .when(fit.editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
           () => this.editorAction(selected, "toggle-editor"), tipOf(editorOpen ? "Close this tab’s File Editor" : "Open this tab’s File Editor", "toggle-editor", bindings)).mr(EDITOR_GAP)))
-        .when(panelIcons, el => el.child(h_flex().gap(EDITOR_GAP).flex_none().items_center().children(main.map(panelButton))
-          .when(moreTools.length > 0, el => el.child(moreButton()))))
+        .child(h_flex().gap(EDITOR_GAP).flex_none().items_center().children(fit.pills.map(panelButton))
+          .when(popupItems.length > 0, el => el.child(moreButton())))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))

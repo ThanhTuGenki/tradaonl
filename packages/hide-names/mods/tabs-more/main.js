@@ -19,7 +19,7 @@ export default class TabsMore extends View {
 
   pick(item) {
     if (this.overlay) closeOverlay(this.overlay);
-    run(`tabs-names.panel-${item.id}`);
+    run(item.command ? `tabs-names.${item.command}` : `tabs-names.panel-${item.id}`);
   }
 
   render() {
@@ -34,11 +34,14 @@ export default class TabsMore extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .children(items.map((item, i) => Button.new(`more-${item.id}`).role("menu_item").accessibility_label(item.label)
+      .children(items.flatMap((item, i) => [
+        // A thin line between the main panels (and Editor) and the more group.
+        ...(i > 0 && item.group !== items[i - 1].group ? [div().h(1).mx(8).my(3).flex_none().bg(t.border)] : []),
+        Button.new(`more-${item.id}`).role("menu_item").accessibility_label(item.label)
         .h(31).w_full().px(8).flex().flex_row().gap(9).rounded(7).items_center().flex_none().text_color(t.foreground)
         .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
         .on_click(() => this.pick(item))
         .child(svg(item.icon).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(item.label))));
+        .child(div().flex_1().min_w(0).truncate().child(item.label))]));
   }
 }

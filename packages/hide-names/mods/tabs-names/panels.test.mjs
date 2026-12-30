@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { panelTools, toolbarLabels, countPorcelain, statusArgs } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, fitPanels } from "./panels.js";
 import { formatShortcut } from "./shortcut.js";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
@@ -137,4 +137,48 @@ test("a unitless line_height is a multiple of the font size, so the count badge 
   const source = readFileSync(new URL("./main.js", import.meta.url), "utf8");
   for (const [, value] of source.matchAll(/\.line_height\(\s*([0-9.]+)\s*\)/g)) assert.ok(Number(value) <= 3, `line_height(${value}) is ${value} times the text size`);
   assert.match(source, /cnt = [^\n]*\n?[^\n]*line_height\("15px"\)/);
+});
+
+const fitInput = (room, extra = {}) => {
+  const tools = panelTools({ children: [files, changes, search] }, null);
+  return { room, main: tools.main, more: tools.more, editor: true, labels: true, count: () => 0, ...extra };
+};
+
+test("at a wide width Editor, Files and Git show as pills with labels", () => {
+  const fit = fitPanels(fitInput(600));
+  assert.equal(fit.mode, "labels");
+  assert.deepEqual(fit.pills.map(b => b.id), ["files", "changes"]);
+  assert.deepEqual(fit.popup, []);
+  assert.equal(fit.editor, true);
+  assert.equal(fit.more, true);
+});
+
+test("a little narrower they keep to icons", () => {
+  const fit = fitPanels(fitInput(150));
+  assert.equal(fit.mode, "icons");
+  assert.deepEqual(fit.pills.map(b => b.id), ["files", "changes"]);
+  assert.deepEqual(fit.popup, []);
+});
+
+test("at a narrow width the more button stays and the main panels move to the popup", () => {
+  const fit = fitPanels(fitInput(40));
+  assert.equal(fit.more, true, "the ⋯ button is always drawn");
+  assert.deepEqual(fit.pills, []);
+  assert.equal(fit.editor, false, "Editor leaves the bar too");
+  assert.deepEqual(fit.popup.map(b => b.id), ["editor", "files", "changes"], "the main panels come first, above the more group");
+  assert.equal(fit.mode, "popup");
+});
+
+test("with no more panels the ⋯ button is still drawn, and Editor is left out when the editor is not installed", () => {
+  const tools = panelTools({ children: [files, changes] }, null);
+  const fit = fitPanels({ room: 0, main: tools.main, more: tools.more, editor: false, labels: true, count: () => 0 });
+  assert.equal(fit.more, true);
+  assert.deepEqual(fit.popup.map(b => b.id), ["files", "changes"]);
+});
+
+test("a count badge makes the labelled pills wider, so they fall back to icons sooner", () => {
+  const need = fitPanels(fitInput(0)).need;
+  assert.equal(fitPanels(fitInput(need.labels)).mode, "labels");
+  assert.equal(fitPanels(fitInput(need.labels - 1, { count: b => b.id === "changes" ? 3 : 0 })).mode, "icons");
+  assert.equal(fitPanels(fitInput(need.labels, { labels: false })).mode, "icons");
 });

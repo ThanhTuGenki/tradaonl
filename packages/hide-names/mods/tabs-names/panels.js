@@ -6,6 +6,11 @@
 // The Commissions panel goes first in the main group when its stack child exists (a later task adds
 // `{ id: "commissions", mod: "commissions", group: "main", count }` here): the loop skips an absent child.
 export const COUNT_WIDTH = 26;
+// Editor pill, an icon-only button, the ⋯ button, and the gap between buttons.
+export const EDITOR_WIDTH = 71;
+export const TOOL_ICON_WIDTH = 28;
+export const MORE_WIDTH = 28;
+export const EDITOR_GAP = 4;
 const counts = { changes: null };
 export function setCount(id, value) { counts[id] = value; }
 export const getCount = id => counts[id];
@@ -51,4 +56,26 @@ export function panelTools(body, workspace) {
     (button.group === "main" ? main : more).push(button.variant && button.variant.mod === mod ? { ...button, ...button.variant } : button);
   }
   return { main, more, enabled };
+}
+
+// How the panel buttons share `room` px (what the tab strip leaves once the active tab has its minimum).
+// The ⋯ button is always drawn. Main panels are pills with labels when they fit, else icons; when even
+// icons do not fit they (and Editor) leave the bar and head the popup of ⋯, above the more group.
+// `count(button)` is the badge number of a button (0: none). `need` says how much room each mode takes.
+export const EDITOR_ITEM = { id: "editor", label: "Editor", icon: "mods/workspace-chrome/square-pen.svg", command: "toggle-editor", group: "main" };
+export function fitPanels({ room, main, more, editor, labels, count = () => 0 }) {
+  const moreWidth = MORE_WIDTH + EDITOR_GAP;
+  const need = {
+    labels: main.reduce((sum, b) => sum + b.width + (count(b) > 0 ? COUNT_WIDTH : 0) + EDITOR_GAP, moreWidth + (editor ? EDITOR_WIDTH + EDITOR_GAP : 0)),
+    popup: moreWidth,
+    icons: main.length * (TOOL_ICON_WIDTH + EDITOR_GAP) + moreWidth + (editor ? TOOL_ICON_WIDTH + EDITOR_GAP : 0),
+  };
+  const mode = labels && room >= need.labels ? "labels" : room >= need.icons ? "icons" : "popup";
+  const inBar = mode !== "popup";
+  return {
+    mode, need, more: true,
+    pills: inBar ? main : [],
+    editor: inBar && Boolean(editor),
+    popup: inBar ? [] : [...(editor ? [EDITOR_ITEM] : []), ...main],
+  };
 }
