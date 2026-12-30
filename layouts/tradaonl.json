@@ -54,10 +54,10 @@
                 },
                 "corners": {
                   "radii": [
-                    11,
-                    11,
-                    11,
-                    11
+                    13,
+                    13,
+                    13,
+                    13
                   ],
                   "outside": "chrome"
                 }
@@ -96,10 +96,10 @@
                 },
                 "corners": {
                   "radii": [
-                    11,
-                    11,
-                    11,
-                    11
+                    13,
+                    13,
+                    13,
+                    13
                   ],
                   "outside": "chrome"
                 }
@@ -138,10 +138,10 @@
                 },
                 "corners": {
                   "radii": [
-                    11,
-                    11,
-                    11,
-                    11
+                    13,
+                    13,
+                    13,
+                    13
                   ],
                   "outside": "chrome"
                 }
@@ -407,12 +407,11 @@
                 {
                   "id": "main",
                   "type": "block",
-                  "background": "chrome",
+                  "background": "border",
                   "content": {
                     "tab": "active",
                     "pane": {
-                      "gap": 6,
-                      "radius": 14,
+                      "gap": 1,
                       "background": "background",
                       "border": {
                         "width": 1,
