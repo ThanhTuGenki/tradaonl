@@ -41,7 +41,8 @@ real herdr-core >/dev/null && link herdr-core
 for p in claude codex code open osascript textedit trash; do
   printf '#!/bin/sh\nprintf "%%s\\n" "$0 $*" >>%s/stub.log\nexit 1\n' "$DEMO" > "$DEMO/bin/$p"
 done
-cp "$SHOTS/spotify-osascript.sh" "$DEMO/bin/osascript"
+# Spotify Mini may not be shipped: then the stub above stands and the Spotify step is left out.
+if compgen -G "$REPO/packages/*/mods/spotify-mini/mod.json" >/dev/null; then cp "$SHOTS/spotify-osascript.sh" "$DEMO/bin/osascript"; fi
 # Machine stats reads this Mac through macmon when it's on the PATH: the stub answers with the
 # figures of the picture (RAM over 70%, for the second load color). The disk figure stays real.
 cat > "$DEMO/bin/macmon" <<'X'
@@ -360,10 +361,21 @@ SUBJECTS=(
 )
 n=${#AGES[@]}
 [ "${#SUBJECTS[@]}" -eq "$n" ] || { echo "build: each sample commit needs a subject"; exit 1; }
-[ "$(git rev-list --count HEAD)" -gt "$n" ] || { echo "build: the repository has too few commits to draw"; exit 1; }
-parent=$(git rev-parse "HEAD~$n")
+git rev-parse -q --verify HEAD >/dev/null || { echo "build: the repository has no commits to draw"; exit 1; }
+# The trees come from the first-parent history, newest first (index 0 is HEAD). A history shorter than
+# n + 1 commits reuses its oldest tree for the missing ones.
+chain=(); while read -r c; do chain+=("$c"); done < <(git rev-list --first-parent --max-count=$((n + 1)) HEAD)
+oldest=${chain[${#chain[@]}-1]}
+if [ "${#chain[@]}" -gt "$n" ]; then
+  parent=${chain[n]}
+else
+  t=$((now - (AGES[n - 1] + 1) * 60))
+  parent=$(GIT_AUTHOR_NAME="${AUTHORS[n % ${#AUTHORS[@]}]}" GIT_AUTHOR_EMAIL="dev@example.com" \
+    GIT_AUTHOR_DATE="@$t" GIT_COMMITTER_DATE="@$t" git commit-tree "$oldest^{tree}" -m "start")
+fi
 for ((i = n - 1; i >= 0; i--)); do
-  c=$(git rev-parse "HEAD~$i"); t=$((now - AGES[i] * 60))
+  c=$oldest; [ "$i" -lt "${#chain[@]}" ] && c=${chain[i]}
+  t=$((now - AGES[i] * 60))
   parent=$(GIT_AUTHOR_NAME="${AUTHORS[i % ${#AUTHORS[@]}]}" GIT_AUTHOR_EMAIL="dev@example.com" \
     GIT_AUTHOR_DATE="@$t" GIT_COMMITTER_DATE="@$t" git commit-tree "$c^{tree}" -p "$parent" -m "${SUBJECTS[i]}")
 done

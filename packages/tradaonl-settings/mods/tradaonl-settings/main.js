@@ -20,7 +20,7 @@ const savedExtensions = () => {
 // The apps spotify-mini can control, by the values its players.js reads.
 const MUSIC_PLAYERS = [["spotify", "Spotify"], ["apple_music", "Apple Music"]];
 const DIR = "quick-actions.scriptDir", TIMEOUT = "quick-actions.timeoutMin";
-// Whether tabs-names labels its Editor, Files, Search and Git buttons: off unless true.
+// Whether tabs-names labels its Editor, Files and Git buttons: on unless false.
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
 // "MM-DD", for the cake of holiday-goodies.
 const BIRTHDAY = "holiday-goodies.birthday";
@@ -401,16 +401,16 @@ export default class TradaonlSettings extends View {
       return row(t, title, detail, toggle(t, "feature-" + key, title, on, () => this.setFeature(key, !on)));
     };
     const seconds = intervals.some(([value]) => value === prefs.stats_interval) ? prefs.stats_interval : "10";
-    const stats = [feature("machine_stats", "Machine Stats", "Show resource use for each connected machine in the sidebar.")];
+    const stats = [feature("machine_stats", "Machine Stats", "Show this computer's resource use in the status row.")];
     if (this.available?.machine_stats && prefs.machine_stats !== false) {
       stats.push(row(t, "Stats refresh", "How often to read stats while Herdr is active.",
         segmented(t, "stats-refresh", intervals, seconds, value => this.setFeature("stats_interval", value))));
     }
     // The names beside the tab row's buttons, or icons only. It is no feature of its own: tabs-names
     // reads the key on its next draw.
-    const labels = shared(TOOLBAR_LABELS) === true;
+    const labels = shared(TOOLBAR_LABELS) !== false;
     const tabs = [row(t, "Toolbar labels",
-      "Names beside the Editor, Files, Search and Git buttons. Off, they are icons, each named in its tooltip. A window too narrow for the names shows the icons, and one too narrow for the icons hides the buttons.",
+      "Names beside the Editor, Files and Git buttons (the others are in the ⋯ menu). On unless turned off, then they are icons, each named in its tooltip. A window too narrow for the names shows the icons, and one too narrow for the icons hides the buttons.",
       toggle(t, "toolbar-labels", "Toolbar labels", labels, () => setShared(TOOLBAR_LABELS, !labels))),
       feature("holiday_goodies", "Holiday Goodies", "Small surprises on the agents' icons, on certain days and now and then.")];
     const festive = Boolean(this.available?.holiday_goodies) && prefs.holiday_goodies !== false;

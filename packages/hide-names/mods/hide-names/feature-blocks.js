@@ -10,6 +10,8 @@ const blocks = [
   ["machine_stats", "machine-stats", "machine-stats"],
   ["agent_usage", "usage-side", "agent-usage"],
   ["issues", "issues", "issues"],
+  ["commissions", "commissions-watch", "commissions"],
+  ["hub", "hub-watch", "hub"],
 ];
 
 function find(node, id) {
@@ -20,9 +22,13 @@ function find(node, id) {
   }
 }
 
+// The child a stack falls back to: Files when it has that child, else its first (Commissions is the
+// first child of the right panel's stack, but a panel turned off still gives its place to Files).
+const fallback = (stack) => stack.children.find((c) => c.id === "files" && !c.hidden) ?? stack.children[0];
+
 // The stack that shows the block now, when another of its children could be shown instead.
 function stackShowing(node, id) {
-  if (node?.type === "stack" && node.active === id && node.children[0].id !== id) return node;
+  if (node?.type === "stack" && node.active === id && fallback(node).id !== id) return node;
   for (const child of node?.children ?? []) {
     const match = stackShowing(child, id);
     if (match) return match;
@@ -60,9 +66,9 @@ export async function syncBlocks() {
     const manifest = await readTextFile(appHome() + "/mods/" + mod + "/mod.json").catch(() => null);
     if (shared("layout") !== name || (supported && shared(KEY)?.[key] !== false) !== on) return;
     if (manifest == null) return on;
-    // A panel turned off while it is the one shown gives its place to the stack's first.
+    // A panel turned off while it is the one shown gives its place to Files (else the stack's first).
     const stack = on ? null : stackShowing(layout(), id);
-    if (stack) run("layout.select", { stack: stack.id, child: stack.children[0].id });
+    if (stack) run("layout.select", { stack: stack.id, child: fallback(stack).id });
     run(on ? "layout.show" : "layout.hide", { id });
   }));
   return missing.some(Boolean);
@@ -73,11 +79,15 @@ export async function syncBlocks() {
 export function followBlocks(owner, cx) {
   const prefs = shared(KEY);
   if (!prefs) return;
-  // A live update can load this mod before the layout adds its new blocks.
-  // Track membership separately from visibility, which syncBlocks changes itself.
+  // A live update can load this mod before the layout adds its new blocks, or before it marks a
+  // shown block hidden in the file (the Commissions and Hub watchers). Track membership, and
+  // whether a block's visibility is off its preference: once syncBlocks has fixed it the signature
+  // changes once more and the next check finds nothing to do, so this never loops.
   const tree = layout();
-  const signature = JSON.stringify(blocks.map(([key, id, mod]) =>
-    [prefs[key] !== false, find(tree, id)?.content?.mod === mod]));
+  const signature = JSON.stringify(blocks.map(([key, id, mod]) => {
+    const block = find(tree, id), on = prefs[key] !== false;
+    return [on, block?.content?.mod === mod, block?.content?.mod === mod && Boolean(block.hidden) === on];
+  }));
   if (signature === owner.featureSignature) return;
   owner.featureSignature = signature;
   const request = owner.featureRequest = {};

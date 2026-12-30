@@ -30,7 +30,7 @@ function mount(shown, props = {}) {
     PathBuilder: { fill: element }, Background: { linear_gradient() {} }, window: Object.assign(() => ({}), { paint_path: element }),
     ScrollHandle: { new: () => ({ scroll_to_item(index) { this.item = index; } }) },
     SIDEBAR: { id: "sidebar" }, DEFAULT_SIDEBAR_WIDTH: 252, expanded: () => true, findNode: () => null, sidebarMode: () => "rail", rememberWidth() {},
-    panelTools: () => ({ buttons: [], enabled: new Set() }), goodie: () => null, toggleSidebar() {},
+    panelTools: () => ({ main: [], more: [], enabled: new Set() }), toolbarLabels: value => value !== false, fitPanels: () => ({ mode: "labels", need: { labels: 0, icons: 0, popup: 0 }, pills: [], editor: false, popup: [], more: true }), TOOL_ICON_WIDTH: 28, statusArgs: () => [], filterArgs: () => [], filtersOk: () => true, setCount() {}, getCount: () => null, waitingOf: () => null, countWords: () => "", badgeText: String, moreBadge: () => null, exec: async () => ({ code: 1, stdout: "" }), agents: () => [], goodie: () => null, toggleSidebar() {},
     spaces: () => [{ id: "other", tabs: [{ id: "elsewhere" }] }, { id: "s1", active: true, tabs: shown }],
     props: () => props, panes: () => [], theme: () => ({ background: "#111111", foreground: "#ffffff" }), settings: () => ({ zoom: 1 }),
     shared: () => null, layout: () => null, keys: () => [], checking: () => true, focused: () => null, closeOverlay() {},

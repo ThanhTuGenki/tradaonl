@@ -9,6 +9,12 @@ import { h_flex } from "gpui-base";
 import { props, notify, layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking } from "herdr";
 import { importFeatures, followBlocks } from "./feature-blocks.js";
 import * as alias from "./alias.js";
+import { quotaParts, localStats, machinePart, devPorts, portsPart, commissionsPart } from "./status-parts.js";
+
+// Fantasy Glass: the quota, this computer's figures, the listening ports and the commissions done
+// today, drawn in the status row. A quota bar is 44 x 4, its color the tone's theme color.
+const PORT_POLL_MS = 15_000;
+const BAR_W = 44;
 
 // names: the Herdr app's own process (its id and when it started), read through the parent of a
 // program it runs. Its executable is called Herdr on macOS.
@@ -71,6 +77,8 @@ export default class WorkspaceStatus extends View {
       try { await importFeatures(); }
       catch { notify({ title: "Couldn't import tradaonl preferences", body: "Check settings.json and reopen the layout.", level: "warning" }); }
     });
+    this.ports = null;
+    this.pollPorts(cx);
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -90,6 +98,35 @@ export default class WorkspaceStatus extends View {
         setShared("names.boot", boot);
       } catch { /* no ps: the flag stays as it is */ }
     });
+  }
+
+  // Listening ports of this computer, polled while the window is shown. Hidden on Windows and
+  // when lsof is missing or fails (this.ports stays null).
+  pollPorts(cx) {
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      if (window()?.platform === "windows") return;
+      for (;;) {
+        if (window()?.visible) {
+          let ports = null;
+          try {
+            const r = await exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fcn"], { timeout: 5000 });
+            if (r.code === 0) ports = devPorts(r.stdout);
+          } catch { /* no lsof: the part stays hidden */ }
+          if (ports !== this.ports) { this.ports = ports; cx.notify(); }
+        }
+        await cx.sleep(PORT_POLL_MS);
+      }
+    });
+  }
+
+  quotaPill(t, { label, pct, tone }) {
+    const ink = tone === "blocked" ? t.blocked : tone === "working" ? t.working : t.ansi2;
+    return h_flex().flex_none().gap(5).items_center()
+      .child(div().flex_none().child(label))
+      .child(div().flex_none().text_color(ink).child(`${pct}%`))
+      .child(div().flex_none().w(BAR_W).h(4).rounded(2).overflow_hidden().bg(t.border)
+        .child(div().h(4).w(Math.round(BAR_W * pct / 100)).rounded(2).bg(ink)));
   }
 
   // The palette key as actually bound, not a hardcoded one; without a
@@ -126,13 +163,22 @@ export default class WorkspaceStatus extends View {
     const hidden = shared("names.hidden") === true;
     const machine = space?.machine ? (hidden ? alias.machine(space.machine) : space.machine) : "This computer";
     const branch = hidden ? alias.branch(space?.branch) : space?.branch;
+    const quota = quotaParts(shared("agent-usage.limits"));
+    const right = [
+      machinePart(localStats(shared("machine-stats"), space?.machine || "")),
+      portsPart(this.ports, space?.machine),
+    ].filter(Boolean);
+    const done = commissionsPart(shared("commissions")?.doneToday);
     // names: no top border, which would cut straight under the sheet's rounded corners.
     return h_flex().size_full().min_w(0).overflow_hidden().px(14).gap(16).items_center().bg(t.chrome).text_size(11.8).text_color(t.muted)
+      .children(quota.map(q => this.quotaPill(t, q)))
       .child(label(space?.machine ? "server" : "monitor", machine))
       .when(Boolean(space?.branch), el => el.child(label("branch", branch)))
       .child(h_flex().min_w(0).gap(6).items_center().child(div().size(6).rounded(3).flex_none().bg(t.dim)).child(div().flex_none().child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`))
         .when(needs > 0, el => el.child(div().min_w(0).truncate().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
       .child(div().flex_1())
+      .children(right.map(text => div().flex_none().child(text)))
+      .when(Boolean(done), el => el.child(div().flex_none().text_color(t.accent).child(done)))
       .child(div().id("palette").flex_none().text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));
   }
 }

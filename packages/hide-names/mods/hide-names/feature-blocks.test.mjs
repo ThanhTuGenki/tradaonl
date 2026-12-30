@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const key = "tradaonl.features";
+// Every optional block off but Issues, which the tests that use it turn on or off themselves.
+const allOff = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, commissions: false, hub: false };
 const layout = JSON.parse(readFileSync(new URL("../../../../layouts/tradaonl.json", import.meta.url), "utf8"));
 
 function setup(readTextFile) {
@@ -45,7 +47,7 @@ test("late migration cannot overwrite a change or an active layout switch", asyn
 test("the status block shows only installed, enabled features and hides them without editing the layout file", async () => {
   const h = setup(async path => path.includes("/spotify-mini/") ? null : "{}");
   assert.equal(h.find(layout, "status").content.props.manageFeatures, true);
-  h.values[key] = { agent_usage: false, issues: false };
+  h.values[key] = { agent_usage: false, issues: false, commissions: false, hub: false };
   await h.syncBlocks();
   assert.deepEqual(h.calls, [["layout.show", "database"], ["layout.show", "machine-stats"]]);
   const block = h.find(layout, "machine-stats");
@@ -62,7 +64,7 @@ test("turning Issues off while it is the panel shown goes back to Files first", 
   const h = setup(async () => "{}");
   const block = h.find(layout, "issues"), body = h.find(layout, "panel-body");
   assert.equal(block.hidden, true);
-  h.values[key] = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, issues: false };
+  h.values[key] = { ...allOff, issues: false };
   block.hidden = false;
   try {
     await h.syncBlocks();
@@ -79,7 +81,7 @@ test("late manifest replies do not show disabled blocks", async () => {
   const h = setup(async () => "{}");
   h.values[key] = {};
   const pending = h.syncBlocks();
-  h.values[key] = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, issues: false };
+  h.values[key] = { ...allOff, issues: false };
   await pending;
   assert.deepEqual(h.calls, []);
 });
@@ -91,7 +93,7 @@ test("a live layout update adds Issues after the status mod has checked the old 
   const body = h.find(old, "panel-body");
   body.children = body.children.filter(child => child.id !== "issues");
   h.host.layout = () => old;
-  h.values[key] = { machine_stats: false, database_explorer: false, agent_usage: false, spotify_mini: false };
+  h.values[key] = { ...allOff };
   h.followBlocks(owner, cx);
   await settle();
   assert.deepEqual(h.calls, []);
@@ -117,7 +119,7 @@ test("watch only for missing enabled packages, and release the watch on disable"
     return pending;
   };
   // tradaonl: no Spotify Mini block in the layout, so Databases (hidden by default) is the missing package.
-  h.values[key] = { machine_stats: false, agent_usage: false, issues: false };
+  h.values[key] = { machine_stats: false, agent_usage: false, issues: false, commissions: false, hub: false };
   h.followBlocks(owner, cx);
   h.followBlocks(owner, cx);
   await new Promise(resolve => setImmediate(resolve));
@@ -127,4 +129,58 @@ test("watch only for missing enabled packages, and release the watch on disable"
   await Promise.all(tasks);
   assert.equal(cancels, 1);
   assert.equal(watches, 1);
+});
+
+test("the Commissions and Hub watchers are hidden in the file and shown once their package is installed and enabled", async () => {
+  for (const id of ["commissions-watch", "hub-watch"]) assert.equal(find(id).hidden, true, id);
+  // Installed and on (the default: no switch is false).
+  const h = setup(async path => /\/(commissions|hub)\//.test(path) ? "{}" : null);
+  h.values[key] = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, issues: false };
+  await h.syncBlocks();
+  assert.deepEqual(h.calls, [["layout.show", "commissions-watch"], ["layout.show", "hub-watch"]]);
+  // Not installed: nothing is shown, and the check reports a missing package to wait for.
+  const missing = setup(async () => null);
+  missing.values[key] = { ...h.values[key] };
+  assert.equal(await missing.syncBlocks(), true);
+  assert.deepEqual(missing.calls, []);
+  // Switched off (shared tradaonl.features.hub, the key hubOn() reads): a shown watcher is hidden.
+  const block = find("hub-watch");
+  block.hidden = false;
+  try {
+    const off = setup(async () => "{}");
+    off.values[key] = { ...allOff, issues: false, commissions: false, hub: false };
+    await off.syncBlocks();
+    assert.deepEqual(off.calls, [["layout.hide", "hub-watch"]]);
+  } finally { block.hidden = true; }
+});
+
+function find(id, node = layout) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) { const m = find(id, child); if (m) return m; }
+}
+
+test("a live layout update that hides a shown watcher in the file is caught without a restart", async () => {
+  const h = setup(async () => "{}");
+  const owner = {}, { cx, settle } = events();
+  // The status mod first sees the old file, where hub-watch was shown.
+  const old = structuredClone(layout);
+  find("hub-watch", old).hidden = false;
+  h.host.layout = () => old;
+  h.values[key] = { ...allOff, issues: false, hub: true };
+  h.followBlocks(owner, cx);
+  await settle();
+  assert.deepEqual(h.calls, []);
+  // The new file arrives with hub-watch hidden: the same blocks, another visibility.
+  const live = structuredClone(layout);
+  h.host.layout = () => live;
+  h.followBlocks(owner, cx);
+  await settle();
+  assert.deepEqual(h.calls, [["layout.show", "hub-watch"]]);
+  // Shown now: one more check, which changes nothing, and then none.
+  find("hub-watch", live).hidden = false;
+  h.followBlocks(owner, cx);
+  await settle();
+  h.followBlocks(owner, cx);
+  await settle();
+  assert.deepEqual(h.calls, [["layout.show", "hub-watch"]]);
 });

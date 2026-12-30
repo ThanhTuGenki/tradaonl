@@ -3,17 +3,26 @@
 // as shipped. Changes, each marked "names:": while shared `names.hidden` is on, the footer and the
 // machine menu draw made-up machine names (alias.js); the top has no "Search or run" field (it only
 // opened the palette); Escape folds the space menu's colors before it closes the menu; and what opens a
-// dialog ends with "…". The popups it opens itself are `side-names`.
+// dialog ends with "…". The popups it opens itself are `side-names`. Fantasy Glass (names:): the top
+// has the sidebar's title "Herdr · Party" in the serif, Go To and the sidebar button; the footer has
+// Settings… with its words, the machine button as an icon and the count of agents (party.js).
 
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, shared, spaces, theme, updates, window } from "herdr";
+import { agents, appHome, checking, keys, layout, openOverlay, props, readTextFile, run, shared, spaces, theme, updates, window } from "herdr";
 // names: a made-up machine name while shared `names.hidden` is on.
 import * as alias from "./alias.js";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+// names: the Fantasy Glass title and count.
+import { TITLE, partyCount } from "./party.js";
+
+// names: the guide's serif chain is Iowan Old Style, Palatino, Georgia; font_family() takes one family,
+// so the first one the system has: all three ship with macOS, and Windows has Georgia (its Palatino is
+// "Palatino Linotype"). Elsewhere Georgia is the likeliest; a missing family falls back to the default.
+const serif = () => (!window() || window().platform === "macos" ? "Iowan Old Style" : "Georgia");
 
 export default class SheetSide extends View {
   init(_props, cx) {
@@ -26,6 +35,13 @@ export default class SheetSide extends View {
       this.scroll = ScrollHandle.new();
     } else if (this.part === "agents") {
       this.agents = new AgentList(cx, persist);
+    } else if (this.part === "top" && persist) {
+      // names: the search button opens Go To when it is installed, else the palette.
+      cx.spawn(async (cx) => {
+        await cx.sleep(0);
+        this.hasGoTo = await readTextFile(`${appHome()}/mods/go-to/mod.json`).then((text) => text != null, () => false);
+        if (this.hasGoTo) cx.notify();
+      });
     }
   }
 
@@ -58,8 +74,19 @@ export default class SheetSide extends View {
 
     // The window buttons take this row's left side, so the search field sits under them.
     // pt(11): the row's middle meets the tab labels' (46 - 35/2), one line across the top.
-    // names: no "Search or run" field, on any platform: the toggle alone, at the right.
-    return h_flex().size_full().pt(11).pr(8).items_center().justify_end().child(toggle);
+    // names: no "Search or run" field, on any platform. Fantasy Glass: the title after the window
+    // buttons (the rail's 76 px; 16 px without them), in the serif at 17 in `t.accent`, then Go To
+    // (or the palette) and the toggle. The title gives way first.
+    const action = this.hasGoTo ? "mod.open:go-to" : "app.palette";
+    // keys() reads a file: only while the pointer is on the button, as the pane header does.
+    const key = this.searchHot ? formatShortcut(keys().find(k => k.section === "global" && k.action === action)?.keys, mac) : "";
+    const words = this.hasGoTo ? "Go to…" : "Search or run…";
+    const search = this.button(t, "sheet-search", "search", key ? `${words} (${key})` : words,
+      () => (this.hasGoTo ? run("mod.open", { name: "go-to" }) : run("app.palette")))
+      .on_hover((hovered, cx) => { if (hovered !== Boolean(this.searchHot)) { this.searchHot = hovered; cx.notify(); } });
+    return h_flex().size_full().pt(11).pl(hasLights ? 76 : 16).pr(8).gap(2).items_center()
+      .child(div().flex_1().min_w(0).truncate().font_family(serif()).text_size(17).text_color(t.accent).child(TITLE))
+      .child(search).child(toggle);
   }
 
   // "Agents 12": the window has no status row to count them. Grouped by space, no
@@ -92,12 +119,21 @@ export default class SheetSide extends View {
       .child(settings.w(22));
 
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
-    return h_flex().size_full().px(8).items_center().justify_between().border_t(1).border_color(t.border)
-      .child(h_flex().id("sheet-machines").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
-        .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
-        .child(icon(machine ? "server" : "monitor", 15))
-        .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
-      .child(settings);
+    // names: Fantasy Glass: Settings… with its words, the machine button as an icon (its name in the
+    // tooltip), and at the right "5 agents · 2 need you" (party.js), as the status row counts.
+    const { agents: count, need } = partyCount(agents());
+    const ready = Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading)));
+    const settingsWords = h_flex().id("sheet-settings").relative().h(26).flex_none().px(8).gap(7).items_center().rounded(7)
+      .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.settings"))
+      .child(icon("settings", 15)).child("Settings…")
+      .when(ready, el => el.child(div().absolute().top(3).left(17).size(5).rounded_full().bg(t.accent)));
+    return h_flex().size_full().px(8).gap(2).items_center().border_t(1).border_color(t.border)
+      .child(settingsWords)
+      .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines))
+      .child(h_flex().flex_1().min_w(0).justify_end().gap(4).pr(8).text_size(11).text_color(t.dim)
+        .child(div().flex_none().child(count))
+        .when(Boolean(need), el => el.child(div().min_w(0).truncate().text_color(t.blocked).child(`· ${need}`))));
   }
 
   revealSpace() {

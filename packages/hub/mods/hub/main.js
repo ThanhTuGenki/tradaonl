@@ -8,7 +8,7 @@
 // - `status --all --json`: when the panel starts, whenever something under ~/hub changes
 //   (watchFolder), after each pull request check and after every button.
 // - `pr-check --json --claim`: every 90 s while Herdr's window is visible, 180 s while it is hidden,
-//   never two at once. The claim makes each event come back once, across boards; the trusted ones
+//   never two at once, and only while status lists a project (no tracked work, no check). The claim makes each event come back once, across boards; the trusted ones
 //   of an active flow start an agent (`launchRequests()` in board/model.js), each flow and task
 //   once a session. Only this check starts agents, never render().
 // What the rows say and which buttons they have is board/model.js; what a button runs is
@@ -18,9 +18,11 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checking, props, openOverlay, nextCommand,
   knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
-import { sections, launchRequests, STEP_LABELS } from "./board/model.js";
+import { sections, launchRequests, worktreeMap, hubCards, STEP_LABELS } from "./board/model.js";
 import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, mergeDialog,
-  MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge } from "./board/panel.js";
+  MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge, requestFor, enterMerges, cardsValue,
+  HEARTBEAT_MS, NO_FOLDER_MS, fallbackRead } from "./board/panel.js";
+import { exists } from "fs/promises";
 import * as C from "./controls.js";
 import { sh } from "./sh.js";
 
@@ -31,8 +33,6 @@ const EDITOR = "file-editor";
 const TICK = 15000, VISIBLE_MS = 90000, HIDDEN_MS = 180000;
 // How long a call may take. pr-check asks GitHub once per open pull request.
 const TIMEOUT = { status: 30000, check: 300000, act: 120000 };
-// ~/hub missing (nothing tracked yet): look for it again after this long.
-const NO_FOLDER_MS = 30000;
 const EMPTY = "No tracked work. Type /hub in an agent to start.";
 
 // Whether the block is inside the `sheet`, where the panels are drawn bare. Not a prop: views with
@@ -77,48 +77,128 @@ const nodePath = () => {
 // { id, token, at }), which a mod can set and an agent cannot; the panel holding the merge takes it.
 let ASKING = null;
 const YES = `${MOD}.mergeYes`;
+// Shared `hub.cards` (the NEEDS YOU rows as Commissions cards) and `hub.request` ({ id, action, at },
+// a Commissions button: approve, approve-merge, pause, open), taken by takeRequest().
+const CARDS = `${MOD}.cards`, REQUEST = `${MOD}.request`;
+
+// One runner. The panel and the headless watcher (props `{ headless: true }`, the 0 px `hub-watch`
+// block, which starts with the window) share this module, so they share the board (BOARD, through
+// the accessors init() puts on each copy). Only LEADER, the first live copy while Hub is on, polls:
+// the watch of ~/hub, status reads on it, `pr-check --claim`, publishing `hub.worktrees` and
+// `hub.cards`, and taking `hub.request`. The others draw what it read; a copy that closes hands the
+// lead over (the others' follow() claims it within FOLLOW_MS), and a reload starts the module over.
+const BOARD = {
+  status: null, // the last good `status --all --json`
+  prCheck: null, // the last good `pr-check --json --claim`
+  statusError: null, checkError: null,
+  statusRun: null, // the status read under way, and the copy running it
+  statusOwner: null,
+  again: false, // read status once more when it ends
+  checkingPrs: false, checkOwner: null, lastCheck: 0,
+  errors: new Map(), // row key -> the red line under it
+  busy: new Map(), // row key -> the action whose command runs
+  launched: new Set(), // project, flow and task of each agent started from a check
+  pending: null, // the merge waiting for its confirmation: { id, token, key, args, pr, project, flow, at }
+  recent: new Map(), // project, flow and task -> when Continue last started it
+};
+const FIELDS = Object.keys(BOARD);
+let LEADER = null, VERSION = 0;
+const FOLLOW_MS = 1000;
+// Hub's switch in shared `tradaonl.features` (`hub`, on unless false): the key the status row's
+// manageFeatures (hide-names/feature-blocks.js) reads to show or hide `hub-watch`, which is hidden in
+// the layout file. tradaonl Settings has no switch for it today; with it off, no copy polls.
+const hubOn = () => shared("tradaonl.features")?.hub !== false;
 
 export default class Hub extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.menuFocus = cx.focus_handle();
-    this.status = null; // the last good `status --all --json`
-    this.prCheck = null; // the last good `pr-check --json --claim`
-    this.statusError = null;
-    this.checkError = null;
-    this.statusRun = null; // the status read under way
-    this.again = false; // read status once more when it ends
-    this.checkingPrs = false;
-    this.lastCheck = 0;
-    this.errors = new Map(); // row key -> the red line under it
-    this.busy = new Map(); // row key -> the action whose command runs
-    this.launched = new Set(); // project, flow and task of each agent started from a check
-    this.pending = null; // the merge waiting for its confirmation: { id, token, key, args, pr, project, flow, at }
-    this.recent = new Map(); // project, flow and task -> when Continue last started it
     this.menu = null; // the project list: { at }
     // Opened as the merge confirmation dialog (confirmMerge()): only that, nothing of the panel.
     this.dialog = props()?.confirm ? ASKING : null;
     if (props()?.confirm && !this.dialog) this.dialog = { id: 0, token: "", gone: true };
-    if (this.dialog) this.handle.focus();
-    if (this.dialog) return;
+    if (this.dialog) {
+      this.openedAt = Date.now(); // Enter merges only after ENTER_QUIET_MS or a key-up (enterMerges())
+      this.enterUp = false;
+      this.handle.focus();
+      return;
+    }
+    for (const k of FIELDS) Object.defineProperty(this, k, { get: () => BOARD[k], set: (v) => { BOARD[k] = v; }, configurable: true });
+    this.headless = props()?.headless === true;
+    this.mine = new Set(); // the busy keys this copy set, dropped if it closes before they end
+    this.seen = -1;
     try { this.project = localStorage.getItem("hub.project") || ""; } catch { this.project = ""; }
     if (checking()) return;
-    this.readStatus(cx);
-    this.watch(cx);
-    cx.spawn(async (cx) => { await cx.sleep(0); this.checkPrs(cx); });
-    cx.timer.every(TICK, (cx) => this.tick(cx));
+    this.follow(cx);
+    cx.timer.every(FOLLOW_MS, (cx) => this.follow(cx));
+    if (this.headless) return;
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         this.command(c, cx);
-        cx.notify();
+        this.changed(cx);
       }
     });
+  }
+
+  leading() {
+    return LEADER === this && !this.closed;
+  }
+
+  // Every FOLLOW_MS: claim the lead when no copy has it (and Hub is on), give it up when Hub is
+  // turned off, take a request or a confirmation the draw did not, and redraw a panel when the
+  // board changed under another copy.
+  follow(cx) {
+    if (this.closed) return;
+    const on = hubOn();
+    if (LEADER === this && !on) {
+      LEADER = null;
+      this.watcher?.cancel();
+    }
+    if (!LEADER && on) this.lead(cx);
+    if (this.leading()) {
+      this.takeConfirmation(cx);
+      this.takeRequest(cx);
+    }
+    if (!this.headless && this.seen !== VERSION) {
+      this.seen = VERSION;
+      cx.notify();
+    }
+  }
+
+  lead(cx) {
+    LEADER = this;
+    this.readStatus(cx);
+    this.watch(cx);
+    // The first check waits for the first status read, and runs only when it lists a project.
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      if (this.statusRun) await this.statusRun;
+      if (this.leading() && this.hasProjects()) this.checkPrs(cx);
+    });
+    if (this.timers) return;
+    this.timers = true;
+    cx.timer.every(TICK, (cx) => { if (this.leading()) this.tick(cx); });
+    cx.timer.every(HEARTBEAT_MS, () => { if (this.leading()) this.publishCards(); });
+  }
+
+  // The board changed: this copy redraws now, the others at their next follow().
+  changed(cx) {
+    VERSION++;
+    this.seen = VERSION; // drawn now: follow() need not draw again
+    cx.notify();
   }
 
   async close() {
     this.closed = true;
     this.watcher?.cancel();
+    if (!this.dialog) {
+      // Hand the lead over, and do not leave a read or a button this copy ran stuck as under way.
+      if (LEADER === this) LEADER = null;
+      if (BOARD.statusOwner === this) { BOARD.statusRun = null; BOARD.statusOwner = null; }
+      if (BOARD.checkOwner === this) { BOARD.checkingPrs = false; BOARD.checkOwner = null; }
+      for (const k of this.mine ?? []) BOARD.busy.delete(k);
+    }
     // The dialog closed without Merge (Cancel, Esc, a click beside it): the panel forgets the merge.
     if (this.dialog && !this.answered) setShared(`${MOD}.mergeClosed`, { id: this.dialog.id, at: Date.now() });
   }
@@ -137,6 +217,7 @@ export default class Hub extends View {
       this.again = true;
       return this.statusRun;
     }
+    this.statusOwner = this;
     this.statusRun = (async () => {
       do {
         this.again = false;
@@ -144,20 +225,48 @@ export default class Hub extends View {
         if (json && Array.isArray(json.projects)) {
           this.status = json;
           this.statusError = null;
+          // Published by the runner only, whichever copy read.
+          LEADER?.publishWorktrees();
+          LEADER?.publishCards();
         } else this.statusError = `Couldn't read the board: ${error ?? "hub status gave no projects"}`;
       } while (this.again && !this.closed);
     })();
-    try { await this.statusRun; } finally { this.statusRun = null; }
+    try { await this.statusRun; } finally { if (this.statusOwner === this) { this.statusRun = null; this.statusOwner = null; } }
+  }
+
+  // Shared `hub.worktrees`, for the spaces sidebar: written with each status read (after a check too,
+  // which reads status), and only when it changed, so several boards do not wake each other.
+  publishWorktrees() {
+    if (this.dialog || this.closed || checking()) return;
+    const next = worktreeMap(this.status, this.prCheck, home());
+    if (JSON.stringify(next) !== JSON.stringify(shared(`${MOD}.worktrees`) ?? {})) setShared(`${MOD}.worktrees`, next);
+  }
+
+  // Shared `hub.cards`, for the Commissions panel: `{ at, cards }`, the NEEDS YOU rows of every
+  // project (whatever the board's project filter) stamped with the time. Written with each status
+  // read when the cards changed, and every HEARTBEAT_MS anyway, so a stamp older than three of
+  // those says no Hub runs (after a restart, shared.json still holds the last session's cards).
+  publishCards() {
+    if (this.dialog || this.closed || checking() || !this.status) return;
+    const next = cardsValue(hubCards(sections(this.status, this.prCheck)), shared(CARDS), Date.now());
+    if (next) setShared(CARDS, next);
   }
 
   readStatus(cx) {
     cx.spawn(async (cx) => {
       await this.refreshStatus();
-      cx.notify();
+      this.changed(cx);
     });
   }
 
-  // Status again whenever something under ~/hub changes. Until the folder exists, a look now and then.
+  hasProjects() {
+    return Boolean(this.status?.projects?.length);
+  }
+
+  // Status again whenever something under ~/hub changes. While the watch fails (no ~/hub yet, or
+  // Herdr refused it), a cheap look every NO_FOLDER_MS whether the folder is there (`exists`, no
+  // program run), and a status read only when it has just appeared, else at most every NO_WATCH_MS
+  // (fallbackRead() in board/panel.js): never `node` every 30 s for a folder that is not there.
   watch(cx) {
     cx.spawn(async (cx) => {
       const dir = `${home()}/hub`;
@@ -172,29 +281,41 @@ export default class Hub extends View {
         }
       };
       let next = null;
-      while (!this.closed) {
+      const seen = { there: null, last: 0 }; // the folder at the last look, the last fallback read
+      const gen = this.watchGen = (this.watchGen ?? 0) + 1; // one watch loop per copy
+      const mine = () => this.leading() && gen === this.watchGen;
+      while (mine()) {
         let changed = null;
         try {
           this.watcher = next ?? start();
           next = null;
           if (this.watcher) changed = await this.watcher;
         } catch {}
-        if (this.closed) return;
+        if (!mine()) return;
         if (changed === null) {
           await cx.sleep(NO_FOLDER_MS);
-          if (!this.status?.projects?.length) await this.refreshStatus();
+          if (!mine()) return;
+          const there = await exists(dir).catch(() => false);
+          if (!mine()) return;
+          const now = Date.now(), read = fallbackRead(there, seen.there, seen.last, now);
+          seen.there = there;
+          if (!read) continue;
+          seen.last = now;
+          await this.refreshStatus();
         } else {
           await cx.sleep(300); // one read for a burst of writes
           next = start();
           this.watcher = next;
           await this.refreshStatus();
         }
-        cx.notify();
+        this.changed(cx);
       }
     });
   }
 
+  // No tracked project (status lists none, or was not read yet): no pull request to check.
   tick(cx) {
+    if (!this.hasProjects()) return;
     const every = window()?.visible ? VISIBLE_MS : HIDDEN_MS;
     if (Date.now() - this.lastCheck >= every) this.checkPrs(cx);
   }
@@ -203,6 +324,7 @@ export default class Hub extends View {
   checkPrs(cx) {
     if (this.checkingPrs || this.closed) return;
     this.checkingPrs = true;
+    this.checkOwner = this;
     this.lastCheck = Date.now();
     cx.spawn(async (cx) => {
       const { json, error } = await this.hub(["pr-check", "--json", "--claim"], TIMEOUT.check);
@@ -210,10 +332,10 @@ export default class Hub extends View {
         this.prCheck = json;
         this.checkError = null;
       } else this.checkError = `Couldn't check pull requests: ${error ?? "hub pr-check gave no answer"}`;
-      this.checkingPrs = false;
+      if (this.checkOwner === this) { this.checkingPrs = false; this.checkOwner = null; }
       await this.refreshStatus();
       if (json && Array.isArray(json.flows)) for (const req of launchRequests(json, this.status)) this.launch(req, req.task, cx, true);
-      cx.notify();
+      this.changed(cx);
     });
   }
 
@@ -241,8 +363,48 @@ export default class Hub extends View {
       await cx.sleep(0); // not inside the draw
       if (shared(YES)?.token === yes.token) setShared(YES, null);
       if (merge) this.runHub(merge.key, "approve-merge", merge.args, cx, (json, cx) => this.nextPart(merge, json, cx));
-      cx.notify();
+      this.changed(cx);
     });
+  }
+
+  // A Commissions button, from shared `hub.request` ({ id, action, at }). Taken after a cx.sleep(0)
+  // (not inside the draw) by the first copy that still finds it, which clears it; a later request
+  // overwrites an earlier one not yet taken (one slot, last write wins). It waits while this copy has
+  // no status yet. Acted on only for a current card, an action that card's row offers, and within
+  // MERGE_TTL_MS (requestFor()); anything else is cleared and ignored. Every action is the board's
+  // own button: approve-merge opens the merge dialog (confirmMerge()) and nothing more, so a merge
+  // still needs the dialog's Merge (hub.mergeYes with the token only the dialog holds).
+  takeRequest(cx) {
+    const req = shared(REQUEST);
+    if (!req || !this.status || !this.leading()) return;
+    cx.spawn(async (cx) => {
+      await cx.sleep(0); // not inside the draw
+      const now = shared(REQUEST);
+      if (!now || now.id !== req.id || now.action !== req.action || now.at !== req.at) return; // taken, or replaced
+      setShared(REQUEST, null);
+      const all = sections(this.status, this.prCheck);
+      const ok = requestFor(req, hubCards(all), Date.now());
+      const row = ok && all.find((s) => s.key === "needs")?.rows.find((r) => rowKey(r) === ok.id);
+      if (row) this.answerRequest(row, ok, cx);
+      this.changed(cx);
+    });
+  }
+
+  answerRequest(row, req, cx) {
+    const type = req.action;
+    if (type === "open") {
+      run("layout.select", { stack: "panel-body", child: MOD });
+      run("layout.show", { id: "panel" });
+      return;
+    }
+    const action = (row.actions ?? []).find((a) => a.type === type);
+    if (!action) return; // the row has no such button
+    if (type === "approve" && action.gate !== req.gate) return; // another gate than the card showed
+    if (type !== "approve-merge") return this.act(row, action, cx);
+    // As the row's button: disabled while its merge waits for the dialog.
+    if (this.pending?.key === rowKey(row)) return;
+    const c = commandFor(action, row);
+    if (c.kind === "hub") this.confirmMerge(row, action, c.args, cx);
   }
 
   // After a merge from the board: the next part's agent, while the flow is active with a part to do.
@@ -273,13 +435,15 @@ export default class Hub extends View {
   runHub(key, type, args, cx, after) {
     if (this.busy.has(key)) return;
     this.busy.set(key, type);
+    this.mine?.add(key);
     cx.spawn(async (cx) => {
       const { json, error } = await this.hub(args, TIMEOUT.act);
       this.busy.delete(key);
+      this.mine?.delete(key);
       if (error) this.errors.set(key, error);
       await this.refreshStatus();
       if (json && after) after(json, cx);
-      cx.notify();
+      this.changed(cx);
     });
   }
 
@@ -291,12 +455,14 @@ export default class Hub extends View {
     if (!needsEvents(flow)) return this.launch(row, continueTask(row.flow), cx, false);
     if (this.busy.has(key)) return;
     this.busy.set(key, "continue");
+    this.mine?.add(key);
     cx.spawn(async (cx) => {
       const { json, error } = await this.hub(["show", row.flow, "--project", row.project, "--json"], TIMEOUT.act);
       this.busy.delete(key);
+      this.mine?.delete(key);
       if (error) this.errors.set(key, `Couldn't read the flow: ${error}`);
       else this.launch(row, continueTask(row.flow, Array.isArray(json.unhandled) ? json.unhandled : []), cx, false);
-      cx.notify();
+      this.changed(cx);
     });
   }
 
@@ -315,7 +481,7 @@ export default class Hub extends View {
     cx.timer.after(MERGE_TTL_MS, (cx) => {
       if (this.pending?.token !== token) return;
       this.dropMerge(token);
-      cx.notify();
+      this.changed(cx);
     });
     openOverlay({ mod: MOD, kind: "dialog", width: 420, height: 230, props: { confirm: true } });
   }
@@ -332,10 +498,11 @@ export default class Hub extends View {
       // Continue: busy until the agent is asked for, and a second press within 10 s does nothing.
       if (this.busy.has(key) || pressedAgain(this.recent, once)) return;
       this.busy.set(key, "continue");
+      this.mine?.add(key);
     }
     cx.spawn(async (cx) => {
-      try { await this.start(req, task, auto); } finally { if (!auto) this.busy.delete(key); }
-      cx.notify();
+      try { await this.start(req, task, auto); } finally { if (!auto) { this.busy.delete(key); this.mine?.delete(key); } }
+      this.changed(cx);
     });
   }
 
@@ -364,7 +531,7 @@ export default class Hub extends View {
       // explorer.exe answers 1 when it opened the page.
       if (r.code !== 0 && platform !== "windows") {
         this.errors.set(key, `Couldn't open the PR: ${String(r.stderr ?? "").trim() || `exit ${r.code}`}`);
-        cx.notify();
+        this.changed(cx);
       }
     });
   }
@@ -383,7 +550,7 @@ export default class Hub extends View {
         if (editor) run("pane.focus", { pane: editor.pane });
         else run("pane.split", { pane: beside.pane, direction: "right", mod: EDITOR, props: { tab } });
       }
-      cx.notify();
+      this.changed(cx);
     });
   }
 
@@ -398,7 +565,7 @@ export default class Hub extends View {
   closeMenu(cx) {
     this.menu = null;
     cx.timer.after(40, () => { if (!this.menu) this.handle.focus(); });
-    cx.notify();
+    this.changed(cx);
   }
 
   menuKey(key, items, cx) {
@@ -408,7 +575,7 @@ export default class Hub extends View {
     else if (key === "up") this.menu.at = items[(at + n - 1) % n][0];
     else if (key === "enter") this.setProject(items[at][0], cx);
     else return false;
-    cx.notify();
+    this.changed(cx);
     return true;
   }
 
@@ -424,7 +591,7 @@ export default class Hub extends View {
       .on_open_change((open, cx) => {
         if (!open) return this.closeMenu(cx);
         this.menu = { at: current };
-        cx.notify();
+        this.changed(cx);
       })
       .trigger(button).content(list);
   }
@@ -434,6 +601,8 @@ export default class Hub extends View {
   render(cx) {
     if (this.dialog) return this.drawDialog();
     this.takeConfirmation(cx);
+    this.takeRequest(cx);
+    if (this.headless) return div().id("hub-watch").size(0);
     return C.tabbed(this, cx, this.handle, () => this.draw());
   }
 
@@ -487,11 +656,14 @@ export default class Hub extends View {
     };
     const cancel = () => closeOverlay(overlay);
     return v_flex().id("hub-confirm").track_focus(this.handle).size_full().min_h(0).p(18).gap(12).bg(t.popover).text_color(t.foreground)
+      // Enter merges only on purpose: never a held key's repeat (an Enter held down in Commissions
+      // that opened this dialog), and only after a key-up here or ENTER_QUIET_MS (enterMerges()).
       .on_key_down((e, cx) => {
         if (e.key !== "enter") return;
         cx.stop_propagation();
-        merge();
+        if (enterMerges(e, this.enterUp, this.openedAt, Date.now())) merge();
       })
+      .on_key_up((e) => { if (e.key === "enter") this.enterUp = true; })
       .child(h_flex().items_center().gap(8)
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().child(d.gone ? "This merge is no longer waiting" : d.title))
         .child(C.esc(t, cancel)))

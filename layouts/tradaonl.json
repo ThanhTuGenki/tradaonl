@@ -6,6 +6,10 @@
     "name": "main",
     "version": "0.1.19"
   },
+  "theme": {
+    "dark": "fantasy-glass",
+    "light": "paper"
+  },
   "type": "row",
   "options": {
     "pane_gaps": {
@@ -50,10 +54,10 @@
                 },
                 "corners": {
                   "radii": [
-                    11,
-                    11,
-                    11,
-                    11
+                    13,
+                    13,
+                    13,
+                    13
                   ],
                   "outside": "chrome"
                 }
@@ -92,10 +96,10 @@
                 },
                 "corners": {
                   "radii": [
-                    11,
-                    11,
-                    11,
-                    11
+                    13,
+                    13,
+                    13,
+                    13
                   ],
                   "outside": "chrome"
                 }
@@ -134,10 +138,10 @@
                 },
                 "corners": {
                   "radii": [
-                    11,
-                    11,
-                    11,
-                    11
+                    13,
+                    13,
+                    13,
+                    13
                   ],
                   "outside": "chrome"
                 }
@@ -243,7 +247,13 @@
     12,
     16
   ],
-  "background": "chrome",
+  "background": {
+    "gradient": [
+      "raised",
+      "chrome"
+    ],
+    "angle": 160
+  },
   "terminal_padding": [
     6,
     18
@@ -405,7 +415,7 @@
                       "background": "background",
                       "border": {
                         "width": 1,
-                        "color": "background"
+                        "color": "border"
                       },
                       "focus": {
                         "width": 1,
@@ -442,6 +452,13 @@
                       "type": "stack",
                       "active": "files",
                       "children": [
+                        {
+                          "id": "commissions",
+                          "type": "block",
+                          "content": {
+                            "mod": "commissions"
+                          }
+                        },
                         {
                           "id": "files",
                           "type": "block",
@@ -608,6 +625,34 @@
           "size": {
             "px": 0
           }
+        },
+        {
+          "id": "commissions-watch",
+          "type": "block",
+          "content": {
+            "mod": "commissions",
+            "props": {
+              "headless": true
+            }
+          },
+          "size": {
+            "px": 0
+          },
+          "hidden": true
+        },
+        {
+          "id": "hub-watch",
+          "type": "block",
+          "content": {
+            "mod": "hub",
+            "props": {
+              "headless": true
+            }
+          },
+          "size": {
+            "px": 0
+          },
+          "hidden": true
         }
       ]
     }

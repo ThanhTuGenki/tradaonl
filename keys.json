@@ -22,6 +22,7 @@
     "cmd-shift-e": "tabs-names.toggle-editor",
     "ctrl-cmd-g": "tabs-names.toggle-git",
     "ctrl-cmd-d": "tabs-names.toggle-database",
+    "ctrl-cmd-c": "tabs-names.panel-commissions",
     "alt-q": "mod.open:quick-actions",
     "cmd-shift-p": "app.palette",
     "cmd-shift-u": "mod.open:agent-usage",

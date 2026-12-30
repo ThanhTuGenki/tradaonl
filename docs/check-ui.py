@@ -28,9 +28,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 KINDS = ("deliberate", "baseline", "open")
 
-# "Text sizes" of the guide. A size it gives to a few texts only (8.5, 14, 20, the headline's 17 to
+# "Text sizes" of the guide. A size it gives to a few texts only (8.5, 14, 20, the headline's 18 to
 # 22) is not here: it is in FILE_SIZES, or the place that has it is an exception.
-SCALE = (10, 10.5, 11, 11.5, 11.8, 12, 12.5, 12.8, 13, 13.5, 15, 16)
+SCALE = (10, 10.5, 11, 11.5, 11.8, 12, 12.5, 12.8, 13, 13.5, 15, 16, 17)
 # The sizes that it gives to the texts of one file.
 FILE_SIZES = {"agent-usage/main.js": (20,)}
 
@@ -61,8 +61,8 @@ NAMES = """Agent Usage|Agents Sidebar|Back and Forward|Database Explorer|File Ed
 Go To|Go to File|Hide Names|Holiday Goodies|Machine Stats|tradaonl Settings|tradaonl|Project Search|Quick Actions
 Spaces Sidebar|Spotify Mini|Git|VS Code|Visual Studio Code|Finder|Trash|Recycle Bin|Docker Compose|Docker|Claude Code
 Claude|Codex|Copilot|Spotify|Apple Music|Music|Herdr|Markdown|Pi|Agy|Antigravity|Mistral Vibe|Mistral|Gemini|Pro Lite|AI Credits|Adminer
-Mailpit|Anthropic|Keybinds|Mac|Windows|Linux|Node.js|Python|Geist Mono|JetBrains Mono|Enter|Escape|Esc|Cmd|Ctrl|Alt
-Option|Shift|Page Up|Page Down""".replace("\n", "|").split("|")
+Mailpit|Anthropic|Keybinds|Mac|Windows|Linux|Node.js|Python|Geist Mono|JetBrains Mono|Iowan Old Style|Palatino|Georgia|Enter|Escape|Esc|Cmd|Ctrl|Alt
+Option|Shift|Page Up|Page Down|Hub""".replace("\n", "|").split("|")
 NAME = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(NAMES, key=len, reverse=True))) + r")\b")
 # These are common words too: "Back to Files" names a panel, "Add Files" is Title Case.
 PLACE = re.compile(r"(\b(?:in|to|the|from|and|Open|Show|Hide)|[,→]) (?:Files|Search|Issues|Databases|Spaces|Features|Settings)\b")

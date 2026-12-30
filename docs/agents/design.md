@@ -38,21 +38,23 @@ New text never has another size than these. A use that is named here has only th
 | 10 | A count badge |
 | 10.5 | A pill with a word ("Needs you"), the letter on a space's square |
 | 11 | In side panels and panes: a section heading, and the folder beside a file name. A heading in a menu. "Esc". A key at the end of a menu item or a row. The footer line of a picker. At the end of a row: a status letter, `+3 −1`, `↑3 ↓1`, a date. Notes about a limit. The machine header. The power, the temperature and the card of Machine Stats |
-| 11.5 | Sidebar headings. In a small dialog: a field's label and the hint under a field. The dropdown button. Segmented controls in side panels and panes |
+| 11.5 | Sidebar headings. In a small dialog: a field's label and the hint under a field. The dropdown button. Segmented controls in side panels and panes. The ribbon of a Commissions card, in the serif font |
 | 11.8 | Text in the status row |
 | 12 | Empty and loading text. Toolbar buttons. Primary, secondary and red buttons in side panels, panes and the sidebar, apart from "Commit" and "Push". Dropdown lists outside a large window. Filter fields. The commit message. The match rows of Search. Descriptions and captions in settings. The figures of the usage widget and of the machine stats, except in their small forms, such as the rail |
 | 12.5 | Panel headers. Dense rows. The base text of Git, Databases and Issues. Panel fields. Primary, secondary and red buttons in small dialogs and large windows, "Commit" and "Push" |
 | 12.8 | Context menus. The dialog input. The search field of a picker and its rows with one line, apart from the rows of Quick Actions |
 | 13 | The base text everywhere else: the rows of Files, the file rows of Search, sidebar rows, the text of a question. Form fields. Section headings and dropdown lists in a large window. Segmented controls in small dialogs and large windows. The database grid |
-| 13.5 | In a settings window: a row's title and the entries of the left list |
+| 13.5 | In a settings window: a row's title and the entries of the left list. In the sidebar and the panels: the project name, in the serif font (see below) |
 | 14 | The name of tradaonl Settings when Herdr's window is narrower than 700 px |
 | 15 | The title of a small dialog, a picker, or a large window that is not a settings window. The `−` and `+` of a stepper |
 | 16 | In a settings window: its name and the title of a page. The title in the player of Spotify Mini |
+| 17 | The title of a side panel and of the sidebar, in the serif font (see below) |
 | 20 | The large figures of the Agent Usage dashboard: the percentage of a limit and the count of tokens |
 | 15 to 22, whole numbers | The forecast headline of the Agent Usage dashboard, one size for all forecasts |
 
 - Code in the editor and the diff has the font and the size of the terminals: `settings().font_family` and `settings().font_size`. Code, SQL and logs elsewhere have that font and a size of the table.
 - An emoji that stands for an icon has the size of its slot. The table is for text.
+- Serif text (the 17 px panel and sidebar titles, the 13.5 px project name, the 11.5 px ribbon of a Commissions card) uses the chain `Iowan Old Style`, `Palatino`, `Georgia`, in this order, set with `.font_family(...)` on the text. Everything else keeps the interface font.
 - Never set `.font_family(".SystemUIFont")`. It ignores the interface font the person chose.
 
 ## Colors
@@ -79,6 +81,9 @@ Use theme colors only. Write no hex color, `rgb()` or color name outside the fil
 | `t.background` | The inside of a field, apart from the filter field and the commit message |
 | `t.border`, `t.input` | Lines, the track of the bars in the sidebar, and the border of cards, badges, the filter field and the commit message. The border of the other fields, checkboxes and secondary buttons, and the track of a switch that is off |
 | `t.chrome` | The sidebar and the status row |
+| Portraits | The ring and the dot of an agent's portrait use the status colors: `t.working`, `t.blocked`, `t.done`, `t.ansi2` for success, `t.idle` at rest. A portrait never has a color of its own |
+
+The `fantasy-glass` theme (`themes/fantasy-glass.json`) is the dark half of the layout's theme (`paper` is the light half). Its hex values live in that file and in the layout, nowhere else: gold `t.accent` `#cdb27a`, rose `t.blocked` `#d88a8a`, `t.working` `#d9b878`, sky `t.done` `#93aed8`, green `t.ansi2` `#93c4a8`, violet `t.ansi5` `#b9a6e0`. A Commissions card's ribbon has the color of its kind: Question `t.accent`, Decision `t.done`, Approval `t.blocked`, Approve plan (Hub) `t.ansi5`, Ready to merge (Hub) `t.ansi2`, Needs you (Hub) `t.muted`, always with its word beside it. The card the keys act on has a `t.accent` border.
 
 The files that may hold hex colors, by mod:
 
@@ -198,10 +203,11 @@ The list of Quick Actions uses this frame, field, row colors and footer. The hei
 |---|---|
 | Left and right line | Text and icons start 16 px from the left edge, and the last thing in a row ends 16 px from the right edge. A list has `px(8)` and its rows have `px(8)` |
 | Heading | "Spaces", "Agents 6": first letter only in capital, 11.5 px `font_medium` `t.dim`, the count apart (core) |
-| Space and agent rows | 30 px, `rounded(7)`, 13 px (core) |
+| Space and agent rows | 30 px, `rounded(7)`, 13 px (core). An agent row of two lines (name and state) is 40 px |
 | Machine header | 26 px, 11 px `t.dim` (core) |
 | A row or a block that lights under the pointer | `rounded(7)`. On the rail: 26 px, `rounded(6)` (core) |
-| State of an agent | The mark of `status()` in `agent-row.js`, everywhere in the sidebar |
+| State of an agent | The mark of `status()` in `agent-row.js`, everywhere in the sidebar. On a two-line agent row, the ring of `portrait()` there takes its place, with the state in words as its label and tooltip |
+| Helper rows under an agent | 22 px, the tree lines in `t.accent` + `33` |
 
 ## Controls
 
@@ -304,6 +310,15 @@ When to use which:
 The other names without a folder are in `mods/workspace-chrome/`. "Open in the editor" is `square-pen.svg` there. "Close" is `x.svg` in every menu.
 
 These characters are text, and stay: `↑ ↓` and `+ −` before a number, `↑ ↓` in the footer line, `+` and `−` in a stepper around a value (core), `→` between two things, `·` between two facts, the signs of keys (`⌘ ⇧ ⌥ ⌃ ↩`), `»` on the rail (core), and `↗` as the last character of a link that leaves Herdr.
+
+Four text marks are deliberate exceptions to "an icon is an SVG". Each sits in a line of text, at its size and in a theme color, as a sign that reads with the word or number beside it, not as a button:
+
+| Mark | Where | Why |
+|---|---|---|
+| ✎ (pencil) | Spaces Sidebar, a row's tail: `✎3`, the files not committed, in `t.working` (`spaces-sidebar/main.js`) | A sign before a count, like `↑2` |
+| ❖ (Hub) | Spaces Sidebar, a Hub worktree's tail, in `t.ansi5` (`spaces-sidebar/main.js`); Commissions, the header of a Hub card (`HUB_MARK` in `commissions/main.js`) | One mark for Hub in both places, beside the word "Hub" or the PR |
+| ☾ (moon) | Spaces Sidebar, the idle fold under a space: "☾ 3 idle · oldest 9d" (`idle.js`, drawn in `agents.js`) | A sign before a count in a line of words |
+| ✦ (sparkle) | Status row: "✦ 12 today", the Commissions answered today (`commissionsPart()` in `hide-names/status-parts.js`) | The sparkle of Commissions as a character, in a line of text |
 
 ## Empty, loading and error
 

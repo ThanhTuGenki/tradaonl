@@ -18,7 +18,9 @@ license texts are kept unchanged in LICENSES/.
 2. Over9k (Extensions panel)
    Copyright (c) 2026 the Over9k authors
    MIT License (LICENSES/MIT-herdr-over9k.txt)
-   Files: packages/extensions/
+   Files: packages/extensions/, and agent-info.py in packages/spaces-sidebar/
+   (adapted from claude-info.py: macOS and Linux only; keeps model, effort and
+   context; reads the conversation from its end; writes no file).
    Changes in tradaonl: renamed (mod extensions).
 
 3. herdr-architect
@@ -26,6 +28,42 @@ license texts are kept unchanged in LICENSES/.
    MIT License (LICENSES/MIT-herdr-architect.txt)
    Files: packages/architect/
    Changes in tradaonl: self-update turned off; repository links point here.
+
+4. Lucide (icons)
+   Copyright (c) 2026 Lucide Icons and Contributors
+   ISC License (LICENSES/ISC-lucide.txt)
+   Files: forward.svg in packages/spaces-sidebar/ and packages/mark-agents-unread/
+   (Lucide's "forward" icon, the handoff badge of an agent row); sparkle.svg and
+   pencil.svg in packages/commissions/ (Lucide's "sparkle" and "pencil" icons:
+   the Commissions button, ribbons and ornament, and "Other answer").
+   Changes in tradaonl: formatting only (class attributes dropped).
+
+5. Agent Ask (Commissions engine)
+   Copyright (c) 2026 sachin-philip
+   MIT License (LICENSES/herdr-agent-ask.txt)
+   Source: https://github.com/sachin-philip/herdr-agent-ask, commit
+   ec8fe1a9ab165ce56761cae6c45698c088491958.
+   Files: packages/commissions/mods/commissions/ parse.js, state.js, engine.js
+   and classify.js (from mods/tabs-asks/ parse.js, state.js and engine.js, and
+   the delivery path of mods/asks/main.js), and the fixtures claude-dialog.txt
+   and codex-question.txt (from tests/fixtures/).
+   Changes in tradaonl: renamed (mod commissions); OpenCode support removed;
+   the engine is a scan() and a deliver() over records and functions handed in,
+   with no timers, toasts, error cards, decisions log or config file; its state
+   is kept in memory; the model classifier is off unless the commissions.classify
+   setting is "on", and only the local Claude Code CLI runs it; without it a
+   finished turn's question becomes a card with no options unless it only offers
+   more work; the answer re-reads the screen and sends nothing when the dialog
+   is gone.
+
+6. herdr-mods (Claude Code and Codex screen captures)
+   Copyright (c) 2026 Douglas Cunha
+   MIT License (LICENSES/MIT-herdr-mods.txt)
+   Source: https://github.com/dougcunha/herdr-mods, commit
+   615d576afbe51076ec9fd184c75893c0fd69699c.
+   Files: packages/commissions/mods/commissions/fixtures/claude-edit.txt,
+   claude-bash.txt and codex-command.txt (from agent-wall-app/tests/screens/).
+   Changes in tradaonl: none; used as test fixtures.
 
 Herdr (https://herdr.dev) is licensed under the Apache License, Version 2.0;
 files derived from it are listed in LICENSES/NOTICE-herdr-powertools.txt.

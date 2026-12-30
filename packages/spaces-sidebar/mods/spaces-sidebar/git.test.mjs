@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
@@ -9,7 +9,7 @@ import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 const source = name => new URL(name, import.meta.url);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function sidebar(folders, exec, model = {}, features = {}) {
+function sidebar(folders, exec, model = {}, features = {}, livePulls = false) {
   const spaces = folders.map((folder, i) => ({ id: String(i), folder, tabs: [{ id: i }] }));
   const panes = spaces.map((_, i) => ({ tab: i, pane: i, terminal: "t" + i, program: { agent: true }, status: "working" }));
   const machines = [{ name: null, layout: "ready" }];
@@ -22,11 +22,14 @@ function sidebar(folders, exec, model = {}, features = {}) {
   };
   const host = {
     exec, window: () => win, settings: () => ({ wsl: win.wsl }),
-    shared: k => (k === "tradaonl.features" ? features : undefined),
+    shared: k => (k === "tradaonl.features" ? features : features.__shared?.[k]),
   };
   const { sh, needsGit } = functionsFrom(source("sh.js"), host, ["sh", "needsGit"]);
+  // The pull request reads (gh) have tests of their own: here they would add calls to every exec log.
+  const real = functionsFrom(source("pulls.js"), host, ["PullCache"]);
+  const pulls = livePulls ? real : { PullCache: class { constructor() { this.busy = new Map(); } due() { return false; } get() { return null; } } };
   const panel = view(source("main.js"), {
-    ...host, sh, needsGit, Date: { now: () => now }, model, props: () => null,
+    ...host, sh, needsGit, pulls, Date: { now: () => now }, model, props: () => null,
     ScrollHandle: { new() {} }, StatsScroll: class {}, UnderSpaces: class { start() {} }, checking: () => false,
     nextCommand: () => new Promise(() => {}), stacks: { enabled: () => false },
     spaces: () => spaces, panes: () => panes, machines: () => machines,
@@ -49,8 +52,8 @@ function sidebar(folders, exec, model = {}, features = {}) {
 
 const key = (cwd, on = null) => JSON.stringify([on, cwd]);
 const ok = stdout => ({ code: 0, stdout, stderr: "" });
-const answer = (cwd, branch = "main", common = cwd + "/.git") =>
-  ok([cwd, common, "refs/heads/" + branch, "0\t0"].map(value => value + "\n").join("\0"));
+const answer = (cwd, branch = "main", common = cwd + "/.git", dirty = "0") =>
+  ok([cwd, common, "refs/heads/" + branch, "0\t0", dirty].map(value => value + "\n").join("\0"));
 
 function savedFolders() {
   return folderModel({ "space.folders": {
@@ -574,11 +577,12 @@ test("missing launch tools fall back to Git but timeouts and script failures do 
       if (args.includes("--show-toplevel")) return ok("/repo\n");
       if (args.includes("--git-common-dir")) return ok("/repo/.git\n");
       if (args.includes("symbolic-ref")) return ok("refs/heads/topic\n");
+      if (args.includes("config")) return ok("");
       return ok("1\t2\n");
     });
     tick();
     await flush();
-    assert.deepEqual(calls, retry ? ["sh", "git", "git", "git", "git"] : ["sh"]);
+    assert.deepEqual(calls, retry ? ["sh", "git", "git", "git", "git", "git", "git"] : ["sh"]);
     assert.equal(panel.unsure.has(key("/repo")), !retry);
     if (retry) assert.equal(panel.git[key("/repo")].branch, "topic");
   }
@@ -621,14 +625,15 @@ test("local and remote Windows can read Git directly without looking for sh", as
     if (args.includes("--show-toplevel")) return ok(path + "\n");
     if (args.includes("--git-common-dir")) return ok(path + "/.git\n");
     if (args.includes("symbolic-ref")) return ok("refs/heads/topic\n");
+    if (args.includes("config")) return ok("");
     return ok("1\t2\n");
   });
   win.platform = "windows";
   spaces[1].machine = "remote";
   tick();
   await flush();
-  assert.deepEqual(calls.filter(a => a[2] === null), Array(4).fill(["git", path, null]));
-  assert.deepEqual(calls.filter(a => a[2] === "remote"), Array(4).fill(["git", path, "remote"]));
+  assert.deepEqual(calls.filter(a => a[2] === null), Array(6).fill(["git", path, null]));
+  assert.deepEqual(calls.filter(a => a[2] === "remote"), Array(6).fill(["git", path, "remote"]));
   assert.equal(panel.git[key(path)].branch, "topic");
   assert.equal(panel.git[key(path, "remote")].branch, "topic");
   assert.deepEqual([...watches.keys()], [path + "/.git"]);
@@ -662,7 +667,7 @@ test("real Git preserves paths, empty and detached checkouts, divergence and wor
   assert.equal(panel.git[key(dir)], null);
   assert.equal(panel.unsure.size, 0);
   assert.deepEqual({ ...empty }, {
-    name, top, repo: key(top + "/.git"), linked: false, branch: "main", ahead: 0, behind: 0,
+    name, top, repo: key(top + "/.git"), linked: false, branch: "main", ahead: 0, behind: 0, dirty: 0,
   });
   assert.equal(panel.projectFolder({ key: key(sub), cwd: sub }), top);
   assert.equal(panel.project({}, empty).path, top);
@@ -688,4 +693,173 @@ test("real Git preserves paths, empty and detached checkouts, divergence and wor
   git(root, "checkout", "-q", "--detach");
   const detached = await refresh();
   assert.deepEqual([detached.branch, detached.ahead, detached.behind], ["(detached)", 0, 0]);
+});
+
+test("dirty counts porcelain lines", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "spaces-dirty-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  Object.assign(env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  const exec = (command, args, { cwd }) => {
+    const r = spawnSync(command, args, { cwd, env, encoding: "utf8" });
+    if (r.error) throw r.error;
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const run = (...args) => assert.equal(exec("git", ["-c", "user.name=F", "-c", "user.email=f", ...args], { cwd: dir }).code, 0);
+  run("init", "-qb", "main");
+  run("commit", "-qm", "base", "--allow-empty");
+  const { tick, panel } = sidebar([dir], exec);
+  const refresh = async () => { tick(61000); await flush(); return panel.git[key(dir)]; };
+  assert.equal((await refresh()).dirty, 0);
+  writeFileSync(join(dir, "a.txt"), "a");
+  writeFileSync(join(dir, "b file.txt"), "b");
+  mkdirSync(join(dir, "new"));
+  writeFileSync(join(dir, "new", "c.txt"), "c");
+  assert.equal((await refresh()).dirty, 3);
+  run("add", "a.txt");
+  assert.equal((await refresh()).dirty, 3);
+  // The one-shell batch (used where `timeout` exists) says the same in its last field.
+  const { GIT_STATE } = functionsFrom(source("main.js"), { View: class {}, model: {} }, ["GIT_STATE"]);
+  const batch = spawnSync("sh", ["-c", GIT_STATE], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(batch.status, 0, batch.stderr);
+  assert.equal(batch.stdout.split("\0")[4].trim(), "3");
+});
+
+test("an answer without a dirty count, or a status that failed, leaves dirty unknown", async () => {
+  const { tick, panel } = sidebar(["/repo", "/other"], (_, args, { cwd }) => ok(
+    cwd === "/repo" ? ["/repo", "/repo/.git", "refs/heads/main", "0\t0"].map(v => v + "\n").join("\0")
+      : ["/other", "/other/.git", "refs/heads/main", "0\t0", ""].map(v => v + "\n").join("\0")));
+  tick();
+  await flush();
+  assert.equal(panel.git[key("/repo")].dirty, undefined);
+  assert.equal(panel.git[key("/other")].dirty, undefined);
+});
+
+test("the status read uses the safe flags before status", () => {
+  const { GIT_STATE } = functionsFrom(source("main.js"), { View: class {}, model: {} }, ["GIT_STATE"]);
+  assert.match(GIT_STATE, /git --no-optional-locks -c core\.fsmonitor=false -c diff\.autoRefreshIndex=false -c safe\.bareRepository=explicit status --porcelain --ignore-submodules=all/);
+});
+
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test("pull requests are read through gh for a local repo after its Git read, once in five minutes, and never for a remote one", async () => {
+  const calls = [];
+  const exec = (cmd, args, { cwd, on }) => {
+    calls.push([cmd, cwd, on ?? null]);
+    if (cmd === "git" && args.includes("remote")) return ok("git@github.com:o/r.git\n");
+    if (cmd === "gh") return ok(JSON.stringify([{ number: 1, reviewDecision: "REVIEW_REQUIRED", reviewRequests: [] }]));
+    return answer(cwd);
+  };
+  const { tick, panel, spaces, win } = sidebar(["/repo", "/remote"], exec, {}, {}, true);
+  spaces[1].machine = "far";
+  tick();
+  await flush();
+  assert.deepEqual(calls.filter(c => c[0] === "gh"), [["gh", "/repo", null]]);
+  const g = panel.git[key("/repo")];
+  assert.deepEqual(plain(panel.extras({}, g, false)), { hub: null, pr: { open: 1, review: 1 } });
+  assert.deepEqual(plain(panel.extras({}, g, true)), { hub: null, pr: null });
+  assert.deepEqual(plain(panel.extras({ machine: "far" }, g, false)), {});
+  // Within five minutes nothing is asked again, and a hidden window asks nothing at all.
+  const later = () => panel.refreshPulls({ spawn: fn => fn({ notify() {} }) });
+  later();
+  await flush();
+  assert.equal(calls.filter(c => c[0] === "gh").length, 1);
+  win.visible = false;
+  panel.pulls.entries.clear();
+  later();
+  await flush();
+  assert.equal(calls.filter(c => c[0] === "gh").length, 1);
+});
+
+test("Git state off reads no pull requests", async () => {
+  const calls = [];
+  const { panel } = sidebar(["/repo"], (cmd, args, { cwd }) => { calls.push(cmd); return answer(cwd); }, {}, { space_git: false }, true);
+  panel.git[key("/repo")] = { top: "/repo", repo: key("/repo/.git") };
+  panel.refreshPulls({ spawn: fn => fn({ notify() {} }) });
+  await flush();
+  assert.equal(calls.length, 0);
+});
+
+test("extras finds Hub's part by the worktree's top folder", () => {
+  const part = { flow: "01-x", part: 2, pr: 7, ci: "pass" };
+  const { panel } = sidebar(["/repo"], (_, __, { cwd }) => answer(cwd), {}, { __shared: { "hub.worktrees": { "/wt/hub-01-x-2": part } } });
+  assert.deepEqual(plain(panel.extras({}, { top: "/wt/hub-01-x-2", repo: "r" }, true)), { hub: part, pr: null });
+  assert.deepEqual(plain(panel.extras({}, { top: "/wt/other", repo: "r" }, true)), { hub: null, pr: null });
+  assert.deepEqual(plain(panel.extras({ machine: "far" }, { top: "/wt/hub-01-x-2", repo: "r" }, true)), {});
+});
+
+test("a repo's own git filter hides the uncommitted count, a global one does not, and status ignores submodules", async () => {
+  const cases = [
+    [{ code: 0, stdout: "local\0filter.x.clean\0" }, undefined],
+    [{ code: 0, stdout: "local\0filter.a\xffb.clean\0" }, undefined],
+    [{ code: 0, stdout: "global\0filter.lfs.clean\0worktree\0filter.y.process\0" }, undefined],
+    [{ code: 0, stdout: "global\0filter.lfs.clean\0global\0filter.lfs.process\0" }, 2],
+    [{ code: 0, stdout: "local\0core.editor\0" }, 2],
+    [{ code: 0, stdout: "" }, 2],
+    [{ code: 1, stdout: "" }, undefined],
+    [{ code: 128, stdout: "", stderr: "fatal: bad config" }, undefined],
+    [{ code: 2, stdout: "" }, undefined],
+  ];
+  for (const [config, expected] of cases) {
+    const status = [];
+    const { tick, panel, win } = sidebar(["/repo"], (cmd, args) => {
+      if (args.includes("--show-toplevel")) return ok("/repo\n");
+      if (args.includes("--git-common-dir")) return ok("/repo/.git\n");
+      if (args.includes("symbolic-ref")) return ok("refs/heads/main\n");
+      if (args.includes("rev-list")) return ok("0\t0\n");
+      if (args.includes("config")) return { stderr: "", ...config };
+      status.push(args);
+      return ok(" M a\n?? b\n");
+    });
+    win.platform = "windows";
+    tick();
+    await flush();
+    assert.equal(panel.git[key("/repo")].dirty, expected, JSON.stringify(config));
+    if (expected === undefined) assert.equal(status.length, 0);
+    else {
+      assert.equal(status.length, 1);
+      assert.ok(status[0].includes("--ignore-submodules=all") && status[0].indexOf("status") > status[0].indexOf("--no-optional-locks"));
+    }
+  }
+});
+
+test("the shell batch skips the count for a local filter and keeps it for a global one", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "spaces-filter-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const globalConfig = join(dir, "global.config");
+  writeFileSync(globalConfig, "[filter \"lfs\"]\n\tclean = cat\n\tprocess = cat\n");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  Object.assign(env, { GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" });
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  const git = (...args) => assert.equal(spawnSync("git", args, { cwd: repo, env, encoding: "utf8" }).status, 0);
+  git("init", "-qb", "main");
+  writeFileSync(join(repo, "a"), "a");
+  const { GIT_STATE } = functionsFrom(source("main.js"), { View: class {}, model: {} }, ["GIT_STATE"]);
+  const read = () => spawnSync("sh", ["-c", GIT_STATE], { cwd: repo, env, encoding: "utf8" }).stdout.split("\0");
+  assert.equal(read().length, 5);
+  assert.equal(read()[4].trim(), "1", "a global filter is fine");
+  git("config", "filter.x.clean", "cat");
+  const skipped = read();
+  assert.equal(skipped.length, 5, "the field count stays");
+  assert.equal(skipped[4].trim(), "", "a local filter leaves the count empty");
+});
+
+test("the shell batch skips the count for a local filter whose name has a non-UTF-8 byte", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "spaces-filter-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  Object.assign(env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "en_US.UTF-8" });
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  assert.equal(spawnSync("git", ["init", "-qb", "main"], { cwd: repo, env }).status, 0);
+  writeFileSync(join(repo, "a"), "a");
+  const { GIT_STATE } = functionsFrom(source("main.js"), { View: class {}, model: {} }, ["GIT_STATE"]);
+  const read = () => spawnSync("sh", ["-c", GIT_STATE], { cwd: repo, env, encoding: "utf8" }).stdout.split("\0");
+  assert.equal(read()[4].trim(), "1");
+  // Written as raw bytes: `git config` would take the name from a Buffer argument as well.
+  appendFileSync(join(repo, ".git", "config"), Buffer.concat([Buffer.from('[filter "a'), Buffer.from([0xff]), Buffer.from('b"]\n\tclean = cat\n')]));
+  const skipped = read();
+  assert.equal(skipped.length, 5, "the field count stays");
+  assert.equal(skipped[4].trim(), "", "the filter leaves the count empty");
 });

@@ -15,12 +15,12 @@ USAGE_PANEL = (
 # The builders of the controls. The first mod holds the source.
 CONTROLS = ("database-explorer", "agent-usage", "back-and-forward", "file-editor", "file-explorer", "git-diff", "git-panel",
             "go-to", "go-to-file", "issues", "machine-stats", "mark-agents-unread", "tradaonl-settings", "project-search", "quick-actions",
-            "spaces-sidebar", "spotify-mini", "hub")
+            "spaces-sidebar", "spotify-mini", "hub", "commissions")
 
 COPIES = {
     **{file: {"agent-usage", "tradaonl-settings"} for file in USAGE_PANEL},
     "controls.js": set(CONTROLS),
-    "alias.js": {"tradaonl-settings", "hide-names", "tabs-names", "pane-names", "toast-names", "spaces-sidebar", "mark-agents-unread", "agent-usage", "back-and-forward", "side-names", "machine-stats", "go-to"},
+    "alias.js": {"tradaonl-settings", "hide-names", "tabs-names", "pane-names", "toast-names", "spaces-sidebar", "mark-agents-unread", "agent-usage", "back-and-forward", "side-names", "machine-stats", "go-to", "commissions"},
     "fieldkeys.js": {"file-editor", "project-search", "go-to-file", "go-to", "database-explorer"},
     "attention.js": {"mark-agents-unread", "go-to"},
     "remote.js": {"file-editor", "project-search"},
@@ -39,7 +39,7 @@ COPIES = {
                     "back-and-forward", "quick-actions", "project-search"},
     # The agent rows, their menu, unread marks and instant pins: drawn by the agents list, and by the
     # spaces sidebar under each space while the layout's Agents option is "spaces".
-    **{name: {"mark-agents-unread", "spaces-sidebar"} for name in ("agent-row.js", "agent-menu.js", "agent-pins.js", "unread.js", "read.svg", "unread.svg", "tasks.js", "task-data.js", "task-processes.mjs")},
+    **{name: {"mark-agents-unread", "spaces-sidebar"} for name in ("agent-row.js", "agent-menu.js", "agent-pins.js", "unread.js", "read.svg", "unread.svg", "forward.svg", "tasks.js", "task-data.js", "task-processes.mjs")},
 }
 
 

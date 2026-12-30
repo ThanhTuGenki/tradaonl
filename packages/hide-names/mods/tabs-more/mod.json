@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "More panels",
+  "overlay": { "kind": "popup", "width": 200, "height": 160 }
+}

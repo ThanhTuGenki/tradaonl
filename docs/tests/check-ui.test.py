@@ -20,7 +20,7 @@ BROKEN = [
     ("size", "9", "div().text_size(9)"),
     ("size", "8.5", "div().text_size(8.5)"),
     ("size", "12.3", "div().text_size(on ? 13 : 12.3)"),
-    ("size", "17", 'div().text_size(place === "window" ? 17 : 12)'),
+    ("size", "18", 'div().text_size(place === "window" ? 18 : 12)'),
     ("size", "10.2", "const LABEL = 11.2; div().text_size(LABEL - 1)"),
     ("size", "12.2", "const BUTTON = { panel: { h: 24, px: 10, r: 6, text: 12.2 } };"),
     ("color", "#ff0000", 'div().bg("#ff0000")'),

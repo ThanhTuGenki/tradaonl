@@ -18,13 +18,14 @@ and review an agent's plan as diagrams before it writes code.
 | `issues` | GitHub (`gh`) or Forgejo issues; start an agent on one |
 | `database-explorer` | SQLite, MySQL, MariaDB, PostgreSQL browser and SQL editor (helper built with Go) |
 | `agent-usage` | Quotas and cost of Claude, Codex, Copilot and others, with a forecast |
-| `spaces-sidebar`, `mark-agents-unread` | Spaces in folders, agents grouped by state, mark unread |
-| `machine-stats` | CPU, GPU, RAM, disk, power under each machine (macmon for Mac power and temperature) |
+| `spaces-sidebar`, `mark-agents-unread` | Spaces in folders with their Git and PR marks, agents grouped by state, mark unread |
+| `machine-stats` | CPU, GPU, RAM, disk, power of each machine, for the status row (macmon for Mac power and temperature) |
 | `hide-names` | Swap real names for made-up ones before you share your screen |
 | `back-and-forward`, `quick-actions`, `pane-menu` | Go back to where you were, saved project commands, equalize panes |
 | `tradaonl-settings` | One dialog to turn features on and off |
 | `extensions` | Skills, plugins and MCP servers of Claude Code and Codex in one panel |
 | `hub` | Track agent work across projects: approve specs and plans, merge PRs, and agents start on PR events |
+| `commissions` | Answer agents' questions and approvals, and Hub's flows that need you, as cards in one panel |
 | `architect` | Agents write a plan with D2 diagrams; review it in a Plan tab before they build |
 
 The full feature guide is in [docs/feature-guide.md](docs/feature-guide.md); each mod has notes in

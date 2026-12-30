@@ -4,14 +4,14 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 // names: appHome, readTextFile, focused, nextCommand and notify serve the Editor button and the key commands.
-import { appHome, readTextFile, focused, nextCommand, notify, spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, keys } from "herdr";
+import { appHome, readTextFile, focused, nextCommand, notify, exec, agents, spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, keys } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 // names: made-up tab names while shared `names.hidden` is on.
 import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
-import { panelTools } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, setCount, getCount, waitingOf, fitPanels, countWords, badgeText, moreBadge, TOOL_ICON_WIDTH } from "./panels.js";
 // names: the key in a toolbar button's tooltip.
 import { formatShortcut } from "./shortcut.js";
 
@@ -19,6 +19,7 @@ import { formatShortcut } from "./shortcut.js";
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+const PILL_HEIGHT = 28;
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -31,22 +32,6 @@ function label(tab, lead) {
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
   return (tab.name === prog || !tab.named) && telling ? live : base;
-}
-
-// Black or white text, whichever reads better on a program's background.
-function inkOn(hex) {
-  const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16)));
-  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? "#000000" : "#ffffff";
-}
-
-function mix(background, foreground, weight) {
-  return "#" + [1, 3, 5].map(i => {
-    const base = parseInt(background.slice(i, i + 2), 16);
-    const ink = parseInt(foreground.slice(i, i + 2), 16);
-    return Math.round(base + (ink - base) * weight).toString(16).padStart(2, "0");
-  }).join("");
 }
 
 function shownPanel(panel, body) {
@@ -62,10 +47,10 @@ function savedPanels() {
 }
 
 // names: Editor toggles a pane and sits apart from the panel buttons.
-const EDITOR_WIDTH = 71;
-const TOOL_ICON_WIDTH = 28;
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
-const EDITOR_GAP = 4;
+// names: the ⋯ button of the more menu, and how often the Changes count is read.
+const CHANGES_EVERY = 5000;
+const EDITOR_GAP = 4; // same as panels.js
 // names: a toolbar button's tooltip, with the key bound to the command of this mod that does the same.
 function tipOf(text, command, bindings) {
   const bound = command && bindings.find(b => b.section === "global" && b.action === `tabs-names.${command}`)?.keys;
@@ -99,6 +84,14 @@ export default class Tabs extends View {
     this.shown = [];
     this.widths = new Map();
     this.edges = { left: [], right: [] };
+    // names: the Changes count, a step after the start, then every 5 s while the window shows.
+    if (!checking()) cx.spawn(async cx => {
+      await cx.sleep(0);
+      for (;;) {
+        if (window()?.visible && await this.readChanges()) cx.notify();
+        await cx.sleep(CHANGES_EVERY);
+      }
+    });
     // names: Hide Names can also be installed without File Editor.
     if (!checking()) cx.spawn(async cx => {
       this.hasEditor = await readTextFile(`${appHome()}/mods/file-editor/mod.json`).then(text => text != null, () => false);
@@ -108,9 +101,41 @@ export default class Tabs extends View {
         if (command === "toggle-git") this.togglePanel("changes", cx, "git-panel");
         // names: Databases, as Git: nothing while Database Explorer is switched off or not installed (its block is hidden then).
         else if (command === "toggle-database") { if (shared("tradaonl.features")?.database_explorer !== false) this.togglePanel("database", cx, "database-explorer"); }
+        // names: the more menu (tabs-more) asks for a panel by its id.
+        else if (command.startsWith("panel-")) this.togglePanel(command.slice(6), cx);
         else if (this.hasEditor && (command === "toggle-editor" || command === "open-editor")) this.editorAction(focused()?.tab, command);
       }
     });
+  }
+
+  // names: the folder and machine the Changes count is for: the focused pane's, else the space's.
+  changesTarget() {
+    const space = spaces().find(p => p.active);
+    const cwd = focused()?.cwd ?? space?.folder;
+    return space && cwd ? { cwd, on: space.machine ?? null, key: `${space.machine ?? ""}|${cwd}` } : null;
+  }
+
+  // names: the Changes count: uncommitted files of the focused pane's repository (its folder when a
+  // mod pane has the keyboard). A failed read (no repository, a machine away) hides the badge.
+  // Resolves true when the count changed.
+  async readChanges() {
+    const target = this.changesTarget();
+    let next = null;
+    if (target) {
+      try {
+        const where = { cwd: target.cwd, on: target.on, timeout: 10000 };
+        // A repo with its own filter program is not read in the background: no count.
+        if (filtersOk(await exec("git", filterArgs(), where))) {
+          const r = await exec("git", statusArgs(), where);
+          next = r.code === 0 ? countPorcelain(r.stdout) : null;
+        }
+      } catch {}
+      // The focus moved while git ran: this answer is for another folder.
+      if (this.changesTarget()?.key !== target.key) return false;
+    }
+    const changed = next !== getCount("changes");
+    setCount("changes", next);
+    return changed;
   }
 
   // The scroll position only settles after layout: look once things have moved.
@@ -158,7 +183,7 @@ export default class Tabs extends View {
   // through `project-search`, which takes the keyboard; Git is the Changes slot's `git-panel`.
   togglePanel(id, cx, requiredMod) {
     const root = layout(), panel = findNode(root, "panel"), body = findNode(panel, "panel-body");
-    const button = panelTools(body, shared("workspace.panels")).buttons.find(b => b.id === id);
+    const tools = panelTools(body, shared("workspace.panels")), button = [...tools.main, ...tools.more].find(b => b.id === id);
     if (!button || (requiredMod && button.mod !== requiredMod)) return;
     const space = spaces().find(p => p.active);
     if (shownPanel(panel, body) === id) this.choosePanel(space, null, cx);
@@ -395,8 +420,21 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    // names: a new folder or space clears the shown count at once and reads the new one.
+    const changesKey = this.changesTarget()?.key ?? null;
+    if (changesKey !== this.changesKey) {
+      this.changesKey = changesKey;
+      setCount("changes", null);
+      if (!checking()) cx.spawn(async cx => {
+        await cx.sleep(0);
+        if (window()?.visible && await this.readChanges()) cx.notify();
+      });
+    }
     // names: measure, restore and draw the same panels, even when only icons fit.
-    const { buttons, enabled } = panelTools(body, shared("workspace.panels"));
+    setCount("commissions", waitingOf(shared("commissions")));
+    const { main, more: moreTools, enabled } = panelTools(body, shared("workspace.panels"));
+    const buttons = [...main, ...moreTools];
+    const countOf = button => { const n = button.count?.(); return Number.isFinite(n) && n > 0 ? n : 0; };
     const editor = Boolean(this.hasEditor && selected);
     const editorOpen = editor && allPanes.some(p => p.tab === selected && p.mod === "file-editor");
     const windows = w?.platform === "windows";
@@ -411,24 +449,24 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - tabButtons;
     // Keep room for the active tab before giving any of it to the panels.
-    const panelWidths = buttons.reduce((sum, button) => sum + button.width, editor ? EDITOR_WIDTH + EDITOR_GAP : 0);
-    const iconWidths = buttons.length * TOOL_ICON_WIDTH + (editor ? TOOL_ICON_WIDTH + EDITOR_GAP : 0);
-    const panelLabels = shared(TOOLBAR_LABELS) === true && tabRoom >= 110 + panelWidths;
-    const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
-    const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
+    // names: the main buttons are pills with a label and a count; the rest go behind one ⋯ button.
+    // Labels when they fit, else icons, else Editor and the main panels join the ⋯ popup (see fitPanels()).
+    const fit = fitPanels({ room: tabRoom - 110, main, more: moreTools, editor, labels: toolbarLabels(shared(TOOLBAR_LABELS)), count: countOf });
+    const panelLabels = fit.mode === "labels";
+    const panelIcons = fit.mode !== "popup";
+    const popupItems = [...fit.popup, ...moreTools.map(b => ({ ...b, group: "more" }))];
+    // names: what the ⋯ button carries for counted panels folded into its popup (see moreBadge()).
+    const badge = moreBadge(popupItems, countOf);
+    const tabWidth = tabRoom - fit.need[fit.mode];
     const narrowTab = tabWidth < 145;
 
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, icon, label, action, round = false, size = round ? 22 : 28) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
       .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
-    // A full-screen program that paints its own background (black, say) fills the sheet under the
-    // active tab: the tab takes that color too, so it still reads as part of the sheet.
-    const onSheet = allPanes.filter(p => p.tab === selected);
-    const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
-    const sheetInk = sheetColor && inkOn(sheetColor);
-    const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
-    const foot = side => svg(`mods/tabs-names/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
+    // names: tabs are pills now (the Fantasy Glass look), so no tab joins the sheet below it and a program's
+    // own background no longer colors the active tab.
+    const blockedTabs = new Set(agents().filter(a => a.status === "blocked").map(a => a.tab));
     // names: the drag's feedback (see stir()).
     const moving = Boolean(this.drag?.moving);
     const dragged = moving ? this.drag.id : null;
@@ -439,16 +477,19 @@ export default class Tabs extends View {
       const program = lead?.program;
       // names: a tab's number and a bare program's name stay; the rest is made up.
       const name = hidden ? alias.label(label(c, lead), program?.name) : label(c, lead);
-      const programSheet = c.active && sheetColor;
-      const ink = c.active ? sheetInk ?? t.foreground : t.muted;
+      const ink = c.active ? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
+      const blocked = blockedTabs.has(c.id);
       // names: a goodie's picture, if there is one. A wide one needs room.
       const extra = goodie(lead), picture = squeeze && extra?.width > extra?.height ? null : extra;
-      const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
-        .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium()
-          .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
-        .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
-        // names: a dragged tab that isn't the sheet's keeps a slab under it, so it reads as held.
+      // names: a pill (rounded full): the active one is `raised` with a 1 px border.
+      const tab = h_flex().id(`tab-${c.id}`).h(PILL_HEIGHT).px(squeeze ? 8 : 13).gap(squeeze ? 4 : 7).rounded(PILL_HEIGHT / 2).items_center().flex_none().text_size(12.5)
+        .border_1().border_color(c.active ? t.border : t.chrome + "00")
+        .when(c.active, el => el.bg(t.raised).font_medium()
+          .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18)))))
+        .when(c.active || blocked, el => el.tooltip(blocked ? `${name} (needs you)` : name))
+        .when(!c.active, el => el.hover(s => s.bg(t.hover)))
+        // names: a dragged tab that isn't the selected one keeps a slab under it, so it reads as held.
         .when(!c.active && dragged === c.id, el => el.bg(t.selected))
         .text_color(ink)
         .on_mouse_down("left", (e, cx) => {
@@ -461,18 +502,19 @@ export default class Tabs extends View {
         // names: the drop lands at the gap drawn (release()), not on the tab released over.
         .on_mouse_up("left", (_e, cx) => this.release(c, shown, cx))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        // names: a tab with an agent that needs you has a 6 px `blocked` dot before its icon.
+        .when(blocked, el => el.child(div().size(6).rounded(3).flex_none().bg(t.blocked)))
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(picture ? image(picture.path).w(picture.width).h(picture.height)
             : program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))
         .when(!squeeze && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
         .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(!squeeze && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
+        .when(!squeeze && !blocked && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
+        .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(t.dim).hover(s => s.text_color(ink))
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
-      return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
-        .when(c.active && !compact, el => el.px(9))
+      return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_center().flex_none().px(2.5)
         // names: the dragged tab fades, feet and all, as if lifted out of the row; the gap it
         // would land in is an accent line. over() finds the gap from the pointer.
         .opacity(dragged === c.id ? DRAG_DIM : 1).transition("opacity", { duration: 120, easing: "ease-out" })
@@ -485,9 +527,7 @@ export default class Tabs extends View {
           if (i <= active) { this.scroll.scroll_to_item(active); cx.notify(); }
           this.measure(cx);
         })
-        .child(tab)
-        .when(c.active && !compact, el => el.child(foot("left").left(0)))
-        .when(c.active && !compact, el => el.child(foot("right").right(0)));
+        .child(tab);
     };
     this.shown = shown;
     const ids = new Set(shown.map(tab => tab.id));
@@ -513,17 +553,49 @@ export default class Tabs extends View {
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     this.syncPanel(space, panel, body, enabled, cx);
     // names: Editor toggles a pane, while Files, Search and Git switch the side panel through togglePanel().
-    const toolButton = (id, label, icon, on, click, tip) => h_flex().id(id).h(28).flex_none().items_center().rounded(7)
+    // names: a pill (rounded full); the one that is on is `raised` with a 1 px border. `count` is a badge:
+    // beside the label, or small on the icon's corner when only icons fit. `words` is the count in words,
+    // in the accessibility label and the tooltip (a labelled pill with a count gets one too).
+    const toolButton = (id, label, icon, on, click, tip, count, words) => h_flex().id(id).relative().h(PILL_HEIGHT).flex_none().items_center().rounded(PILL_HEIGHT / 2)
       .when(panelLabels, el => el.px(9).gap(6)).when(!panelLabels, el => el.w(TOOL_ICON_WIDTH).justify_center())
-      .accessibility_label(label).when(Boolean(tip) || !panelLabels, el => el.tooltip(tip ?? label))
-      .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
+      .role("button").accessibility_label(count ? `${label}, ${words || count}` : label)
+      .when(Boolean(tip) || !panelLabels || count > 0, el => el.tooltip(tip ?? (count > 0 ? `${label}: ${words || count}` : label)))
+      .text_size(12.5).border_1().border_color(on ? t.border : t.chrome + "00").when(on, el => el.bg(t.raised)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-      .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
-    const bindings = panelIcons ? keys() : [];
-    const panelButton = ({ id, label, icon, toggle }) => {
-      const on = panel && !panel.hidden && body?.active === id;
-      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx), panelLabels ? null : tipOf(label, toggle, bindings));
+      .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label))
+      .when(panelLabels && count > 0, el => el.child(cnt(id, count)))
+      .when(!panelLabels && count > 0, el => el.child(cnt(id, count, true)));
+    // names: the count badge: 10 px; `blocked` for Commissions, `accent` at 20% for Changes. `small`: on
+    // an icon's top right corner, over the 28 px square (the fit maths give icons no extra room).
+    const tone = blocked => blocked ? { bg: t.blocked, fg: t.background } : { bg: t.accent + "33", fg: t.accent };
+    const cnt = (id, n, small) => {
+      const c = tone(id === "panel-commissions");
+      return div().id(`count-${id}`).px(small ? 4 : 6).rounded(8).flex_none().text_size(10).font_semibold().line_height(small ? "13px" : "15px")
+        .when(Boolean(small), el => el.absolute().top(0).right(0))
+        .bg(c.bg).text_color(c.fg).child(small ? badgeText(n) : String(n));
     };
+    const bindings = panelIcons ? keys() : [];
+    const panelButton = button => {
+      const { id, label, icon, toggle } = button;
+      const on = panel && !panel.hidden && body?.active === id;
+      const n = countOf(button), words = countWords(id, n);
+      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx), panelLabels ? null : tipOf(n ? `${label}: ${words}` : label, toggle, bindings), n, words);
+    };
+    // names: the ⋯ button lists the other panels in the tabs-more popup, which runs tabs-names.panel-<id>.
+    const moreOn = panel && !panel.hidden && popupItems.some(b => b.id === body?.active);
+    // names: with a counted panel folded in, it carries the waiting count (`blocked`) or a dot (`accent`).
+    const moreTip = badge ? `More panels: ${badge.words}` : "More panels";
+    const moreButton = () => h_flex().id("panel-more").relative().size(TOOL_ICON_WIDTH).flex_none().items_center().justify_center().rounded(PILL_HEIGHT / 2)
+      .role("button").accessibility_label(moreTip).tooltip(moreTip)
+      .border_1().border_color(moreOn ? t.border : t.chrome + "00").when(moreOn, el => el.bg(t.raised)).text_color(moreOn ? t.foreground : t.muted)
+      .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
+      .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: popupItems.length * 31 + 10 + (fit.popup.length && moreTools.length ? 7 : 0), at: "pointer",
+        props: { items: popupItems.map(b => ({ id: b.id, label: b.label, icon: b.icon, command: b.command, group: b.group,
+          count: countOf(b), words: countWords(b.id, countOf(b)) })) } }))
+      .child(svg("mods/tabs-names/more.svg").size(15))
+      .when(badge?.n > 0, el => el.child(div().id("count-panel-more").px(4).rounded(8).text_size(10).font_semibold().line_height("13px")
+        .absolute().top(0).right(0).bg(tone(true).bg).text_color(tone(true).fg).child(badgeText(badge.n))))
+      .when(Boolean(badge) && !(badge.n > 0), el => el.child(div().id("count-panel-more").size(6).rounded(3).absolute().top(4).right(4).bg(t.accent)));
     const windowIcon = name => svg(`mods/tabs-names/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
     return h_flex().id("sheet-tab-row").relative().size_full().min_w(0).pl(left).pr(right)
@@ -565,7 +637,7 @@ export default class Tabs extends View {
           .on_click(toggleSidebar).child(svg("mods/workspace-chrome/sidebar.svg").size(15)))))
       .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
       .child(div().relative().flex_initial().min_w(0).h_full()
-        .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
+        .child(h_flex().id("tab-scroll").h_full().items_center().overflow_x_scroll().track_scroll(this.scroll)
           .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } this.measure(cx); })
           .children(shown.map(item)))
         .when(hiddenLeft.length > 0, el => el.child(fade("left")))
@@ -580,9 +652,10 @@ export default class Tabs extends View {
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         // names: Editor, then the panels of panels.js.
-        .when(panelIcons && editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
+        .when(fit.editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
           () => this.editorAction(selected, "toggle-editor"), tipOf(editorOpen ? "Close this tab’s File Editor" : "Open this tab’s File Editor", "toggle-editor", bindings)).mr(EDITOR_GAP)))
-        .when(panelIcons, el => el.children(buttons.map(panelButton)))
+        .child(h_flex().gap(EDITOR_GAP).flex_none().items_center().children(fit.pills.map(panelButton))
+          .when(popupItems.length > 0, el => el.child(moreButton())))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))
