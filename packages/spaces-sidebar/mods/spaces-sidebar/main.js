@@ -29,6 +29,7 @@ import { needsGit, sh } from "./sh.js";
 import * as opening from "./open.js";
 import * as external from "./external-apps.js";
 import * as stacks from "./stacks.js";
+import * as pulls from "./pulls.js";
 import Menu, { naming, openMenu } from "./menu.js";
 import Appearance, { removeImport } from "./appearance.js";
 import { EMOJI, folderMark, spaceTile, letterMark } from "./marks.js";
@@ -132,7 +133,9 @@ const gitEnabled = () => (shared("tradaonl.features") ?? {}).space_git !== false
 const STACK_POLL = 15000;
 const STACK_FIND = 300000;
 
-// Read refs without scanning the worktree or waking the index watch. Stream
+// Read refs without scanning the worktree or waking the index watch (the last read, the uncommitted
+// count, does scan it, with Git's safe read flags: no index write, no fsmonitor; when it fails its
+// field is empty and the row shows no count). Stream
 // paths straight from Git with NUL separators. Command substitution would
 // eat trailing newlines in a folder's name.
 const GIT_STATE = `export LC_ALL=C
@@ -142,7 +145,15 @@ git rev-parse --path-format=absolute --git-common-dir || exit 1
 printf '\\0'
 git symbolic-ref -q HEAD || [ "$?" = 1 ] || exit 1
 printf '\\0'
-git rev-list --left-right --count 'HEAD...@{upstream}' || echo '0 0'`;
+git rev-list --left-right --count 'HEAD...@{upstream}' || echo '0 0'
+printf '\\0'
+if o=$(git --no-optional-locks -c core.fsmonitor=false -c diff.autoRefreshIndex=false -c safe.bareRepository=explicit status --porcelain 2>/dev/null); then
+  if [ -z "$o" ]; then echo 0; else printf '%s\\n' "$o" | wc -l | tr -d ' '; fi
+fi`;
+
+// Git's safe read flags, placed before `status` (as in tabs-names and git-panel): no index write, no
+// fsmonitor daemon, no bare repository surprises.
+const READ_GIT = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "safe.bareRepository=explicit"];
 
 // Four sequential reads, each previously allowed 30 seconds. On a remote
 // machine the core stops the whole process group. Herdr 0.1.21 only kills
@@ -175,7 +186,11 @@ async function gitState(cwd, on) {
   const branch = await git("symbolic-ref", "-q", "HEAD");
   if (branch.code !== 0 && branch.code !== 1) return branch;
   const counts = await git("rev-list", "--left-right", "--count", "HEAD...@{upstream}");
-  return { code: 0, stdout: [top.stdout, common.stdout, branch.stdout, counts.code === 0 ? counts.stdout : "0 0"].join("\0") };
+  // The uncommitted lines; a failed read leaves the field empty, so no count is drawn.
+  let changes = null;
+  try { changes = await git(...READ_GIT, "status", "--porcelain"); } catch {}
+  const dirty = changes && changes.code === 0 ? String(changes.stdout.split("\n").filter(Boolean).length) : "";
+  return { code: 0, stdout: [top.stdout, common.stdout, branch.stdout, counts.code === 0 ? counts.stdout : "0 0", dirty].join("\0") };
 }
 
 // A mark set on another, with a 1 px ring in the row's color around it (the selected row's color is
@@ -244,6 +259,8 @@ export default class Spaces extends View {
     this.pending = new Set(); // places' keys to look at next
     this.checking = new Map(); // place being read -> has a visible tick passed since it started?
     this.gitChanged = false;
+    // Open pull requests per repo (pulls.js), read on this computer through `gh`, at most every 5 minutes.
+    this.pulls = new pulls.PullCache((cmd, args, opts) => exec(cmd, args, opts));
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its place's key at the last look
@@ -288,7 +305,11 @@ export default class Spaces extends View {
     });
     this.refreshMachines(cx);
     // Only while the window shows (as sheet-side): a hidden window has nothing to draw.
-    cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
+    cx.timer.every(15000, cx => {
+      if (!window()?.visible) return;
+      this.refreshMachines(cx);
+      this.refreshPulls(cx);
+    });
     this.syncStacks(cx);
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => {
@@ -629,7 +650,31 @@ export default class Spaces extends View {
             this.gitChanged = false;
             cx.notify();
           }
+          if (!this.checking.size) this.refreshPulls(cx);
         }
+      });
+    }
+  }
+
+  // The open pull requests of every repo on this computer whose last read is over five minutes old
+  // (pulls.js), while the window shows and Git state is on. Never from a draw: a timer or a finished read.
+  // Two at a time. A remote machine's repo is skipped, as is a repo whose remote is not GitHub.
+  refreshPulls(cx) {
+    if (!window()?.visible || !gitEnabled()) return;
+    const due = new Map();
+    for (const g of Object.values(this.git)) {
+      if (!g || due.has(g.repo) || !this.pulls.due(g.repo)) continue;
+      let on;
+      try { on = JSON.parse(g.repo)[0]; } catch { continue; }
+      if (on === null) due.set(g.repo, g.top);
+    }
+    let room = 2 - this.pulls.busy.size;
+    for (const [repo, dir] of due) {
+      if (room-- <= 0) break;
+      cx.spawn(async (cx) => {
+        const before = JSON.stringify(this.pulls.get(repo));
+        await this.pulls.load(repo, dir);
+        if (JSON.stringify(this.pulls.get(repo)) !== before) cx.notify();
       });
     }
   }
@@ -663,11 +708,13 @@ export default class Spaces extends View {
         return;
       }
       const fields = r.stdout.split("\0");
-      const [top, repo, head, counts] = fields.map(field => field.replace(/\n$/, ""));
-      if (fields.length !== 4 || !top || !repo || !/^\d+\s+\d+$/.test(counts)) throw new Error("Incomplete Git state");
+      const [top, repo, head, counts, changes] = fields.map(field => field.replace(/\n$/, ""));
+      if (fields.length < 4 || fields.length > 5 || !top || !repo || !/^\d+\s+\d+$/.test(counts)) throw new Error("Incomplete Git state");
       const branch = head ? head.replace(/^refs\/heads\//, "") : "(detached)";
       const [ahead, behind] = counts.split(/\s+/).map(Number);
-      this.git[key] = { name: repoName(repo), branch, ahead, behind, repo: JSON.stringify([on, repo]), top, linked: repo !== `${top}/.git` };
+      // Uncommitted lines (`git status --porcelain`); left out when that read failed or was not made.
+      const dirty = /^\d+$/.test(changes ?? "") ? Number(changes) : undefined;
+      this.git[key] = { name: repoName(repo), branch, ahead, behind, ...(dirty === undefined ? {} : { dirty }), repo: JSON.stringify([on, repo]), top, linked: repo !== `${top}/.git` };
       if (!on) this.watch(repo, cx);
     } catch {
       if (!(key in this.checked)) return;
@@ -1102,7 +1149,7 @@ export default class Spaces extends View {
   // and master/main go: nearly every space is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.
   // Its tooltip (as sheet-side's) says it all: the repo, the branch and how far ahead and behind.
-  gitTail(g, tree, name, t, id, compact = false) {
+  gitTail(g, tree, name, t, id, compact = false, extra = {}) {
     const raw = g.branch ?? "detached";
     const fullName = name.toLowerCase();
     const emoji = EMOJI.exec(name)?.[0];
@@ -1116,7 +1163,19 @@ export default class Spaces extends View {
     // Hide names: decided on the real names, drawn made up.
     const where = [repo && names.repo(repo), branch && names.branch(branch)].filter(Boolean).join(" \u00b7 ");
     const counts = [g.ahead > 0 ? `\u2191${g.ahead}` : "", g.behind > 0 ? `\u2193${g.behind}` : ""].filter(Boolean).join(" ");
-    const full = [`${names.repo(g.name)} \u00b7 ${names.branch(raw)}`, counts].filter(Boolean).join(" ");
+    const dirty = g.dirty > 0 ? g.dirty : 0;
+    const { hub, pr } = extra;
+    const review = pr?.review > 0;
+    const marks = Boolean(dirty || counts || pr?.open > 0 || hub);
+    // Hub's part: its PR and the CI result ("pass", "fail", else still waiting or unknown).
+    const ci = hub && hub.pr !== null ? hub.ci : null;
+    const said = [
+      dirty ? `${dirty} uncommitted` : "",
+      counts,
+      pr?.open > 0 ? `${pr.open} open PR${pr.open > 1 ? "s" : ""}${review ? `, ${pr.review} for review` : ""}` : "",
+      hub ? `Hub part ${hub.part}${hub.pr !== null ? `, PR #${hub.pr}` : ""}` : "",
+    ].filter(Boolean).join(" \u00b7 ");
+    const full = [`${names.repo(g.name)} \u00b7 ${names.branch(raw)}`, said].filter(Boolean).join(" \u00b7 ");
     return h_flex()
       .flex_auto()
       .min_w(where && !compact ? SIDE_MIN : 0)
@@ -1126,15 +1185,34 @@ export default class Spaces extends View {
       .text_size(11.5)
       .text_color(t.dim)
       // Only what is drawn carries the tooltip, not the empty room before it.
-      .when(Boolean(where || counts), (el) => el.child(h_flex()
+      .when(Boolean(where || marks), (el) => el.child(h_flex()
         .id(`git-${id}`)
         .min_w(0)
         .gap(5)
         .items_center()
         .tooltip(full)
         .when(Boolean(where), (el) => el.child(div().min_w(0).truncate().child(where)))
-        .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`\u2191${g.ahead}`)))
-        .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`\u2193${g.behind}`)))));
+        .when(dirty > 0, (el) => el.child(div().flex_none().text_color(t.working).child(`\u270e${dirty}`)))
+        .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
+        .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`\u2193${g.behind}`)))
+        .when(pr?.open > 0, (el) => el.child(div().flex_none().text_color(review ? t.blocked : t.muted).child(`PR ${pr.open}`)))
+        .when(Boolean(hub), (el) => el.child(h_flex().flex_none().gap(4).items_center()
+          .child(div().text_color(t.ansi5).child("\u2756"))
+          .when(hub?.pr !== null, (el) => el
+            .child(div().text_color(t.muted).child(`PR #${hub.pr}`))
+            .child(ci === "pass" ? svg("mods/workspace-chrome/check.svg").size(10).flex_none().text_color(t.ansi2)
+              : ci === "fail" ? svg("mods/workspace-chrome/x.svg").size(10).flex_none().text_color(t.ansi1)
+              : div().text_color(t.dim).child("\u2026")))))));
+  }
+
+  // What a row's tail shows beyond Git's own: the repo's open pull requests (on the project's row, not
+  // a worktree's) and Hub's part in this worktree, found by its top folder in shared `hub.worktrees`
+  // (a map from absolute paths on this computer). Neither is shown for a space on another machine.
+  extras(w, g, tree) {
+    if (w.machine) return {};
+    const parts = shared("hub.worktrees");
+    const hub = parts && typeof parts === "object" ? parts[g.top] ?? null : null;
+    return { hub, pr: tree ? null : this.pulls.get(g.repo) };
   }
 
   // Where a drop would land: a line on a row's top or bottom edge.
@@ -1397,7 +1475,7 @@ export default class Spaces extends View {
             .when(sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && !letters && !icon, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
           .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(text))
-          .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact) : div().flex_1())
+          .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact, this.extras(w, g, tree)) : div().flex_1())
           // A dev container's stacks have a button of their own, after the project's.
           .when(own.some((s) => !s.dev), el => el.child(this.stackButton(w, own.filter((s) => !s.dev), t, "stack")))
           .when(own.some((s) => s.dev), el => el.child(this.stackButton(w, own.filter((s) => s.dev), t, "dev", own.some((s) => !s.dev))))

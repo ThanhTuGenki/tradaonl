@@ -18,7 +18,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checking, props, openOverlay, nextCommand,
   knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
-import { sections, launchRequests, STEP_LABELS } from "./board/model.js";
+import { sections, launchRequests, worktreeMap, STEP_LABELS } from "./board/model.js";
 import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, mergeDialog,
   MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge } from "./board/panel.js";
 import * as C from "./controls.js";
@@ -144,10 +144,19 @@ export default class Hub extends View {
         if (json && Array.isArray(json.projects)) {
           this.status = json;
           this.statusError = null;
+          this.publishWorktrees();
         } else this.statusError = `Couldn't read the board: ${error ?? "hub status gave no projects"}`;
       } while (this.again && !this.closed);
     })();
     try { await this.statusRun; } finally { this.statusRun = null; }
+  }
+
+  // Shared `hub.worktrees`, for the spaces sidebar: written with each status read (after a check too,
+  // which reads status), and only when it changed, so several boards do not wake each other.
+  publishWorktrees() {
+    if (this.dialog || this.closed || checking()) return;
+    const next = worktreeMap(this.status, this.prCheck, home());
+    if (JSON.stringify(next) !== JSON.stringify(shared(`${MOD}.worktrees`) ?? {})) setShared(`${MOD}.worktrees`, next);
   }
 
   readStatus(cx) {

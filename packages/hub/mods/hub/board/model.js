@@ -201,3 +201,31 @@ export function launchRequests(prCheck, status) {
   }
   return [...out.values()].map(({ project, flow, keys }) => ({ project, flow, task: `/hub continue ${flow} --events ${keys.join(",")}` }));
 }
+
+// The parts being worked on, by the absolute path of their worktree, for shared `hub.worktrees`
+// (the spaces sidebar marks those spaces). The path is skill/build.md's:
+// `<home>/.herdr/worktrees/<repo folder name>/hub-<flow>-<n>`, once for each of the project's repos
+// (a part's repo is not recorded). `ci` is what pr-check last saw on the part's PR ("passing",
+// "failing", "pending"), else null: Hub has no other CI data. Parts that are `doing` or `pr` count.
+const CI = { passing: "pass", failing: "fail", pending: "pending" };
+
+export function worktreeMap(status, prCheck, home) {
+  const out = {};
+  const base = String(home ?? "").replace(/\/+$/, "");
+  if (!base) return out;
+  const checks = prCheck?.flows ?? [];
+  for (const project of status?.projects ?? []) {
+    if (project.error) continue;
+    const dirs = (project.repos ?? []).map((r) => String(r).replace(/\/+$/, "").split("/").pop()).filter(Boolean);
+    for (const f of project.flows ?? []) {
+      if (f.error || f.status === "done") continue;
+      for (const p of f.parts ?? []) {
+        if (p.state !== "doing" && p.state !== "pr") continue;
+        const seen = checks.find((e) => e.project === project.name && e.flow === f.id && e.part === p.n && e.pr === p.pr);
+        const entry = { flow: f.id, part: p.n, pr: Number.isInteger(p.pr) ? p.pr : null, ci: (p.pr !== null && CI[seen?.facts?.checks]) || null };
+        for (const d of dirs) out[`${base}/.herdr/worktrees/${d}/hub-${f.id}-${p.n}`] = entry;
+      }
+    }
+  }
+  return out;
+}
