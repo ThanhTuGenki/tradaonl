@@ -402,3 +402,13 @@ test("a merge whose local record finds the part already merged reports success",
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 });
+
+test("unhandled leaves out merged and closed keys: the claim already applied them", { skip }, () => {
+  setup();
+  secondPr();
+  assert.equal(hub(["pause", "01"], { cwd: repo, home }).code, 0);
+  setGh(pr({ state: "MERGED" }), { [VIEW15]: pr({ number: 15, headRefOid: "ccc" }) });
+  run(["pr-check", "--claim", "--json"]);
+  assert.ok("merged:14" in flowJson().dispatched);
+  assert.deepEqual(run(["show", "01", "--json"]).json().unhandled, []);
+});

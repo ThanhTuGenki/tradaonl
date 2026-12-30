@@ -43,7 +43,7 @@ const PART_PHASE = { todo: "build", doing: "build", review: "review", pr: "pr" }
 // The holds this module sets about one part: a closed PR, and three rejections.
 const closedText = (pr, n) => `PR #${pr} was closed without merging; decide what to do with part ${n}`;
 const rejectedText = (n) => `Part ${n} was rejected ${MAX_REJECTIONS} times in review; decide how to go on`;
-const HOLD_ABOUT_PART = [/^PR #\d+ was closed without merging; decide what to do with part (\d+)$/, /^Part (\d+) was rejected \d+ times in review/];
+const HOLD_ABOUT_PART = [/^PR #\d+ was closed without merging; decide what to do with part (\d+)/, /^Part (\d+) was rejected \d+ times in review/];
 const holdIsAbout = (f, n) => HOLD_ABOUT_PART.some((re) => Number(re.exec(f.waiting_for ?? "")?.[1]) === n);
 
 // A pause, a block or a question stays when a part finishes, unless it was about that part.

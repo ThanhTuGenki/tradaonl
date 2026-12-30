@@ -91,13 +91,15 @@ function flowText(flow, dir, unhandled = []) {
 
 // The PR events handed out for this flow (`dispatched`) that no agent has logged as handled
 // ("handled <key>" in log.md, written by `hub log`), leaving out the untrusted ones held for the
-// user ("held <key>"). The board passes them to `/hub continue <flow> --events`.
+// user ("held <key>") and merged/closed keys, whose change the claim has already applied. The board
+// passes them to `/hub continue <flow> --events`.
 function unhandledEvents(flow, dir) {
   let log = "";
   try { log = fs.readFileSync(path.join(dir, "log.md"), "utf8"); } catch { /* no log yet */ }
   const esc = (k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const seen = (word, k) => new RegExp(`\\b${word} (?:[^\\n]*, )?${esc(k)}(?![\\w-])`).test(log);
-  return Object.keys(flow.dispatched ?? {}).filter((k) => !seen("handled", k) && !seen("held", k));
+  const applied = (k) => /^(?:merged|closed)(?::\d+)?$/.test(k);
+  return Object.keys(flow.dispatched ?? {}).filter((k) => !applied(k) && !seen("handled", k) && !seen("held", k));
 }
 
 // ---- commands
