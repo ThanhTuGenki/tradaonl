@@ -38,13 +38,28 @@ export function machinePart(stats) {
   return [cpu, ram].filter(Boolean).join(" · ") || null;
 }
 
-/** How many distinct ports `lsof -nP -iTCP -sTCP:LISTEN -Fn` lists (lines `n*:3000`, `n[::1]:5432`). */
-export function countPorts(out) {
+// Commands of dev servers, compared case-insensitively by prefix. System agents (rapportd,
+// ControlCenter, ...) are not in it. Docker publishes compose ports through its own helpers on macOS.
+const DEV = [
+  "node", "bun", "deno", "python", "ruby", "php", "java", "dotnet", "beam.smp", "erl",
+  "docker", "com.docker", "vpnkit", "docker-proxy", "orbstack",
+  "hugo", "caddy", "nginx", "httpd", "postgres", "mysqld", "redis-server", "mongod", "minio",
+];
+
+/** How many distinct dev ports `lsof -nP -iTCP -sTCP:LISTEN -Fcn` lists: a port of 1024 or more, held by
+ * a process whose command (`c` line, ahead of its `n` lines) starts like one of DEV. */
+export function devPorts(out) {
   const ports = new Set();
+  let dev = false;
   for (const line of String(out ?? "").split("\n")) {
-    if (line[0] !== "n") continue;
-    const port = line.slice(line.lastIndexOf(":") + 1).trim();
-    if (port) ports.add(port);
+    if (line[0] === "p") dev = false; // a new process, its command comes next
+    else if (line[0] === "c") {
+      const cmd = line.slice(1).toLowerCase();
+      dev = DEV.some((d) => cmd.startsWith(d));
+    } else if (line[0] === "n" && dev) {
+      const port = Number(line.slice(line.lastIndexOf(":") + 1));
+      if (Number.isInteger(port) && port >= 1024) ports.add(port);
+    }
   }
   return ports.size;
 }

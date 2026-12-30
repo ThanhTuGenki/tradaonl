@@ -9,7 +9,7 @@ import { h_flex } from "gpui-base";
 import { props, notify, layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking } from "herdr";
 import { importFeatures, followBlocks } from "./feature-blocks.js";
 import * as alias from "./alias.js";
-import { quotaParts, localStats, machinePart, countPorts, portsPart, commissionsPart } from "./status-parts.js";
+import { quotaParts, localStats, machinePart, devPorts, portsPart, commissionsPart } from "./status-parts.js";
 
 // Fantasy Glass: the quota, this computer's figures, the listening ports and the commissions done
 // today, drawn in the status row. A quota bar is 44 x 4, its color the tone's theme color.
@@ -110,8 +110,8 @@ export default class WorkspaceStatus extends View {
         if (window()?.visible) {
           let ports = null;
           try {
-            const r = await exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"], { timeout: 5000 });
-            if (r.code === 0) ports = countPorts(r.stdout);
+            const r = await exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fcn"], { timeout: 5000 });
+            if (r.code === 0) ports = devPorts(r.stdout);
           } catch { /* no lsof: the part stays hidden */ }
           if (ports !== this.ports) { this.ports = ports; cx.notify(); }
         }

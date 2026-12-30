@@ -1,7 +1,7 @@
 // Run with node --test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { quotaParts, quotaTone, machinePart, portsPart, commissionsPart, countPorts, localStats } from "./status-parts.js";
+import { quotaParts, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats } from "./status-parts.js";
 
 const NOW = Date.parse("2026-12-30T10:00:00Z");
 const H = 3_600_000;
@@ -63,12 +63,23 @@ test("machinePart: nothing to show gives null", () => {
   for (const v of [undefined, null, {}, { at: NOW, cpu: null, ram: 50 }]) assert.equal(machinePart(v), null);
 });
 
-test("countPorts: distinct ports of lsof -Fn output", () => {
-  const out = ["p101", "f9", "n*:3000", "f10", "n127.0.0.1:3000", "p202", "f4", "n[::1]:5432", "f5", "n*:8080", "p303", "f6", "n*:8080"].join("\n");
-  assert.equal(countPorts(out), 3);
-  assert.equal(countPorts(""), 0);
-  assert.equal(countPorts(undefined), 0);
-  assert.equal(countPorts("p1\nnlocalhost:http-alt\n"), 1);
+test("devPorts: distinct ports of dev servers only, from lsof -Fcn output", () => {
+  const out = [
+    "p412", "crapportd", "f9", "n*:49152", "f10", "n[::]:49152",
+    "p455", "cControlCenter", "f7", "n*:7000", "f8", "n*:5000",
+    "p901", "cnode", "f20", "n*:5173", "f21", "n[::1]:5173", "f22", "n127.0.0.1:5173",
+    "p902", "cnode", "f23", "n*:80",
+    "p950", "ccom.docker.backend", "f30", "n*:3306", "f31", "n[::]:3306",
+    "p960", "cvpnkit-bridge", "f32", "n127.0.0.1:3306",
+    "p977", "cPython", "f33", "n[::1]:8000",
+    "p980", "cpostgres", "f34", "n127.0.0.1:5432",
+  ].join("\n");
+  // 5173 (node, three sockets), 3306 (docker, three), 8000 (Python), 5432 (postgres); not 80, 7000, 5000, 49152.
+  assert.equal(devPorts(out), 4);
+  assert.equal(devPorts("p1\ncrapportd\nn*:49152\n"), 0);
+  assert.equal(devPorts("p1\ncnode\nn*:1023\nn*:1024\n"), 1);
+  assert.equal(devPorts(""), 0);
+  assert.equal(devPorts(undefined), 0);
 });
 
 test("portsPart", () => {
