@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { panelTools, toolbarLabels, countPorcelain } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs } from "./panels.js";
 import { formatShortcut } from "./shortcut.js";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
@@ -106,4 +106,27 @@ test("Hub stands after Extensions, only while its block shows its mod", () => {
     assert.deepEqual(flat(off).map(b => b.id), ["files"]);
     assert.ok(!off.enabled.has("hub"));
   }
+});
+
+test("the status read uses the safe git flags before status", () => {
+  const args = statusArgs();
+  assert.ok(args.includes("core.fsmonitor=false") && args.includes("safe.bareRepository=explicit") && args.includes("--no-optional-locks"));
+  assert.deepEqual(args.slice(-2), ["status", "--porcelain"]);
+});
+
+test("a git answer for a folder that is no longer the current one is dropped", async () => {
+  let focus = "/a", release, counts = { changes: 7 };
+  const { statusArgs: args } = { statusArgs };
+  const host = {
+    View: class {}, countPorcelain, statusArgs: args, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
+    spaces: () => [{ active: true, machine: null }], focused: () => ({ cwd: focus }),
+    exec: () => new Promise(resolve => { release = () => resolve({ code: 0, stdout: " M x\n" }); }),
+  };
+  const { Tabs } = functionsFrom(new URL("./main.js", import.meta.url), host, ["Tabs"].map(() => "Tabs"));
+  const view = new Tabs();
+  const pending = view.readChanges();
+  focus = "/b";
+  release();
+  assert.equal(await pending, false);
+  assert.equal(counts.changes, 7, "the stale result did not overwrite the count");
 });

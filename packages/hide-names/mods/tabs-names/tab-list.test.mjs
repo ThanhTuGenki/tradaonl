@@ -30,7 +30,7 @@ function mount(shown, props = {}) {
     PathBuilder: { fill: element }, Background: { linear_gradient() {} }, window: Object.assign(() => ({}), { paint_path: element }),
     ScrollHandle: { new: () => ({ scroll_to_item(index) { this.item = index; } }) },
     SIDEBAR: { id: "sidebar" }, DEFAULT_SIDEBAR_WIDTH: 252, expanded: () => true, findNode: () => null, sidebarMode: () => "rail", rememberWidth() {},
-    panelTools: () => ({ main: [], more: [], enabled: new Set() }), toolbarLabels: value => value !== false, COUNT_WIDTH: 26, agents: () => [], goodie: () => null, toggleSidebar() {},
+    panelTools: () => ({ main: [], more: [], enabled: new Set() }), toolbarLabels: value => value !== false, COUNT_WIDTH: 26, statusArgs: () => [], setCount() {}, getCount: () => null, exec: async () => ({ code: 1, stdout: "" }), agents: () => [], goodie: () => null, toggleSidebar() {},
     spaces: () => [{ id: "other", tabs: [{ id: "elsewhere" }] }, { id: "s1", active: true, tabs: shown }],
     props: () => props, panes: () => [], theme: () => ({ background: "#111111", foreground: "#ffffff" }), settings: () => ({ zoom: 1 }),
     shared: () => null, layout: () => null, keys: () => [], checking: () => true, focused: () => null, closeOverlay() {},

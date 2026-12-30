@@ -24,6 +24,11 @@ const definitions = [
 // Labels are on unless the shared key says false.
 export const toolbarLabels = value => value !== false;
 
+// Read flags copied from git-panel's git.js (a mod imports only from its own folder): a repository's own
+// config (core.fsmonitor) must not run a program when we only count its changes.
+const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "safe.bareRepository=explicit"];
+export const statusArgs = () => [...READ, "status", "--porcelain"];
+
 // Lines of `git status --porcelain`; null when git failed.
 export function countPorcelain(stdout) {
   if (typeof stdout !== "string") return null;

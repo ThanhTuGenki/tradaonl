@@ -11,7 +11,7 @@ import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
-import { panelTools, toolbarLabels, countPorcelain, setCount, getCount, COUNT_WIDTH } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, setCount, getCount, COUNT_WIDTH } from "./panels.js";
 // names: the key in a toolbar button's tooltip.
 import { formatShortcut } from "./shortcut.js";
 
@@ -114,15 +114,23 @@ export default class Tabs extends View {
   // names: the Changes count: uncommitted files of the focused pane's repository (its folder when a
   // mod pane has the keyboard). A failed read (no repository, a machine away) hides the badge.
   // Resolves true when the count changed.
-  async readChanges() {
+  // The folder and machine the count is for: the focused pane's, else the space's.
+  changesTarget() {
     const space = spaces().find(p => p.active);
     const cwd = focused()?.cwd ?? space?.folder;
+    return space && cwd ? { cwd, on: space.machine ?? null, key: `${space.machine ?? ""}|${cwd}` } : null;
+  }
+
+  async readChanges() {
+    const target = this.changesTarget();
     let next = null;
-    if (space && cwd) {
+    if (target) {
       try {
-        const r = await exec("git", ["status", "--porcelain"], { cwd, on: space.machine, timeout: 10000 });
+        const r = await exec("git", statusArgs(), { cwd: target.cwd, on: target.on, timeout: 10000 });
         next = r.code === 0 ? countPorcelain(r.stdout) : null;
       } catch {}
+      // The focus moved while git ran: this answer is for another folder.
+      if (this.changesTarget()?.key !== target.key) return false;
     }
     const changed = next !== getCount("changes");
     setCount("changes", next);
@@ -411,6 +419,16 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    // names: a new folder or space clears the shown count at once and reads the new one.
+    const changesKey = this.changesTarget()?.key ?? null;
+    if (changesKey !== this.changesKey) {
+      this.changesKey = changesKey;
+      setCount("changes", null);
+      if (!checking()) cx.spawn(async cx => {
+        await cx.sleep(0);
+        if (window()?.visible && await this.readChanges()) cx.notify();
+      });
+    }
     // names: measure, restore and draw the same panels, even when only icons fit.
     const { main, more: moreTools, enabled } = panelTools(body, shared("workspace.panels"));
     const buttons = [...main, ...moreTools];
@@ -462,7 +480,7 @@ export default class Tabs extends View {
       const extra = goodie(lead), picture = squeeze && extra?.width > extra?.height ? null : extra;
       // names: a pill (rounded full): the active one is `raised` with a 1 px border.
       const tab = h_flex().id(`tab-${c.id}`).h(PILL_HEIGHT).px(squeeze ? 8 : 13).gap(squeeze ? 4 : 7).rounded(PILL_HEIGHT / 2).items_center().flex_none().text_size(12.5)
-        .border_1().border_color(c.active ? t.border : "#00000000")
+        .border_1().border_color(c.active ? t.border : t.chrome + "00")
         .when(c.active, el => el.bg(t.raised).font_medium()
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18)))))
         .when(c.active || blocked, el => el.tooltip(blocked ? `${name} (needs you)` : name))
@@ -535,7 +553,7 @@ export default class Tabs extends View {
     const toolButton = (id, label, icon, on, click, tip, count) => h_flex().id(id).h(PILL_HEIGHT).flex_none().items_center().rounded(PILL_HEIGHT / 2)
       .when(panelLabels, el => el.px(9).gap(6)).when(!panelLabels, el => el.w(TOOL_ICON_WIDTH).justify_center())
       .role("button").accessibility_label(count ? `${label}, ${count}` : label).when(Boolean(tip) || !panelLabels, el => el.tooltip(tip ?? label))
-      .text_size(12.5).border_1().border_color(on ? t.border : "#00000000").when(on, el => el.bg(t.raised)).text_color(on ? t.foreground : t.muted)
+      .text_size(12.5).border_1().border_color(on ? t.border : t.chrome + "00").when(on, el => el.bg(t.raised)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label))
       .when(panelLabels && count > 0, el => el.child(cnt(id, count)));
@@ -552,7 +570,7 @@ export default class Tabs extends View {
     const moreOn = panel && !panel.hidden && moreTools.some(b => b.id === body?.active);
     const moreButton = () => h_flex().id("panel-more").size(TOOL_ICON_WIDTH).flex_none().items_center().justify_center().rounded(PILL_HEIGHT / 2)
       .role("button").accessibility_label("More panels").tooltip("More panels")
-      .border_1().border_color(moreOn ? t.border : "#00000000").when(moreOn, el => el.bg(t.raised)).text_color(moreOn ? t.foreground : t.muted)
+      .border_1().border_color(moreOn ? t.border : t.chrome + "00").when(moreOn, el => el.bg(t.raised)).text_color(moreOn ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: moreTools.length * 31 + 10, at: "pointer",
         props: { items: moreTools.map(({ id, label, icon }) => ({ id, label, icon })) } }))

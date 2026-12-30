@@ -41,7 +41,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Hide Names](hide-names.md) | Made-up names around the content, for a screenshot or a screen share | `hide-names`, `tabs-names`, `pane-names`, `side-names`, `toast-names` |
 | [Equalize panes](pane-menu.md) | Evenly share a tab’s space among its panes from the terminal right-click menu | `pane-menu` |
 
-The `tradaonl` layout puts Editor, Files, Search, Git, Issues and Databases together on the tab bar and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](screenshots/README.md).
+The `tradaonl` layout puts Editor, Files and Git on the tab bar, with the other panels behind its ⋯ menu, and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](screenshots/README.md).
 
 Open **[tradaonl Settings](tradaonl-settings.md) → Features** from the command palette to turn Machine Stats, Agent Usage, Docker and DDEV in Spaces or Git state in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** controls pane gaps, the sidebar button, space marks and how agents and helpers appear.
 
