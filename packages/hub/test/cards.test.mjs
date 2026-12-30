@@ -9,7 +9,7 @@ import { runInNewContext } from "node:vm";
 import { events } from "../../../docs/tests/mod-view.mjs";
 
 const { sections, hubCards } = model;
-const { requestFor, MERGE_TTL_MS, cardsValue, HEARTBEAT_MS, enterMerges, ENTER_QUIET_MS } = panel;
+const { requestFor, MERGE_TTL_MS, cardsValue, HEARTBEAT_MS, enterMerges, ENTER_QUIET_MS, fallbackRead, NO_WATCH_MS } = panel;
 
 const UPDATED = "2026-12-30T10:00:00.000Z";
 const proj = (o = {}) => ({ name: "p", github: "o/r", auto_merge: true, require_checks: true, base_branch: "main", repos: ["/code/repo"], items: [], flows: [], ...o });
@@ -133,6 +133,7 @@ function hostOf(store, spy, extra = {}) {
     checking: () => false, appHome: () => "/app", home: () => "/home/me", props: () => ({}),
     theme: () => ({}), layout: () => null, spaces: () => [], panes: () => [], focused: () => null, window: () => null,
     knownAgents: async () => [], watchFolder: () => new Promise(() => {}), readTextFile: async () => null, closeOverlay() {}, nextCommand: () => new Promise(() => {}),
+    exists: async () => false,
     localStorage: { getItem: () => null, setItem() {} },
     ...extra,
   };
@@ -338,7 +339,7 @@ test("a held Enter or an early Enter does not merge; a deliberate Enter after th
 
 test("one runner: of two copies only one reads status and checks pull requests", async () => {
   const store = new Map(), spy = { exec: [], sh: [], overlays: [], runs: [], sets: [] };
-  const answers = { status: { projects: [] }, "pr-check": { flows: [] } };
+  const answers = { status: { projects: [proj()] }, "pr-check": { flows: [] } };
   const mod = load(hostOf(store, spy, {
     exec: (cmd, args) => {
       spy.exec.push([cmd, args]);
@@ -387,13 +388,88 @@ const rowKeyOf = (row) => `${row.project}/${row.flow}`;
 // Values made in the view's own realm, compared by value.
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
-test("the layout starts a headless Hub with the window, beside the Commissions watcher", () => {
+test("the layout has a headless Hub beside the Commissions watcher, hidden in the file until the status row shows it", () => {
   const layout = JSON.parse(readFileSync(new URL("../../../layouts/tradaonl.json", import.meta.url), "utf8"));
   const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean) ?? null);
   const watch = find(layout, "hub-watch");
   assert.deepEqual(watch.content, { mod: "hub", props: { headless: true } });
   assert.equal(watch.size.px, 0);
-  assert.ok(!watch.hidden);
+  // Optional: hidden in the file, so the layout loads without the hub package; the status row
+  // (hide-names, manageFeatures) shows it once the package is installed and enabled.
+  assert.equal(watch.hidden, true);
   const parent = (n) => (n.children ?? []).some((c) => c.id === "hub-watch") ? n : (n.children ?? []).map(parent).find(Boolean);
   assert.ok(parent(layout).children.some((c) => c.id === "commissions-watch"));
+});
+
+// A runner of one headless copy, its CLI answering `answers`, its watch and its sleeps under the
+// test's control: `release()` ends the pending sleep.
+function runner(answers, extra = {}) {
+  const store = new Map(), spy = { exec: [], sh: [], overlays: [], runs: [], sets: [] };
+  const sleeps = [];
+  const mod = load(hostOf(store, spy, {
+    exec: (cmd, args) => {
+      spy.exec.push([cmd, args]);
+      const word = args?.[1];
+      return Promise.resolve({ code: 0, stdout: answers[word] ? JSON.stringify(answers[word]) : "v1", stderr: "" });
+    },
+    props: () => ({ headless: true }),
+    ...extra,
+  }));
+  const timers = [];
+  const cx = { focus_handle: () => ({ focus() {} }), notify() {}, spawn(fn) { fn(cx); },
+    sleep: (ms = 0) => (ms === 0 ? Promise.resolve() : new Promise((r) => sleeps.push(r))),
+    timer: { every: (ms, fn) => timers.push([ms, fn]), after: () => ({ cancel() {} }) } };
+  const calls = (word) => spy.exec.filter(([, args]) => args?.[1] === word).length;
+  const flush = () => new Promise((r) => setTimeout(r, 10));
+  const release = async () => { sleeps.splice(0).forEach((r) => r()); await flush(); };
+  return { mod, cx, timers, calls, flush, release, store };
+}
+
+test("no tracked project: no pull request check, at start or on the tick", async () => {
+  const r = runner({ status: { projects: [] }, "pr-check": { flows: [] } },
+    { watchFolder: () => Object.assign(new Promise(() => {}), { cancel() {} }) });
+  const hub = r.mod.make();
+  hub.init({}, r.cx);
+  await r.flush();
+  assert.equal(r.calls("status"), 1);
+  assert.equal(r.calls("pr-check"), 0);
+  hub.lastCheck = 0; // the interval has passed
+  for (const [, fn] of r.timers) fn(r.cx);
+  await r.flush();
+  assert.equal(r.calls("pr-check"), 0);
+  // A project appears (a status read lists one): the next tick checks.
+  hub.status = { projects: [proj()] };
+  for (const [, fn] of r.timers) fn(r.cx);
+  await r.flush();
+  assert.equal(r.calls("pr-check"), 1);
+});
+
+test("while ~/hub is missing the runner only looks for the folder, and reads status once it appears", async () => {
+  let there = false, looks = 0;
+  const failing = () => { const p = Promise.reject(new Error("no folder")); p.cancel = () => {}; return p; };
+  const r = runner({ status: { projects: [] } }, {
+    watchFolder: failing,
+    exists: async (dir) => { looks++; assert.equal(dir, "/home/me/hub"); return there; },
+  });
+  r.mod.make().init({}, r.cx);
+  await r.flush();
+  assert.equal(r.calls("status"), 1); // the read at start
+  for (let i = 0; i < 5; i++) await r.release(); // five NO_FOLDER_MS later: five looks, no read
+  assert.equal(looks, 5);
+  assert.equal(r.calls("status"), 1);
+  there = true; // the first `hub` command made it
+  await r.release();
+  assert.equal(r.calls("status"), 2);
+  for (let i = 0; i < 5; i++) await r.release(); // there, still not watchable: no read every 30 s
+  assert.equal(r.calls("status"), 2);
+});
+
+test("fallbackRead: never while missing, at once when it appears, else at most every NO_WATCH_MS", () => {
+  const now = 10_000_000;
+  assert.equal(fallbackRead(false, null, 0, now), false);
+  assert.equal(fallbackRead(false, false, 0, now), false);
+  assert.equal(fallbackRead(true, false, now - 1, now), true);
+  assert.equal(fallbackRead(true, null, 0, now), true); // the first look finds it: one read
+  assert.equal(fallbackRead(true, true, now - 30_000, now), false);
+  assert.equal(fallbackRead(true, true, now - NO_WATCH_MS, now), true);
 });

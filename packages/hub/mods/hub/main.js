@@ -8,7 +8,7 @@
 // - `status --all --json`: when the panel starts, whenever something under ~/hub changes
 //   (watchFolder), after each pull request check and after every button.
 // - `pr-check --json --claim`: every 90 s while Herdr's window is visible, 180 s while it is hidden,
-//   never two at once. The claim makes each event come back once, across boards; the trusted ones
+//   never two at once, and only while status lists a project (no tracked work, no check). The claim makes each event come back once, across boards; the trusted ones
 //   of an active flow start an agent (`launchRequests()` in board/model.js), each flow and task
 //   once a session. Only this check starts agents, never render().
 // What the rows say and which buttons they have is board/model.js; what a button runs is
@@ -21,7 +21,8 @@ import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checki
 import { sections, launchRequests, worktreeMap, hubCards, STEP_LABELS } from "./board/model.js";
 import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, mergeDialog,
   MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge, requestFor, enterMerges, cardsValue,
-  HEARTBEAT_MS } from "./board/panel.js";
+  HEARTBEAT_MS, NO_FOLDER_MS, fallbackRead } from "./board/panel.js";
+import { exists } from "fs/promises";
 import * as C from "./controls.js";
 import { sh } from "./sh.js";
 
@@ -32,8 +33,6 @@ const EDITOR = "file-editor";
 const TICK = 15000, VISIBLE_MS = 90000, HIDDEN_MS = 180000;
 // How long a call may take. pr-check asks GitHub once per open pull request.
 const TIMEOUT = { status: 30000, check: 300000, act: 120000 };
-// ~/hub missing (nothing tracked yet): look for it again after this long.
-const NO_FOLDER_MS = 30000;
 const EMPTY = "No tracked work. Type /hub in an agent to start.";
 
 // Whether the block is inside the `sheet`, where the panels are drawn bare. Not a prop: views with
@@ -105,8 +104,9 @@ const BOARD = {
 const FIELDS = Object.keys(BOARD);
 let LEADER = null, VERSION = 0;
 const FOLLOW_MS = 1000;
-// Hub's switch in shared `tradaonl.features` (`hub`, on unless false). tradaonl Settings has no
-// switch for it today; with one off, no copy polls.
+// Hub's switch in shared `tradaonl.features` (`hub`, on unless false): the key the status row's
+// manageFeatures (hide-names/feature-blocks.js) reads to show or hide `hub-watch`, which is hidden in
+// the layout file. tradaonl Settings has no switch for it today; with it off, no copy polls.
 const hubOn = () => shared("tradaonl.features")?.hub !== false;
 
 export default class Hub extends View {
@@ -170,7 +170,12 @@ export default class Hub extends View {
     LEADER = this;
     this.readStatus(cx);
     this.watch(cx);
-    cx.spawn(async (cx) => { await cx.sleep(0); this.checkPrs(cx); });
+    // The first check waits for the first status read, and runs only when it lists a project.
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      if (this.statusRun) await this.statusRun;
+      if (this.leading() && this.hasProjects()) this.checkPrs(cx);
+    });
     if (this.timers) return;
     this.timers = true;
     cx.timer.every(TICK, (cx) => { if (this.leading()) this.tick(cx); });
@@ -254,7 +259,14 @@ export default class Hub extends View {
     });
   }
 
-  // Status again whenever something under ~/hub changes. Until the folder exists, a look now and then.
+  hasProjects() {
+    return Boolean(this.status?.projects?.length);
+  }
+
+  // Status again whenever something under ~/hub changes. While the watch fails (no ~/hub yet, or
+  // Herdr refused it), a cheap look every NO_FOLDER_MS whether the folder is there (`exists`, no
+  // program run), and a status read only when it has just appeared, else at most every NO_WATCH_MS
+  // (fallbackRead() in board/panel.js): never `node` every 30 s for a folder that is not there.
   watch(cx) {
     cx.spawn(async (cx) => {
       const dir = `${home()}/hub`;
@@ -269,6 +281,7 @@ export default class Hub extends View {
         }
       };
       let next = null;
+      const seen = { there: null, last: 0 }; // the folder at the last look, the last fallback read
       const gen = this.watchGen = (this.watchGen ?? 0) + 1; // one watch loop per copy
       const mine = () => this.leading() && gen === this.watchGen;
       while (mine()) {
@@ -281,7 +294,14 @@ export default class Hub extends View {
         if (!mine()) return;
         if (changed === null) {
           await cx.sleep(NO_FOLDER_MS);
-          if (!this.status?.projects?.length) await this.refreshStatus();
+          if (!mine()) return;
+          const there = await exists(dir).catch(() => false);
+          if (!mine()) return;
+          const now = Date.now(), read = fallbackRead(there, seen.there, seen.last, now);
+          seen.there = there;
+          if (!read) continue;
+          seen.last = now;
+          await this.refreshStatus();
         } else {
           await cx.sleep(300); // one read for a burst of writes
           next = start();
@@ -293,7 +313,9 @@ export default class Hub extends View {
     });
   }
 
+  // No tracked project (status lists none, or was not read yet): no pull request to check.
   tick(cx) {
+    if (!this.hasProjects()) return;
     const every = window()?.visible ? VISIBLE_MS : HIDDEN_MS;
     if (Date.now() - this.lastCheck >= every) this.checkPrs(cx);
   }
