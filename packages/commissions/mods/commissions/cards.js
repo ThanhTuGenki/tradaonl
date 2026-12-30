@@ -5,21 +5,43 @@
 // Two kinds of card. An agent card is engine.js toCard()'s: { id, terminal, space, kind:
 // "question" | "decision" | "approval", agentName, program, title, options, since, guard }. A Hub
 // card comes from shared `hub.cards` (written by the hub mod, hubCards() in its board/model.js):
-// { id (the board row's key), kind: "approve-plan" | "approve-merge" | "needs", title, flow, part, pr,
-// ci, since }, plus `source: "hub"` here. Its buttons write shared `hub.request` ({ id, action, at },
-// hubRequest()). A Hub merge is never done from here: its primary action is "confirmMerge", the
+// `{ at, cards }`, each card { id (the board row's key), kind: "approve-plan" | "approve-merge" |
+// "needs", title, flow, part, pr, ci, since, gate }, plus `source: "hub"` here. Its buttons write
+// shared `hub.request` ({ id, action, at, since, gate? }, hubRequest()). A Hub merge is never done from here: its primary action is "confirmMerge", the
 // request "approve-merge", which only opens the hub mod's own confirmation dialog.
 import * as alias from "./alias.js";
 
 const isHub = (card) => card?.source === "hub";
 
-// Shared `hub.cards`, as Hub cards. Absent or not a list (no hub mod yet): none. A card needs an id
-// and a kind this panel knows.
+// Shared `hub.cards` (`{ at, cards }`), as Hub cards. Hub stamps it at least every minute while it
+// runs (HEARTBEAT_MS in the hub mod's board/panel.js), so a stamp older than HUB_FRESH_MS, three of
+// those, means no Hub runs: shared.json keeps the last session's cards over a restart, and they must
+// not show. No stamp (absent, the old bare list, no hub mod yet): none. A card needs an id and a
+// kind this panel knows.
 export const HUB_KINDS = new Set(["approve-plan", "approve-merge", "needs"]);
-export function hubCardsFrom(value) {
-  if (!Array.isArray(value)) return [];
-  return value.filter((c) => c && typeof c.id === "string" && HUB_KINDS.has(c.kind))
+export const HUB_FRESH_MS = 3 * 60000;
+export function hubCardsFrom(value, now = Date.now()) {
+  if (!value || typeof value !== "object" || !Array.isArray(value.cards)) return [];
+  const at = Number(value.at);
+  if (!Number.isFinite(at) || now - at > HUB_FRESH_MS || at > now + 60000) return [];
+  return value.cards.filter((c) => c && typeof c.id === "string" && HUB_KINDS.has(c.kind))
     .map((c) => ({ ...c, source: "hub", since: Number.isFinite(c.since) ? c.since : 0 }));
+}
+
+// The Hub cards marked "Sent to Hub" (card id -> the `at` of its request). A mark goes when Hub no
+// longer holds that request in `hub.request` (taken, refused, replaced by another) once HUB_GRACE_MS
+// has passed since it was sent (time for Hub to act and read status, so the card leaves first), and
+// in any case after HUB_TTL_MS, the age past which Hub ignores a request (MERGE_TTL_MS in the hub
+// mod). A cancelled merge dialog or an ignored request thus never leaves a card still.
+export const HUB_TTL_MS = 120000, HUB_GRACE_MS = 5000;
+export function liveMarks(marks, request, now = Date.now()) {
+  const out = new Map();
+  for (const [id, at] of marks ?? []) {
+    if (now - at > HUB_TTL_MS) continue;
+    const held = request && typeof request === "object" && request.id === id && request.at === at;
+    if (held || now - at <= HUB_GRACE_MS) out.set(id, at);
+  }
+  return out;
 }
 
 // The ribbon of each kind: its word and the name of its theme color (docs/agents/design.md,
@@ -29,20 +51,25 @@ const RIBBONS = {
   decision: ["Decision", "done"],
   approval: ["Approval", "blocked"],
   "approve-plan": ["Approve plan", "ansi5"],
+  "approve-spec": ["Approve spec", "ansi5"],
   "approve-merge": ["Ready to merge", "ansi2"],
   needs: ["Needs you", "muted"],
 };
-export const ribbonOf = (kind) => RIBBONS[kind] ?? RIBBONS.question;
+// A Hub approval of the spec gate says so: "Approve spec".
+export const ribbonOf = (kind, gate = null) => RIBBONS[kind === "approve-plan" && gate === "spec" ? "approve-spec" : kind] ?? RIBBONS.question;
 
-// A Hub card's button as the request it writes in shared `hub.request`: { id, action, at }, with
-// action "approve" (approve-plan cards), "approve-merge" (approve-merge cards: Hub opens its merge
-// dialog), "pause" or "open" (every Hub card). Null for anything else, and for an agent card.
+// A Hub card's button as the request it writes in shared `hub.request`: { id, action, at, since },
+// with action "approve" (approve-plan cards, plus the card's `gate`: spec and plan share the id),
+// "approve-merge" (approve-merge cards: Hub opens its merge dialog), "pause" or "open" (every Hub
+// card). `since` is the card's: Hub refuses the request when the flow changed since. Null for
+// anything else, and for an agent card.
 const HUB_REQUEST = { approve: "approve", confirmMerge: "approve-merge", pause: "pause", openHub: "open" };
 export function hubRequest(card, action, now = Date.now()) {
   if (!isHub(card) || !HUB_REQUEST[action]) return null;
   if (action === "approve" && card.kind !== "approve-plan") return null;
   if (action === "confirmMerge" && card.kind !== "approve-merge") return null;
-  return { id: card.id, action: HUB_REQUEST[action], at: now };
+  const req = { id: card.id, action: HUB_REQUEST[action], at: now, since: card.since ?? 0 };
+  return action === "approve" ? { ...req, gate: card.gate ?? null } : req;
 }
 
 // The line under a Hub card's title: its PR and what CI said, when Hub knows them.

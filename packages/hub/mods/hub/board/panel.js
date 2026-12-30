@@ -154,17 +154,43 @@ export function confirmedMerge(pending, answer, now = Date.now()) {
   return now - pending.at < MERGE_TTL_MS ? pending : null;
 }
 
-// Shared `hub.request` (`{ id, action, at }`, written by the Commissions panel): the request to act on,
-// as `{ id, action }`, only when `id` is one of the current `hub.cards`, `action` one of REQUESTS and
-// `at` no older than MERGE_TTL_MS (and at most 5 s ahead of now: clocks of one machine); else null. Anything else it carries (a
-// token) is not read: "approve-merge" only opens the merge dialog, whose own Merge answers it.
+// Shared `hub.request` (`{ id, action, at, since, gate? }`, written by the Commissions panel): the
+// request to act on, as `{ id, action, gate }`, only when `id` is one of the current `hub.cards`,
+// `action` one of REQUESTS, `at` no older than MERGE_TTL_MS (and at most 5 s ahead of now: clocks of
+// one machine), `since` the card's `since` (the flow has not changed since the card was drawn; not
+// asked of "open", which changes nothing), and for "approve" `gate` the card's gate ("spec" or
+// "plan": spec and plan approvals share a row key). Else null. Anything else it carries (a token) is
+// not read: "approve-merge" only opens the merge dialog, whose own Merge answers it.
 export const REQUESTS = new Set(["approve", "approve-merge", "pause", "open"]);
 export function requestFor(req, cards, now = Date.now()) {
   if (!req || typeof req !== "object" || typeof req.id !== "string" || !REQUESTS.has(req.action)) return null;
   const at = Number(req.at);
   if (!Number.isFinite(at) || at > now + 5000 || now - at > MERGE_TTL_MS) return null;
-  if (!(cards ?? []).some((c) => c.id === req.id)) return null;
-  return { id: req.id, action: req.action };
+  const card = (cards ?? []).find((c) => c.id === req.id);
+  if (!card) return null;
+  if (req.action !== "open" && req.since !== card.since) return null;
+  if (req.action === "approve" && (!card.gate || req.gate !== card.gate)) return null;
+  return { id: req.id, action: req.action, gate: req.action === "approve" ? card.gate : null };
+}
+
+// Shared `hub.cards` as `{ at, cards }`: the value to write, or null when there is no need. The cards
+// go when they changed, and every HEARTBEAT_MS anyway with a new stamp: Commissions shows them only
+// while the stamp is younger than three heartbeats, so cards a restart left in shared.json, with no
+// Hub running, do not show.
+export const HEARTBEAT_MS = 60000;
+export function cardsValue(cards, current, now = Date.now()) {
+  const same = current && typeof current === "object" && JSON.stringify(current.cards) === JSON.stringify(cards);
+  if (same && now - Number(current.at) < HEARTBEAT_MS) return null;
+  return { at: now, cards };
+}
+
+// The merge dialog's Enter merges only on purpose: not a held key's repeat (an Enter held down on a
+// Commissions card would else reach the dialog it opened), and only after a key-up of Enter in the
+// dialog or ENTER_QUIET_MS after it opened. A click on Merge needs neither.
+export const ENTER_QUIET_MS = 300;
+export function enterMerges(e, keyUpSeen, openedAt, now = Date.now()) {
+  if (!e || e.key !== "enter" || e.is_held) return false;
+  return Boolean(keyUpSeen) || now - Number(openedAt) >= ENTER_QUIET_MS;
 }
 
 // A manual launch of the same flow and task within this long is a second press: ignored.

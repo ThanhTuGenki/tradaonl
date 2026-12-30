@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   orderCards, keyFor, actionsFor, canAnswer, canType, namesFor, waitingCount, outcome, settle, rollDay, dayKey,
-  msToMidnight, age, hubCardsFrom, hubRequest, hubNamesFor, hubDetail, ribbonOf, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory, keyAction, keepFocus, moveFocus, FOCUS_QUIET_MS, bodyRows,
+  msToMidnight, age, hubCardsFrom, hubRequest, hubNamesFor, hubDetail, ribbonOf, liveMarks, HUB_FRESH_MS, HUB_TTL_MS, HUB_GRACE_MS, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory, keyAction, keepFocus, moveFocus, FOCUS_QUIET_MS, bodyRows,
 } from "./cards.js";
 import * as alias from "./alias.js";
 
@@ -21,7 +21,7 @@ const unguarded = (o = {}) => dialog({ id: "t3:1:s9", terminal: "t3", program: {
   guard: { delivery: "dialog", msg: "", turn: 1, app: "codex", message: null, screen: null, wizard: false }, ...o });
 // Hub cards as shared `hub.cards` holds them (hubCards() in the hub mod's board/model.js), after hubCardsFrom().
 const hubMerge = (o = {}) => ({ source: "hub", id: "p/03-delivery", kind: "approve-merge", title: "Delivery settings", flow: "03-delivery", part: 1, pr: 12, ci: "pass", since: 1000, ...o });
-const hubPlan = (o = {}) => ({ source: "hub", id: "p/02-search", kind: "approve-plan", title: "Plan for search", flow: "02-search", part: null, pr: null, ci: null, since: 500, ...o });
+const hubPlan = (o = {}) => ({ source: "hub", id: "p/02-search", kind: "approve-plan", title: "Plan for search", flow: "02-search", part: null, pr: null, ci: null, since: 500, gate: "plan", ...o });
 const hubNeeds = (o = {}) => ({ source: "hub", id: "p/04-db", kind: "needs", title: "Pick a database", flow: "04-db", part: 2, pr: 9, ci: "fail", since: 700, ...o });
 
 test("scope this-space keeps only cards of the focused space", () => {
@@ -206,10 +206,32 @@ test("the scan runs only while an agent is blocked or the panel shows", () => {
 });
 
 test("shared hub.cards: absent means no Hub cards", () => {
-  for (const v of [undefined, null, {}, "x", 3]) assert.deepEqual(hubCardsFrom(v), []);
-  const got = hubCardsFrom([{ id: "m", kind: "approve-merge", since: 5 }, { id: "n", kind: "needs" }, { id: "p", kind: "approve-plan", since: 7 },
-    { id: "x", kind: "other" }, { id: "old", kind: "merge" }, { id: "old2", kind: "plan" }, { kind: "needs" }, null]);
+  const now = 50_000_000;
+  for (const v of [undefined, null, {}, "x", 3, [{ id: "m", kind: "needs" }], { cards: [{ id: "m", kind: "needs" }] }]) assert.deepEqual(hubCardsFrom(v, now), []);
+  const got = hubCardsFrom({ at: now - 1000, cards: [{ id: "m", kind: "approve-merge", since: 5 }, { id: "n", kind: "needs" }, { id: "p", kind: "approve-plan", since: 7 },
+    { id: "x", kind: "other" }, { id: "old", kind: "merge" }, { id: "old2", kind: "plan" }, { kind: "needs" }, null] }, now);
   assert.deepEqual(got.map((c) => [c.id, c.source, c.since]), [["m", "hub", 5], ["n", "hub", 0], ["p", "hub", 7]]);
+});
+
+test("Hub cards a restart left in shared.json, with no Hub stamping them, do not show", () => {
+  const now = 50_000_000, cards = [{ id: "m", kind: "needs" }];
+  assert.equal(hubCardsFrom({ at: now - HUB_FRESH_MS, cards }, now).length, 1);
+  assert.deepEqual(hubCardsFrom({ at: now - HUB_FRESH_MS - 1, cards }, now), []);
+  assert.deepEqual(hubCardsFrom({ at: now + 120_000, cards }, now), []); // from the future
+  assert.deepEqual(hubCardsFrom({ at: "x", cards }, now), []);
+  assert.equal(HUB_FRESH_MS, 180000); // three of Hub's one-minute heartbeats
+});
+
+test("Sent to Hub marks expire, and go when Hub no longer holds the request", () => {
+  const now = 9_000_000, marks = new Map([["a", now - 1000], ["b", now - HUB_GRACE_MS - 1], ["c", now - HUB_TTL_MS - 1], ["d", now - 60_000]]);
+  // Hub still holds b's request: it stays; d's was taken (or replaced) a while ago: it goes; c is too old.
+  const live = liveMarks(marks, { id: "b", action: "approve", at: now - HUB_GRACE_MS - 1 }, now);
+  assert.deepEqual([...live.keys()], ["a", "b"]);
+  // Held, but past the TTL: gone, as Hub ignores it.
+  assert.deepEqual([...liveMarks(new Map([["c", now - HUB_TTL_MS - 1]]), { id: "c", at: now - HUB_TTL_MS - 1 }, now).keys()], []);
+  // Another request in the slot (replaced): the old mark goes after the grace period.
+  assert.deepEqual([...liveMarks(new Map([["b", now - 10_000]]), { id: "b", at: now - 1 }, now).keys()], []);
+  assert.equal(liveMarks(null, null, now).size, 0);
 });
 
 test("a card's age", () => {
@@ -277,11 +299,13 @@ test("the focus never slides to another card", () => {
 
 test("a Hub card's buttons write hub.request in the brief's shape", () => {
   const now = 42;
-  assert.deepEqual(hubRequest(hubMerge(), "confirmMerge", now), { id: "p/03-delivery", action: "approve-merge", at: 42 });
-  assert.deepEqual(hubRequest(hubPlan(), "approve", now), { id: "p/02-search", action: "approve", at: 42 });
+  assert.deepEqual(hubRequest(hubMerge(), "confirmMerge", now), { id: "p/03-delivery", action: "approve-merge", at: 42, since: 1000 });
+  // An approval names its gate (spec and plan share the id) and the card's since.
+  assert.deepEqual(hubRequest(hubPlan(), "approve", now), { id: "p/02-search", action: "approve", at: 42, since: 500, gate: "plan" });
+  assert.deepEqual(hubRequest(hubPlan({ gate: "spec" }), "approve", now), { id: "p/02-search", action: "approve", at: 42, since: 500, gate: "spec" });
   for (const c of [hubMerge(), hubPlan(), hubNeeds()]) {
-    assert.deepEqual(hubRequest(c, "pause", now), { id: c.id, action: "pause", at: 42 });
-    assert.deepEqual(hubRequest(c, "openHub", now), { id: c.id, action: "open", at: 42 });
+    assert.deepEqual(hubRequest(c, "pause", now), { id: c.id, action: "pause", at: 42, since: c.since });
+    assert.deepEqual(hubRequest(c, "openHub", now), { id: c.id, action: "open", at: 42, since: c.since });
   }
   // Only the card's own action: no approve on a merge card, no merge on a plan or needs card.
   assert.equal(hubRequest(hubMerge(), "approve", now), null);
@@ -298,6 +322,8 @@ test("a Hub card's buttons and words", () => {
   assert.deepEqual(labels(hubPlan()), [["approve", "Approve", true], ["pause", "Pause", false], ["openHub", "Open in Hub", false]]);
   assert.deepEqual(labels(hubNeeds()), [["openHub", "Open in Hub", true], ["pause", "Pause", false]]);
   assert.deepEqual(ribbonOf("approve-plan"), ["Approve plan", "ansi5"]);
+  assert.deepEqual(ribbonOf("approve-plan", "plan"), ["Approve plan", "ansi5"]);
+  assert.deepEqual(ribbonOf("approve-plan", "spec"), ["Approve spec", "ansi5"]);
   assert.deepEqual(ribbonOf("approve-merge"), ["Ready to merge", "ansi2"]);
   assert.deepEqual(ribbonOf("needs"), ["Needs you", "muted"]);
   assert.deepEqual(ribbonOf("approval"), ["Approval", "blocked"]);

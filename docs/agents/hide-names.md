@@ -38,6 +38,8 @@ The optional `database` and `issues` blocks use the same manifest check, with th
   - Herdr gives a card that grows with its text only to the mod named `toast` (`fitHeight`, in `open_overlay` in `src/window.rs`). Every other toast mod gets a fixed 340×72 card, in which the bundled code shows one line of the title and one of the body. The owner chose this over keeping Herdr's toast, for every notification and not only while names are hidden; the tooltip is what makes up for it. If Herdr lets a layout's toast mod fit its text, take that.
 - In each of the five clones a changed region is marked with a comment that starts `names:`, so a port at the next Herdr update copies Herdr's new file and puts those regions back.
 
+- **Hub is not a hide-names mod.** The Hub board and its merge dialog draw project, flow and PR names as they are, and Commissions can open both (Open in Hub, Approve & merge…). Commissions' own Hub cards alias the flow and its title (`hubNamesFor()`, `docs/agents/commissions.md`).
+
 ## Behavior to preserve
 
 In tradaonl Settings → Agent Usage, the standalone settings dialog, the dashboard and the sidebar, Agent Usage uses `alias.project()` for imported account labels and `alias.machine()` for remote Codex, Copilot and Fable machines and online check results, including the cache host, link confirmation, incoming sources and unavailable links. Never draw the saved cache identity or Codex account digest. Subscription ids, source keys and account links stay unchanged. Setup paths hide the app home and user home while keeping the helper names and destination suffixes visible. Copy buttons still use the actual paths and commands.

@@ -19,7 +19,7 @@ import * as C from "./controls.js";
 import { scanLive, deliverLive } from "./terminals.js";
 import {
   orderCards, keyAction, keepFocus, moveFocus, actionsFor, namesFor, waitingCount, outcome, settle, rollDay, emptyHistory, age, hubCardsFrom,
-  panelShown, shouldPoll, sharedValue, sameShared, bodyRows, ribbonOf, hubRequest, hubNamesFor, hubDetail,
+  panelShown, shouldPoll, sharedValue, sameShared, bodyRows, ribbonOf, hubRequest, hubNamesFor, hubDetail, liveMarks,
 } from "./cards.js";
 
 const MOD = "commissions";
@@ -88,6 +88,11 @@ export default class Commissions extends View {
     const day = rollDay(M.history, now);
     if (day !== M.history) { M.history = day; M.version++; }
     if (M.notice && now - M.notice.at > NOTICE_MS) { M.notice = null; M.version++; }
+    // Hub cards whose stamp went stale, and "Sent to Hub" marks that expired, go without a change
+    // of shared state to redraw them.
+    const hubIds = this.hubCards().map((c) => c.id).join("\n");
+    if (hubIds !== M.hubIds) { M.hubIds = hubIds; M.version++; }
+    this.pruneMarks(now);
     if (!M.scanning && now - M.lastScan >= SCAN_MS - 300 && this.wantScan(now)) cx.spawn(async (cx) => this.scan(cx));
     else this.publish();
     if (!this.headless && this.seen !== M.version) { this.seen = M.version; cx.notify(); }
@@ -113,7 +118,12 @@ export default class Commissions extends View {
   }
 
   hubCards() {
-    return hubCardsFrom(shared("hub.cards"));
+    return hubCardsFrom(shared("hub.cards"), Date.now());
+  }
+
+  pruneMarks(now) {
+    const live = liveMarks(M.toHub, shared("hub.request"), now);
+    if (live.size !== M.toHub.size) { M.toHub = live; M.version++; }
   }
 
   publish() {
@@ -142,7 +152,7 @@ export default class Commissions extends View {
     if (!req || M.busy) return;
     if (req.action !== "open") {
       if (M.toHub.has(card.id)) return;
-      M.toHub.set(card.id, Date.now());
+      M.toHub.set(card.id, req.at);
     }
     setShared("hub.request", req);
     M.version++;
@@ -254,8 +264,8 @@ export default class Commissions extends View {
   }
 
   // The kind's word, and after it the short form of what it is about ("Bash · cat > plan.txt").
-  ribbon(t, kind, brief = null) {
-    const [word, color] = ribbonOf(kind);
+  ribbon(t, kind, brief = null, gate = null) {
+    const [word, color] = ribbonOf(kind, gate);
     const c = t[color];
     return h_flex().gap(5).items_center().text_color(c)
       .child(svg(SPARKLE).size(11).flex_none())
@@ -356,7 +366,7 @@ export default class Commissions extends View {
         .when(Boolean(where), (el) => el.child(div().flex_shrink(1).min_w(0).truncate().child(`· ${where}`)))
         .child(div().flex_1())
         .child(div().flex_none().child(age(Date.now() - (card.since || Date.now())))))
-      .child(this.ribbon(t, card.kind))
+      .child(this.ribbon(t, card.kind, null, card.gate))
       .when(Boolean(names.title), (el) => el.child(div().text_size(13).whitespace_normal().text_color(t.foreground).child(names.title)))
       .when(Boolean(detail), (el) => el.child(div().text_size(11).text_color(t.muted).child(detail)))
       .child(h_flex().gap(6).items_center().flex_wrap()
@@ -396,6 +406,7 @@ export default class Commissions extends View {
     // A card gone takes the focus with it: no other card gets the keys until the person picks one.
     this.focusId = keepFocus(list, this.focusId);
     for (const id of M.toHub.keys()) if (!hubCards.some((c) => c.id === id)) M.toHub.delete(id);
+    M.toHub = liveMarks(M.toHub, shared("hub.request"), Date.now());
     if (this.typing && !list.some((c) => c.id === this.typing)) this.typing = null;
     const spaceName = new Map(spaces().map((s) => [s.id, s.name]));
     const notice = M.notice;

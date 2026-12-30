@@ -196,12 +196,13 @@ export function sections(status, prCheck) {
 // (a ready PR, Approve & merge…), else "needs" (a question, a hold, a block). `id` is the row's key
 // (board/panel.js rowKey()), which a request in shared `hub.request` names. `pr` and `ci` are the
 // current part's (the merge's for "approve-merge"), `since` when the flow last changed (ms, 0 when
-// unknown). A row Hub couldn't read (no status) is no card. No names but the flow's own.
+// unknown). `gate` is the approval's ("spec" or "plan", else null): spec and plan share the row key,
+// so a request names the gate it approves. A row Hub couldn't read (no status) is no card.
 export function hubCards(secs) {
   const needs = (secs ?? []).find((s) => s.key === "needs")?.rows ?? [];
   return needs.filter((r) => r.flow && r.status).map((r) => {
     const merge = r.actions?.find((a) => a.type === "approve-merge");
-    const approve = r.actions?.some((a) => a.type === "approve");
+    const approve = r.actions?.find((a) => a.type === "approve");
     const part = merge ? merge.part : r.part ?? null;
     const pr = merge ? merge.pr : r.actions?.find((a) => a.type === "open-pr")?.pr ?? null;
     return {
@@ -213,6 +214,7 @@ export function hubCards(secs) {
       pr,
       ci: part === r.part ? r.ci ?? null : null,
       since: Date.parse(r.updated ?? "") || 0,
+      gate: !merge && approve ? approve.gate : null,
     };
   });
 }

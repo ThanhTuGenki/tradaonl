@@ -638,6 +638,19 @@
           "size": {
             "px": 0
           }
+        },
+        {
+          "id": "hub-watch",
+          "type": "block",
+          "content": {
+            "mod": "hub",
+            "props": {
+              "headless": true
+            }
+          },
+          "size": {
+            "px": 0
+          }
         }
       ]
     }
