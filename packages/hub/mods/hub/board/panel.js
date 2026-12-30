@@ -18,8 +18,8 @@ export const PRIMARY = new Set(["approve", "approve-merge"]);
 
 export const shortHead = (head) => String(head ?? "").slice(0, 7);
 
-// The merge confirmation's words: the PR's number, its real title and head branch (from pr-check's
-// facts), the commit the board saw, and the flow. Long text is cut short; the CLI checks the rest.
+// The merge confirmation's words: the PR's number, its real title, head and base branches (from
+// pr-check's facts), the commit the board saw, and the flow. Long text is cut short; the CLI checks the rest.
 export function mergeDialog(row, action) {
   const cut = (s, n) => {
     const t = String(s ?? "").replace(/\s+/g, " ").trim();
@@ -28,7 +28,7 @@ export function mergeDialog(row, action) {
   const title = cut(action.title, 120);
   return {
     title: `Merge PR #${action.pr}?`,
-    detail: `${title ? `“${title}”` : "(unknown title)"} from ${cut(action.branch, 80) || "(unknown branch)"} at commit ${shortHead(action.head)}, for “${cut(row.title, 80)}” in ${row.project}. Hub merges it only if GitHub still has this commit on the part's branch, every check passed and the PR can merge.`,
+    detail: `${title ? `“${title}”` : "(unknown title)"} from ${cut(action.branch, 80) || "(unknown branch)"} into ${cut(action.base, 80) || "(unknown base)"} at commit ${shortHead(action.head)}, for “${cut(row.title, 80)}” in ${row.project}. Hub merges it only if GitHub still has this commit on the part's branch, every check passed and the PR can merge.`,
   };
 }
 

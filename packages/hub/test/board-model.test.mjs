@@ -74,7 +74,7 @@ test("a ready PR with auto_merge gives an approve-merge row in needs with part, 
   const s = sections(status([proj({ flows: [prFlow()] })]), { flows: [entry()] });
   const row = byKey(s, "needs")[0];
   assert.equal(row.flow, "01-x");
-  assert.deepEqual(row.actions.find((a) => a.type === "approve-merge"), { type: "approve-merge", part: 1, pr: 7, head: "abc123", title: "Add A", branch: "b" });
+  assert.deepEqual(row.actions.find((a) => a.type === "approve-merge"), { type: "approve-merge", part: 1, pr: 7, head: "abc123", title: "Add A", branch: "b", base: "main" });
   assert.equal(byKey(s, "running").length, 0);
 });
 

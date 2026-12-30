@@ -98,8 +98,10 @@ export function eventsOf(view, facts) {
   const prAuthor = view.author?.login;
   for (const c of view.comments ?? []) {
     const login = c.author?.login ?? "";
+    // CodeRabbit's issue comments make no event: a reply can quote anyone, and its walkthrough would
+    // hold every new PR. Its actionable feedback comes as reviews (above).
+    if (isCodeRabbit(c)) continue;
     // The agent marker counts only on a trusted comment: anyone else could paste it to hide a comment.
-    // CodeRabbit's comments are not trusted (a reply can quote anyone), so they are held like others.
     const agent = trusted(c) && (c.body ?? "").includes(AGENT_MARKER);
     if (!agent && login !== prAuthor) {
       events.push(event(`comment:${c.id}`, "comment", c, `${printable(login)}: ${snippet(c.body)}`));
@@ -187,7 +189,7 @@ export function prCheck({ claim: doClaim = false } = {}) {
 
 const refuse = (why) => { throw new F.HubRuleError(`not merged: ${why}`); };
 
-// Check everything that can be checked before the user confirms. Returns the PR number.
+// Check everything that can be checked before the user confirms. Returns the PR number and its facts.
 export function prepareMerge(project, flow, n, head) {
   if (!project.github) refuse("this project has no GitHub repository");
   if (project.auto_merge !== true) refuse("auto-merge is off for this project");
@@ -208,7 +210,13 @@ export function prepareMerge(project, flow, n, head) {
   if (facts.checks === "failing" || facts.checks === "pending") refuse(`checks are ${facts.checks}`);
   if (facts.checks === "none" && project.require_checks !== false) refuse("no checks reported yet");
   if (!facts.mergeable) refuse(`not mergeable (mergeable ${view.mergeable}, status ${view.mergeStateStatus})`);
-  return p.pr;
+  return { number: p.pr, facts };
+}
+
+// The terminal's merge question: the PR, its title, head and base branches and the commit.
+export function mergeQuestion(flowId, number, facts, head) {
+  const title = facts.title ? ` “${facts.title}”` : "";
+  return `Merge PR #${number}${title} of ${flowId}, from ${facts.headRefName || "(unknown branch)"} into ${facts.baseRefName || "(unknown base)"} at ${head}?`;
 }
 
 export function executeMerge(project, flowId, n, number, head) {

@@ -180,12 +180,12 @@ test("deny rules use absolute Edit/Write patterns and cover the gated spellings"
   const other = denyRules("/h/me", "/data/x/hub");
   assert.ok(other.includes("Edit(//data/x/hub/projects/*/flows/*/flow.json)"));
   assert.ok(!other.some((r) => /^(Edit|Write)\((?!~\/|\/\/)/.test(r)));
-  const gated = ["approve", "merge", "project set auto_merge", "project set require_checks", "project set github"];
+  const gated = ["approve", "merge", "project set auto_merge", "project set require_checks", "project set github", "project set base_branch"];
   const bash = gated.flatMap((sub) => [`Bash(*hub ${sub}*)`, `Bash(*hub.mjs ${sub}*)`]).concat(["Bash(*--from-board*)", "Bash(*gh pr merge*)", "Bash(*gh * pr merge*)"]);
   assert.deepEqual(under.filter((r) => r.startsWith("Bash(")), bash);
   // The board's CLI path and `gh pr view --json mergeable` stay allowed.
   const denies = (cmd) => under.some((r) => r.startsWith("Bash(") && new RegExp(`^${r.slice(5, -1).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`).test(cmd));
-  for (const cmd of ["hub approve 01", "node /x/mods/hub/bin/hub.mjs merge 01 1 --head a", "/u/.local/bin/hub project set github a/b", "gh pr merge 3", "gh -R o/r pr merge 3", "hub resume 01 --from-board"]) assert.ok(denies(cmd), cmd);
+  for (const cmd of ["hub approve 01", "node /x/mods/hub/bin/hub.mjs merge 01 1 --head a", "/u/.local/bin/hub project set github a/b", "hub project set base_branch evil", "gh pr merge 3", "gh -R o/r pr merge 3", "hub resume 01 --from-board"]) assert.ok(denies(cmd), cmd);
   for (const cmd of ["node /x/mods/hub/bin/hub.mjs status --all --json", "gh pr view 3 --json mergeable", "hub project set merge_method rebase", "herdr-app do layout.show --id panel"]) assert.ok(!denies(cmd), cmd);
   assert.ok(!under.some((r) => /projects\)$|projects\/\*\*/.test(r)), "the whole projects folder is not denied");
 });

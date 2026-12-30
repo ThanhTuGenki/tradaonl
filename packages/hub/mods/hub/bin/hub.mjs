@@ -16,7 +16,7 @@ import {
   detectProject, initProject, loadProject, setProjectKey, listProjects,
 } from "../lib/project.mjs";
 import { withLock } from "../lib/fsx.mjs";
-import { prCheck, prepareMerge, executeMerge, fetchPr, notThePartsPr } from "../lib/github.mjs";
+import { prCheck, prepareMerge, executeMerge, fetchPr, notThePartsPr, mergeQuestion } from "../lib/github.mjs";
 import { printable } from "../lib/text.mjs";
 import { setup } from "../lib/setup.mjs";
 
@@ -154,7 +154,8 @@ function itemCmd(sub, pos, flags) {
   }
 }
 
-const USER_KEYS = ["github", "auto_merge", "require_checks"];
+// base_branch too: the merge checks that the PR targets it.
+const USER_KEYS = ["github", "auto_merge", "require_checks", "base_branch"];
 
 async function projectCmd(sub, pos, flags) {
   if (sub === "init") {
@@ -311,10 +312,10 @@ const HANDLERS = {
     const project = currentProject(flags);
     const id = resolveFlow(project.name, pos[0]);
     const n = num(pos[1], "part number");
-    const number = prepareMerge(project, loadFlow(project.name, id), n, flags.head);
+    const { number, facts } = prepareMerge(project, loadFlow(project.name, id), n, flags.head);
     if (!flags["from-board"]) {
-      await userGate(flags, `Merge PR #${number} of ${id} at ${flags.head}?`, "not merged: not confirmed");
-      // The prompt can wait a long time: check all four conditions again right before gh.
+      await userGate(flags, pt(mergeQuestion(id, number, facts, flags.head)), "not merged: not confirmed");
+      // The prompt can wait a long time: check every condition again right before gh.
       prepareMerge(project, loadFlow(project.name, id), n, flags.head);
     }
     const r = executeMerge(project, id, n, number, flags.head);

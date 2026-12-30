@@ -5,7 +5,7 @@ import { writeTextAtomic } from "./fsx.mjs";
 // What only the user does. The CLI takes the command as its first word, so `*hub <sub>*` matches
 // `hub <sub>` from any path, and `*hub.mjs <sub>*` the mod's own copy run with node. Reading
 // commands (`hub.mjs status`, `gh pr view --json mergeable`) stay allowed.
-const USER_ONLY = ["approve", "merge", "project set auto_merge", "project set require_checks", "project set github"];
+const USER_ONLY = ["approve", "merge", "project set auto_merge", "project set require_checks", "project set github", "project set base_branch"];
 const GATED = [
   ...USER_ONLY.flatMap((sub) => [`Bash(*hub ${sub}*)`, `Bash(*hub.mjs ${sub}*)`]),
   "Bash(*--from-board*)",

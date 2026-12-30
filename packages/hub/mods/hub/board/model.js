@@ -159,7 +159,7 @@ export function sections(status, prCheck) {
         }
         const e = project.auto_merge === true ? entries.find((x) => ready(project, f, x)) : null;
         if (e) {
-          const merge = { type: "approve-merge", part: e.part, pr: e.pr, head: e.facts.headRefOid, title: e.facts.title, branch: e.facts.headRefName };
+          const merge = { type: "approve-merge", part: e.part, pr: e.pr, head: e.facts.headRefOid, title: e.facts.title, branch: e.facts.headRefName, base: e.facts.baseRefName };
           needs.push(row(project, f, `PR #${e.pr} ready to merge`, actionsOf(project, f, entries, [merge])));
           continue;
         }
