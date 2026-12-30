@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, fitPanels, setCount, waitingOf } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, fitPanels, setCount, waitingOf, countWords, badgeText, moreBadge } from "./panels.js";
 import { formatShortcut } from "./shortcut.js";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
@@ -213,7 +213,7 @@ test("a unitless line_height is a multiple of the font size, so the count badge 
   // `.line_height(15)` on 10 px text is 150 px tall: the badge became a bar across the whole tab row.
   const source = readFileSync(new URL("./main.js", import.meta.url), "utf8");
   for (const [, value] of source.matchAll(/\.line_height\(\s*([0-9.]+)\s*\)/g)) assert.ok(Number(value) <= 3, `line_height(${value}) is ${value} times the text size`);
-  assert.match(source, /cnt = [^\n]*\n?[^\n]*line_height\("15px"\)/);
+  assert.match(source, /cnt = [\s\S]{0,300}line_height\(small \? "13px" : "15px"\)/);
 });
 
 const fitInput = (room, extra = {}) => {
@@ -258,4 +258,29 @@ test("a count badge makes the labelled pills wider, so they fall back to icons s
   assert.equal(fitPanels(fitInput(need.labels)).mode, "labels");
   assert.equal(fitPanels(fitInput(need.labels - 1, { count: b => b.id === "changes" ? 3 : 0 })).mode, "icons");
   assert.equal(fitPanels(fitInput(need.labels, { labels: false })).mode, "icons");
+});
+
+// M1 (Task 15): the counts stay when the row is narrow (drawn in counts.test.mjs).
+test("a count says itself in words for its tooltip and accessibility label", () => {
+  assert.equal(countWords("commissions", 1), "1 card waiting");
+  assert.equal(countWords("commissions", 4), "4 cards waiting");
+  assert.equal(countWords("changes", 1), "1 changed file");
+  assert.equal(countWords("changes", 12), "12 changed files");
+  assert.equal(countWords("changes", 0), "");
+  assert.equal(badgeText(7), "7");
+  assert.equal(badgeText(120), "99+");
+});
+
+test("the ⋯ button carries the waiting count of a folded Commissions, else a dot for another count", () => {
+  const items = [{ id: "editor" }, { id: "commissions" }, { id: "files" }, { id: "changes" }, { id: "search", group: "more" }];
+  const of = map => item => map[item.id] ?? 0;
+  assert.deepEqual(moreBadge(items, of({ commissions: 3, changes: 5 })), { tone: "blocked", n: 3, words: "3 cards waiting, 5 changed files" });
+  assert.deepEqual(moreBadge(items, of({ changes: 2 })), { tone: "accent", n: null, words: "2 changed files" });
+  assert.equal(moreBadge(items, of({})), null);
+  assert.equal(moreBadge([], of({ commissions: 3 })), null, "nothing folded: the pill keeps its own badge");
+});
+
+test("the icon's badge gives its line height in px too", () => {
+  const source = readFileSync(new URL("./main.js", import.meta.url), "utf8");
+  assert.match(source, /line_height\(small \? "13px" : "15px"\)/);
 });

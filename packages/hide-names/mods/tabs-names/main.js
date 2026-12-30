@@ -11,7 +11,7 @@ import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, setCount, getCount, waitingOf, fitPanels, TOOL_ICON_WIDTH } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, setCount, getCount, waitingOf, fitPanels, countWords, badgeText, moreBadge, TOOL_ICON_WIDTH } from "./panels.js";
 // names: the key in a toolbar button's tooltip.
 import { formatShortcut } from "./shortcut.js";
 
@@ -455,6 +455,8 @@ export default class Tabs extends View {
     const panelLabels = fit.mode === "labels";
     const panelIcons = fit.mode !== "popup";
     const popupItems = [...fit.popup, ...moreTools.map(b => ({ ...b, group: "more" }))];
+    // names: what the ⋯ button carries for counted panels folded into its popup (see moreBadge()).
+    const badge = moreBadge(popupItems, countOf);
     const tabWidth = tabRoom - fit.need[fit.mode];
     const narrowTab = tabWidth < 145;
 
@@ -551,32 +553,49 @@ export default class Tabs extends View {
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     this.syncPanel(space, panel, body, enabled, cx);
     // names: Editor toggles a pane, while Files, Search and Git switch the side panel through togglePanel().
-    // names: a pill (rounded full); the one that is on is `raised` with a 1 px border. `count` is a badge.
-    const toolButton = (id, label, icon, on, click, tip, count) => h_flex().id(id).h(PILL_HEIGHT).flex_none().items_center().rounded(PILL_HEIGHT / 2)
+    // names: a pill (rounded full); the one that is on is `raised` with a 1 px border. `count` is a badge:
+    // beside the label, or small on the icon's corner when only icons fit. `words` is the count in words,
+    // in the accessibility label and the tooltip (a labelled pill with a count gets one too).
+    const toolButton = (id, label, icon, on, click, tip, count, words) => h_flex().id(id).relative().h(PILL_HEIGHT).flex_none().items_center().rounded(PILL_HEIGHT / 2)
       .when(panelLabels, el => el.px(9).gap(6)).when(!panelLabels, el => el.w(TOOL_ICON_WIDTH).justify_center())
-      .role("button").accessibility_label(count ? `${label}, ${count}` : label).when(Boolean(tip) || !panelLabels, el => el.tooltip(tip ?? label))
+      .role("button").accessibility_label(count ? `${label}, ${words || count}` : label)
+      .when(Boolean(tip) || !panelLabels || count > 0, el => el.tooltip(tip ?? (count > 0 ? `${label}: ${words || count}` : label)))
       .text_size(12.5).border_1().border_color(on ? t.border : t.chrome + "00").when(on, el => el.bg(t.raised)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label))
-      .when(panelLabels && count > 0, el => el.child(cnt(id, count)));
-    // names: the count badge: 10 px; `blocked` for Commissions, `accent` at 20% for Changes.
-    const cnt = (id, n) => div().px(6).rounded(8).flex_none().text_size(10).font_semibold().line_height("15px")
-      .bg(id === "panel-commissions" ? t.blocked : t.accent + "33").text_color(id === "panel-commissions" ? t.background : t.accent).child(String(n));
+      .when(panelLabels && count > 0, el => el.child(cnt(id, count)))
+      .when(!panelLabels && count > 0, el => el.child(cnt(id, count, true)));
+    // names: the count badge: 10 px; `blocked` for Commissions, `accent` at 20% for Changes. `small`: on
+    // an icon's top right corner, over the 28 px square (the fit maths give icons no extra room).
+    const tone = blocked => blocked ? { bg: t.blocked, fg: t.background } : { bg: t.accent + "33", fg: t.accent };
+    const cnt = (id, n, small) => {
+      const c = tone(id === "panel-commissions");
+      return div().id(`count-${id}`).px(small ? 4 : 6).rounded(8).flex_none().text_size(10).font_semibold().line_height(small ? "13px" : "15px")
+        .when(Boolean(small), el => el.absolute().top(0).right(0))
+        .bg(c.bg).text_color(c.fg).child(small ? badgeText(n) : String(n));
+    };
     const bindings = panelIcons ? keys() : [];
     const panelButton = button => {
       const { id, label, icon, toggle } = button;
       const on = panel && !panel.hidden && body?.active === id;
-      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx), panelLabels ? null : tipOf(label, toggle, bindings), countOf(button));
+      const n = countOf(button), words = countWords(id, n);
+      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx), panelLabels ? null : tipOf(n ? `${label}: ${words}` : label, toggle, bindings), n, words);
     };
     // names: the ⋯ button lists the other panels in the tabs-more popup, which runs tabs-names.panel-<id>.
     const moreOn = panel && !panel.hidden && popupItems.some(b => b.id === body?.active);
-    const moreButton = () => h_flex().id("panel-more").size(TOOL_ICON_WIDTH).flex_none().items_center().justify_center().rounded(PILL_HEIGHT / 2)
-      .role("button").accessibility_label("More panels").tooltip("More panels")
+    // names: with a counted panel folded in, it carries the waiting count (`blocked`) or a dot (`accent`).
+    const moreTip = badge ? `More panels: ${badge.words}` : "More panels";
+    const moreButton = () => h_flex().id("panel-more").relative().size(TOOL_ICON_WIDTH).flex_none().items_center().justify_center().rounded(PILL_HEIGHT / 2)
+      .role("button").accessibility_label(moreTip).tooltip(moreTip)
       .border_1().border_color(moreOn ? t.border : t.chrome + "00").when(moreOn, el => el.bg(t.raised)).text_color(moreOn ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: popupItems.length * 31 + 10 + (fit.popup.length && moreTools.length ? 7 : 0), at: "pointer",
-        props: { items: popupItems.map(({ id, label, icon, command, group }) => ({ id, label, icon, command, group })) } }))
-      .child(svg("mods/tabs-names/more.svg").size(15));
+        props: { items: popupItems.map(b => ({ id: b.id, label: b.label, icon: b.icon, command: b.command, group: b.group,
+          count: countOf(b), words: countWords(b.id, countOf(b)) })) } }))
+      .child(svg("mods/tabs-names/more.svg").size(15))
+      .when(badge?.n > 0, el => el.child(div().id("count-panel-more").px(4).rounded(8).text_size(10).font_semibold().line_height("13px")
+        .absolute().top(0).right(0).bg(tone(true).bg).text_color(tone(true).fg).child(badgeText(badge.n))))
+      .when(Boolean(badge) && !(badge.n > 0), el => el.child(div().id("count-panel-more").size(6).rounded(3).absolute().top(4).right(4).bg(t.accent)));
     const windowIcon = name => svg(`mods/tabs-names/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
     return h_flex().id("sheet-tab-row").relative().size_full().min_w(0).pl(left).pr(right)

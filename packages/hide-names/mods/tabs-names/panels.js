@@ -105,3 +105,28 @@ export function fitPanels({ room, main, more, editor, labels, count = () => 0 })
     popup: inBar ? [] : [...(editor ? [EDITOR_ITEM] : []), ...main],
   };
 }
+
+// A count in words, for the tooltip and accessibility label of its badge: the badge itself is a bare
+// number in a color, and nothing is said by color alone.
+export function countWords(id, n) {
+  if (!(n > 0)) return "";
+  if (id === "commissions") return n === 1 ? "1 card waiting" : `${n} cards waiting`;
+  if (id === "changes") return n === 1 ? "1 changed file" : `${n} changed files`;
+  return String(n);
+}
+// A badge's text; past 99 it stays short.
+export const badgeText = n => n > 99 ? "99+" : String(n);
+// What the ⋯ button carries for counted panels folded into its popup, so a narrow row never loses the
+// waiting count: the Commissions count (tone `blocked`, as its own badge) when above 0, else a dot
+// (tone `accent`) for another count; `words` lists every folded count. null when none is above 0.
+// `items`: the popup's items; `count(item)`: its badge number (0: none).
+export function moreBadge(items, count) {
+  const counted = (items ?? []).map(item => ({ item, n: count(item) })).filter(({ n }) => n > 0);
+  if (!counted.length) return null;
+  const waiting = counted.find(({ item }) => item.id === "commissions");
+  return {
+    tone: waiting ? "blocked" : "accent",
+    n: waiting ? waiting.n : null,
+    words: counted.map(({ item, n }) => countWords(item.id, n)).join(", "),
+  };
+}
