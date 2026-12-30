@@ -44,7 +44,9 @@ const M = {
   busy: null, toHub: new Map(), scanning: false, lastScan: 0, wantedAt: 0, version: 0,
 };
 
-const plain = (label) => String(label ?? "").replace(/\s*\(recommended\)\s*$/i, "");
+// The tag says it: "(Recommended)" comes out of the label wherever it is.
+const plain = (label) => squashed(String(label ?? "").replace(/\s*\(recommended\)/gi, ""));
+const squashed = (s) => s.replace(/\s+/g, " ").trim();
 const clock = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 export default class Commissions extends View {
@@ -267,13 +269,14 @@ export default class Commissions extends View {
   // onto rows of its own (bodyRows), never cut at the edge. Up to 8 rows show, then the box scrolls
   // and "N more lines" under it says so. The box's height is set from 18 px rows: a scroll area left
   // to size itself came out a row too tall and the card under it a row too short (its last row drawn
-  // over the border; seen in Herdr 0.1.21). The rows' width comes from the box's measured width.
+  // over the border; seen in Herdr 0.1.21). The rows' width comes from the box's measured width, at
+  // 0.7 em a character so rows err narrow; the box scrolls sideways too, so no estimate clips a word.
   body(t, card) {
-    const ROW = 18, SHOWN = 8, CHAR = 11.5 * 0.62;
+    const ROW = 18, SHOWN = 8, CHAR = 11.5 * 0.7;
     const cols = Math.floor(((this.bodyWidth || 300) - 16 - 10) / CHAR);
     const rows = bodyRows(card.body, cols), more = rows.length - SHOWN;
     return v_flex().flex_none().gap(3)
-      .child(v_flex().id(`body-${card.id}`).flex_none().h(Math.min(SHOWN, rows.length) * ROW + 12).overflow_y_scrollbar().px(8).py(6).rounded(8).bg(t.raised)
+      .child(v_flex().id(`body-${card.id}`).flex_none().h(Math.min(SHOWN, rows.length) * ROW + 12).overflow_scrollbar().px(8).py(6).rounded(8).bg(t.raised)
         .font_family(settings()?.font_family ?? "JetBrains Mono").text_size(11.5).text_color(t.foreground)
         .on_size_change((size, cx) => {
           const w = size.width / (settings()?.zoom || 1);

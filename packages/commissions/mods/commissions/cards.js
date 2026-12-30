@@ -56,10 +56,11 @@ export function canType(card) {
 export const blind = (card) => (card?.kind === "approval" || card?.kind === "decision") && card.guard?.delivery !== "send"
   && (!String(card.body ?? "").trim() || card.loose === true);
 
-// The body's lines broken to `cols` cells (a wide character, as CJK, takes two), so a long line is
+// The body's lines broken to `cols` cells (every character past ASCII counts as two, so a row errs
+// narrow; the box scrolls sideways too, should a row still not fit), so a long line is
 // shown whole on rows of its own rather than cut at the box's edge, broken after a space where it
 // can be. Joined, a line's rows give the line back.
-const cells = (ch) => (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(ch) || ch.codePointAt(0) > 0xffff ? 2 : 1);
+const cells = (ch) => (ch.codePointAt(0) > 0x7e ? 2 : 1);
 export function bodyRows(body, cols) {
   const width = Math.max(8, Math.floor(cols) || 8), rows = [];
   for (const line of String(body ?? "").split("\n")) {

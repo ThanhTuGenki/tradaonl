@@ -69,11 +69,11 @@ function dialogRange(text) {
 
 // tradaonl: what the card shows of a dialog before anything is pressed (none of it is the guard,
 // which stays dialogText()).
-// `body`: what the dialog shows above its options, less what the card already says elsewhere:
-// Claude's description of the call and the command or the diff, as drawn (indents and the diff's
-// -/+ columns kept; the command's ` │ ` gutter, the dashed ╌ rules around it and the one space
-// every line starts with come off). With a command or diff frame, the tool line ("Bash command",
-// "Edit file") goes, and so does the header line the brief already names (the file).
+// `body`: every line the dialog shows above its options, verbatim: the tool line, the file, Claude's
+// description, the command or the diff, the question. Only the command's `│` gutter, the dashed
+// ╌ frame lines around it, blank lines at either end or two in a row, and the indent all lines share come off. It
+// is what the person reads before approving, so nothing in it is left out because the brief or the
+// title says it too: those are conveniences, and get cut where they don't fit.
 // `brief`: the tool's name and the first line of the command (Bash), or of what it acts on (the
 // file), as in "Bash · cat > plan.txt"; a leading mark ("☐") is skipped.
 // `labels`: each option's whole text by number: its line and every line under it, joined, as an
@@ -103,14 +103,15 @@ export function dialogParts(text) {
   for (let i = r.end + 1; i < r.lines.length && r.lines[i].trim(); i++) loose = true;
 
   // Above the options.
-  let rows = [];
+  const rows = [];
   let inCode = false;
   for (let i = r.top + 1; i < r.best.start; i++) {
-    // Claude Code draws the whole dialog from the second column.
-    const l = r.raw[i].replace(/\s+$/, "").replace(/^ /, "");
+    const l = r.raw[i].replace(/\s+$/, "");
+    // The dashed frame around a command or a diff is Claude's drawing, not the dialog's words (and
+    // at a narrow width it would be rows of dashes); a ─ line inside the gutter is the command's.
     if (DASHED.test(l)) { inCode = !inCode; continue; }
-    const gutter = /^│ ?/.exec(l);
-    rows.push({ line: gutter ? l.slice(gutter[0].length) : l, code: inCode });
+    // The gutter comes off, the indent before it stays: the command lines up with the lines above.
+    rows.push({ line: l.replace(/^(\s*)│ ?/, "$1"), code: inCode });
   }
   const filled = (e) => Boolean(e.line.trim());
   const words = rows.filter(filled).map((e) => e.line.trim());
@@ -121,12 +122,6 @@ export function dialogParts(text) {
   const what = tool === "Bash" ? code[0]?.line.trim() : header[1] && !/\?$/.test(header[1]) ? header[1] : code[0]?.line.trim();
   // No command or diff (a decision read off the screen): its first line, less a leading mark.
   const brief = !code.length ? words[0].replace(/^[^\p{L}\p{N}]+/u, "") || null : tool ? (what ? `${tool} · ${what}` : tool) : null;
-  if (code.length) {
-    const toolAt = rows.findIndex((e) => filled(e) && !e.code);
-    if (toolAt >= 0 && rows.indexOf(code[0]) > toolAt) rows.splice(toolAt, 1);
-    const whatAt = rows.findIndex((e) => !e.code && e.line.trim() === what);
-    if (whatAt >= 0 && whatAt < rows.indexOf(code[0])) rows.splice(whatAt, 1);
-  }
   return { body: shape(rows.map((e) => e.line)), brief, labels, loose };
 }
 
@@ -256,7 +251,7 @@ export function toCard(ask) {
   const plainSpoken = kind === "approval" || kind === "decision";
   return {
     id: ask.id, terminal: ask.address, space: ask.space, kind, agentName: ask.agent, program: ask.program,
-    title, body: withoutTitle(ask.body, title), brief: ask.brief ?? null, loose: Boolean(ask.loose),
+    title, body: ask.body ?? null, brief: ask.brief ?? null, loose: Boolean(ask.loose),
     // `full`: an approval's or a decision's option as the screen shows it, every line under it
     // joined (what the pill says); `label` stays what the guard compares.
     options: (ask.options ?? []).map((o, i) => ({ n: o.n, label: o.label, recommended: i === ask.recommended || /\(recommended\)/i.test(o.label),
@@ -267,14 +262,6 @@ export function toCard(ask) {
   };
 }
 
-// The body less its last line when that is the question the title already asks.
-function withoutTitle(body, title) {
-  if (!body) return null;
-  const lines = body.split("\n");
-  const last = lines.findLastIndex((l) => l.trim());
-  if (last >= 0 && /\?\s*$/.test(lines[last]) && squash(title).includes(squash(lines[last]))) lines.splice(last, 1);
-  return shape(lines);
-}
 
 /**
  * One pass over the live agents. `agents`: terminals() records (address, state, status, report,
@@ -301,6 +288,9 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
     if (known) {
       // Marked stale while the dialog is in fact still up (a slow report): bring it back.
       if (known.state === "stale") { known.state = "pending"; known.note = null; delete known.ended_at; }
+      // tradaonl: words that turn up among the options under none of them make the card blind at
+      // once, before anyone presses it.
+      if (known.state === "pending" && known.delivery !== "send" && !known.wizard) known.loose = dialogParts(await read()).loose;
       // tradaonl: the dialog was not fully drawn when the card was made: read it again (no
       // model this time) until the card can be answered.
       if (known.state === "pending" && known.screen == null && known.base) {
@@ -373,7 +363,9 @@ function stillShown(card, text) {
     return Boolean(card.guard.message) && hash(message) === card.guard.message;
   }
   if (wizardOn(text) || !card.options.length || typeof card.guard.screen !== "string") return false;
-  return dialogText(text) === card.guard.screen && optionsOnScreen(card.options, text);
+  // tradaonl: and no words among the options that belong to none of them (the card could not have
+  // shown them).
+  return dialogText(text) === card.guard.screen && optionsOnScreen(card.options, text) && !dialogParts(text).loose;
 }
 // The terminal is still that agent at that dialog (or, a prose question, idle on that turn),
 // and its turn has not moved on.

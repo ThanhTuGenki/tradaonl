@@ -257,6 +257,8 @@ test("a long body line is broken into rows that give it back whole", () => {
   assert.ok(rows.at(-1).endsWith("THE-TAIL"));
   // Wide characters take two cells; blank lines stay rows.
   assert.deepEqual(bodyRows("日本語テキスト\n\nx", 8), ["日本語テ", "キスト", "", "x"]);
+  // Every character past ASCII counts as two, so rows err narrow.
+  assert.deepEqual(bodyRows("é".repeat(8), 8), ["éééé", "éééé"]);
 });
 
 test("the focus never slides to another card", () => {

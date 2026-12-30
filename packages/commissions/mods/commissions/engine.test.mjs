@@ -350,12 +350,15 @@ test("the Bash card carries the command in its body, and a short form of it", as
   const [card] = await scan([t7], screens({ t7: fixture("claude-bash") }));
   assert.equal(card.kind, "approval");
   for (const line of ["cat > plan.txt <<'EOF'", "1. Yes", "Do you want to proceed?", "EOF"]) assert.ok(card.body.split("\n").includes(line), line);
-  assert.ok(!/│|╌/.test(card.body), "the gutter and the dashed rules come off");
+  assert.ok(!/│|╌/.test(card.body), "the gutter and the dashed frame come off");
+  assert.ok(card.body.split("\n").includes("─".repeat(60)), "a ─ line inside the command stays");
   assert.ok(!card.body.includes("4. No"), "the options are not in the body");
   assert.equal(card.brief, "Bash · cat > plan.txt <<'EOF'");
+  // Verbatim: the tool line, Claude's line about it and the question are all in the body.
   const lines = card.body.split("\n");
-  assert.equal(lines[0], "Write plan.txt with the given numbered options and prompt", "the tool line is in the brief, not the body");
-  assert.equal(lines.at(-1), "EOF", "the dialog's own question is the title, not the body");
+  assert.equal(lines[0], "Bash command");
+  assert.equal(lines[1], "Write plan.txt with the given numbered options and prompt");
+  assert.equal(lines.at(-1), "Do you want to proceed?");
 });
 
 // A real-looking dialog: `options` are the lines under the question, `above` the command lines.
@@ -395,7 +398,38 @@ test("a long one-line command is in the body whole, its tail included", async ()
   const t3 = term("t3", { status: "blocked", report: { msg: "" } });
   const [card] = await scan([t3], screens({ t3: fixture("claude-bash").replace(/ │ cat > plan[\s\S]*? │ EOF/, ` │ ${long}`) }));
   assert.ok(card.body.split("\n").includes(long));
-  assert.ok(card.body.endsWith("THE-TAIL"));
+  assert.ok(card.body.includes("&& echo THE-TAIL\n"));
+});
+
+test("a qualifier on the tool line stays in the body", async () => {
+  const t3 = term("t3", { status: "blocked", report: { msg: "" } });
+  const [card] = await scan([t3], screens({ t3: fixture("claude-bash").replace(" Bash command", " Bash command (unsandboxed)") }));
+  assert.equal(card.body.split("\n")[0], "Bash command (unsandboxed)");
+});
+
+test("a long edit path is in the body in full", async () => {
+  const path = `src/${"very-long-directory-name/".repeat(6)}settings/delivery.ts`;
+  const t8 = term("t8", { status: "blocked", report: { msg: "" } });
+  const [card] = await scan([t8], screens({ t8: fixture("claude-edit").replace(" note.txt\n", ` ${path}\n`) }));
+  assert.ok(card.body.split("\n").includes(path));
+});
+
+test("words that turn up under no option after the scan: the answer is stale and sends nothing", async () => {
+  const clean = permission(["rm -rf build"], [" ❯ 1. Yes", "   2. No"]);
+  const t3 = term("t3", { status: "blocked", report: { msg: "" } });
+  const [card] = await scan([t3], screens({ t3: clean }));
+  assert.equal(card.loose, false);
+  assert.equal(typeof card.guard.screen, "string");
+  const later = clean.replace("   2. No", "   2. No\nand everything under /home");
+  const { keys, sendKeys } = keyLog();
+  assert.equal(await deliver(card, 1, { readScreen: screens({ t3: later }), sendKeys, terminal: liveAs(t3) }), "stale");
+  assert.deepEqual(keys, []);
+  // A later scan of the same dialog makes the card blind before anyone presses it.
+  resetState();
+  const [again] = await scan([t3], screens({ t3: clean }));
+  const [now] = await scan([t3], screens({ t3: later }));
+  assert.equal(now.id, again.id);
+  assert.equal(now.loose, true);
 });
 
 test("a decision read off the screen gets its first line as the brief, without the mark", async () => {
@@ -407,8 +441,8 @@ test("a decision read off the screen gets its first line as the brief, without t
 test("the edit card carries the diff in its body, lines kept as drawn", async () => {
   const t8 = term("t8", { status: "blocked", report: { kind: "permission", msg: "approve Edit: note.txt" } });
   const [card] = await scan([t8], screens({ t8: fixture("claude-edit") }));
-  // The tool line and the file are in the brief, the question is the title: the diff is the body.
-  assert.equal(card.body, "1 -hello world\n1 +goodbye world");
+  // Verbatim, the file's path included, though the brief names it too.
+  assert.equal(card.body, "Edit file\nnote.txt\n\n1 -hello world\n1 +goodbye world\n\nDo you want to make this edit to note.txt?");
   assert.equal(card.brief, "Edit · note.txt");
   assert.equal(card.options[1].label, "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)");
   assert.equal(typeof card.guard.screen, "string", "the joined label still lines up with the screen");
