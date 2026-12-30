@@ -154,6 +154,19 @@ export function confirmedMerge(pending, answer, now = Date.now()) {
   return now - pending.at < MERGE_TTL_MS ? pending : null;
 }
 
+// Shared `hub.request` (`{ id, action, at }`, written by the Commissions panel): the request to act on,
+// as `{ id, action }`, only when `id` is one of the current `hub.cards`, `action` one of REQUESTS and
+// `at` no older than MERGE_TTL_MS (and at most 5 s ahead of now: clocks of one machine); else null. Anything else it carries (a
+// token) is not read: "approve-merge" only opens the merge dialog, whose own Merge answers it.
+export const REQUESTS = new Set(["approve", "approve-merge", "pause", "open"]);
+export function requestFor(req, cards, now = Date.now()) {
+  if (!req || typeof req !== "object" || typeof req.id !== "string" || !REQUESTS.has(req.action)) return null;
+  const at = Number(req.at);
+  if (!Number.isFinite(at) || at > now + 5000 || now - at > MERGE_TTL_MS) return null;
+  if (!(cards ?? []).some((c) => c.id === req.id)) return null;
+  return { id: req.id, action: req.action };
+}
+
 // A manual launch of the same flow and task within this long is a second press: ignored.
 export const RELAUNCH_MS = 10000;
 export function pressedAgain(recent, once, now = Date.now()) {

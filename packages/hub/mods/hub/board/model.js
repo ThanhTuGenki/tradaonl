@@ -9,6 +9,8 @@ const PHASE_ORDER = ["spec", "plan", "build", "review", "pr", "done"];
 const LAUNCH_TYPES = ["ci-failed", "changes-requested", "review-comment", "comment", "merged"];
 
 const SECTION_TITLES = { needs: "NEEDS YOU", running: "RUNNING", items: "QUICK ITEMS" };
+// What pr-check saw on a PR (`facts.checks`), as `hub.worktrees` and `hub.cards` say it.
+const CI = { passing: "pass", failing: "fail", pending: "pending" };
 
 // "past" | "current" | "todo" for each step. Without GitHub there is no PR/Merge step.
 export function steps(flow, hasGithub = true) {
@@ -98,7 +100,9 @@ function actionsOf(project, f, entries, extra = []) {
   return a;
 }
 
-const row = (project, f, message, actions) => ({
+// `part`, `ci` and `updated` are for shared `hub.cards` (hubCards()): the current part's number, what
+// pr-check last saw on its PR, and when the flow last changed.
+const row = (project, f, message, actions, entries = []) => ({
   project: project.name,
   flow: f.id,
   title: f.title,
@@ -106,6 +110,9 @@ const row = (project, f, message, actions) => ({
   phaseLabel: PHASE_LABELS[f.phase] ?? f.phase,
   steps: steps(f, Boolean(project.github)),
   partLabel: f.parts?.length ? `Part ${f.current_part}/${f.parts.length}` : "",
+  part: f.parts?.length && Number.isInteger(f.current_part) ? f.current_part : null,
+  ci: CI[entries.find((e) => e.part === f.current_part && e.pr)?.facts?.checks] ?? null,
+  updated: f.updated ?? null,
   dir: f.dir,
   itemId: null,
   status: f.status,
@@ -121,6 +128,9 @@ const errorRow = (project, id, error) => ({
   phaseLabel: "",
   steps: [],
   partLabel: "",
+  part: null,
+  ci: null,
+  updated: null,
   dir: null,
   itemId: null,
   status: null,
@@ -148,30 +158,30 @@ export function sections(status, prCheck) {
       if (f.status === "needs-you" || f.status === "blocked") {
         const gate = waitingGate(f);
         const extra = gate ? [{ type: "approve", gate }] : [];
-        needs.push(row(project, f, f.waiting_for || f.next_action || "Needs you", actionsOf(project, f, entries, extra)));
+        needs.push(row(project, f, f.waiting_for || f.next_action || "Needs you", actionsOf(project, f, entries, extra), entries));
         continue;
       }
       if (f.status === "active") {
         const untrusted = entries.flatMap((e) => e.events ?? []).find((e) => e.trusted === false);
         if (untrusted) {
-          needs.push(row(project, f, `Comment from ${loginOf(untrusted)} needs you`, actionsOf(project, f, entries)));
+          needs.push(row(project, f, `Comment from ${loginOf(untrusted)} needs you`, actionsOf(project, f, entries), entries));
           continue;
         }
         const e = project.auto_merge === true ? entries.find((x) => ready(project, f, x)) : null;
         if (e) {
           const merge = { type: "approve-merge", part: e.part, pr: e.pr, head: e.facts.headRefOid, title: e.facts.title, branch: e.facts.headRefName, base: e.facts.baseRefName };
-          needs.push(row(project, f, `PR #${e.pr} ready to merge`, actionsOf(project, f, entries, [merge])));
+          needs.push(row(project, f, `PR #${e.pr} ready to merge`, actionsOf(project, f, entries, [merge]), entries));
           continue;
         }
       }
       const isReady = entries.some((x) => ready(project, f, x));
       const message = waitingMessage(project, f, entries)
         ?? (isReady ? "PR ready — merge it on GitHub" : f.status === "paused" ? "Paused" : f.next_action || "");
-      running.push(row(project, f, message, actionsOf(project, f, entries)));
+      running.push(row(project, f, message, actionsOf(project, f, entries), entries));
     }
     for (const it of project.items ?? []) {
       if (it.done) continue;
-      items.push({ project: project.name, flow: null, itemId: it.id, title: it.text, level: null, phaseLabel: "", steps: [], partLabel: "", dir: null, status: null, message: "", actions: [] });
+      items.push({ project: project.name, flow: null, itemId: it.id, title: it.text, level: null, phaseLabel: "", steps: [], partLabel: "", part: null, ci: null, updated: null, dir: null, status: null, message: "", actions: [] });
     }
   }
   return [
@@ -179,6 +189,32 @@ export function sections(status, prCheck) {
     { key: "running", title: SECTION_TITLES.running, rows: running },
     { key: "items", title: SECTION_TITLES.items, rows: items },
   ];
+}
+
+// Shared `hub.cards`, for the Commissions panel: one card per row of NEEDS YOU, in the board's order.
+// `kind` is what the row lets the user do: "approve-plan" (an approval gate, Approve), "approve-merge"
+// (a ready PR, Approve & merge…), else "needs" (a question, a hold, a block). `id` is the row's key
+// (board/panel.js rowKey()), which a request in shared `hub.request` names. `pr` and `ci` are the
+// current part's (the merge's for "approve-merge"), `since` when the flow last changed (ms, 0 when
+// unknown). A row Hub couldn't read (no status) is no card. No names but the flow's own.
+export function hubCards(secs) {
+  const needs = (secs ?? []).find((s) => s.key === "needs")?.rows ?? [];
+  return needs.filter((r) => r.flow && r.status).map((r) => {
+    const merge = r.actions?.find((a) => a.type === "approve-merge");
+    const approve = r.actions?.some((a) => a.type === "approve");
+    const part = merge ? merge.part : r.part ?? null;
+    const pr = merge ? merge.pr : r.actions?.find((a) => a.type === "open-pr")?.pr ?? null;
+    return {
+      id: `${r.project}/${r.flow}`,
+      kind: merge ? "approve-merge" : approve ? "approve-plan" : "needs",
+      title: r.title ?? "",
+      flow: r.flow,
+      part,
+      pr,
+      ci: part === r.part ? r.ci ?? null : null,
+      since: Date.parse(r.updated ?? "") || 0,
+    };
+  });
 }
 
 // One request per flow: trusted events of an active flow, keys in event order.
@@ -207,8 +243,6 @@ export function launchRequests(prCheck, status) {
 // `<home>/.herdr/worktrees/<repo folder name>/hub-<flow>-<n>`, once for each of the project's repos
 // (a part's repo is not recorded). `ci` is what pr-check last saw on the part's PR ("passing",
 // "failing", "pending"), else null: Hub has no other CI data. Parts that are `doing` or `pr` count.
-const CI = { passing: "pass", failing: "fail", pending: "pending" };
-
 export function worktreeMap(status, prCheck, home) {
   const out = {};
   const base = String(home ?? "").replace(/\/+$/, "");

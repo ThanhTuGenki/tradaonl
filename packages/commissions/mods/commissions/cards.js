@@ -4,19 +4,62 @@
 //
 // Two kinds of card. An agent card is engine.js toCard()'s: { id, terminal, space, kind:
 // "question" | "decision" | "approval", agentName, program, title, options, since, guard }. A Hub
-// card comes from shared `hub.cards` (written by the hub mod): { source: "hub", id, kind: "plan" |
-// "merge", title, detail?, project?, space?, since }. A Hub merge is never done from here: its
-// primary action is "confirmMerge", which asks the hub mod for its own confirmation dialog.
+// card comes from shared `hub.cards` (written by the hub mod, hubCards() in its board/model.js):
+// { id (the board row's key), kind: "approve-plan" | "approve-merge" | "needs", title, flow, part, pr,
+// ci, since }, plus `source: "hub"` here. Its buttons write shared `hub.request` ({ id, action, at },
+// hubRequest()). A Hub merge is never done from here: its primary action is "confirmMerge", the
+// request "approve-merge", which only opens the hub mod's own confirmation dialog.
 import * as alias from "./alias.js";
 
 const isHub = (card) => card?.source === "hub";
 
 // Shared `hub.cards`, as Hub cards. Absent or not a list (no hub mod yet): none. A card needs an id
 // and a kind this panel knows.
+export const HUB_KINDS = new Set(["approve-plan", "approve-merge", "needs"]);
 export function hubCardsFrom(value) {
   if (!Array.isArray(value)) return [];
-  return value.filter((c) => c && typeof c.id === "string" && (c.kind === "plan" || c.kind === "merge"))
+  return value.filter((c) => c && typeof c.id === "string" && HUB_KINDS.has(c.kind))
     .map((c) => ({ ...c, source: "hub", since: Number.isFinite(c.since) ? c.since : 0 }));
+}
+
+// The ribbon of each kind: its word and the name of its theme color (docs/agents/design.md,
+// "Colors"). Hub's "needs" (a question, a hold) is neutral: Hub can't say how urgent it is.
+const RIBBONS = {
+  question: ["Question", "accent"],
+  decision: ["Decision", "done"],
+  approval: ["Approval", "blocked"],
+  "approve-plan": ["Approve plan", "ansi5"],
+  "approve-merge": ["Ready to merge", "ansi2"],
+  needs: ["Needs you", "muted"],
+};
+export const ribbonOf = (kind) => RIBBONS[kind] ?? RIBBONS.question;
+
+// A Hub card's button as the request it writes in shared `hub.request`: { id, action, at }, with
+// action "approve" (approve-plan cards), "approve-merge" (approve-merge cards: Hub opens its merge
+// dialog), "pause" or "open" (every Hub card). Null for anything else, and for an agent card.
+const HUB_REQUEST = { approve: "approve", confirmMerge: "approve-merge", pause: "pause", openHub: "open" };
+export function hubRequest(card, action, now = Date.now()) {
+  if (!isHub(card) || !HUB_REQUEST[action]) return null;
+  if (action === "approve" && card.kind !== "approve-plan") return null;
+  if (action === "confirmMerge" && card.kind !== "approve-merge") return null;
+  return { id: card.id, action: HUB_REQUEST[action], at: now };
+}
+
+// The line under a Hub card's title: its PR and what CI said, when Hub knows them.
+const CI_WORDS = { pass: "Checks passed", fail: "Checks failed", pending: "Checks running" };
+export function hubDetail(card) {
+  return [Number.isInteger(card?.pr) ? `PR #${card.pr}` : null, CI_WORDS[card?.ci] ?? null].filter(Boolean).join(" · ");
+}
+
+// A Hub card's title and flow as it shows them. Both are project data: while hide names is on
+// (`hidden`) the title is an alias.title() and the flow keeps its number with made-up words
+// ("03-cache-layer"), the same for the same flow every time.
+export function hubNamesFor(card, hidden) {
+  const title = String(card?.title ?? ""), flow = String(card?.flow ?? "");
+  if (!hidden) return { title, flow };
+  const words = (s) => alias.title(s).toLowerCase().replace(/ /g, "-");
+  const m = /^(\d+)-(.+)$/.exec(flow);
+  return { title: alias.title(title), flow: !flow ? "" : m ? `${m[1]}-${words(m[2])}` : words(flow) };
 }
 
 // What the panel shows: the cards of the focused space (`scope` "space") or of every space ("all"),
@@ -49,7 +92,7 @@ export function canType(card) {
 
 // What a card offers. `options`: its option pills (1 to 9), only when the engine would send them.
 // `primary`: what Enter does: "pick" (the recommended option, else the first), "open" (Open
-// terminal), or for a Hub card "approve" / "confirmMerge".
+// terminal), or for a Hub card "approve", "confirmMerge" or "openHub"; `hub`: a Hub card's buttons.
 // An approval or a decision with nothing to show of what it is about (no `body`: the command, the
 // diff) offers Open terminal only: no Yes on a title alone. So does one with words among its
 // options that belong to no option (`loose`): the card could not show them.
@@ -81,7 +124,13 @@ export function bodyRows(body, cols) {
   return rows;
 }
 export function actionsFor(card) {
-  if (isHub(card)) return { options: [], other: false, open: false, dismiss: true, primary: card.kind === "merge" ? "confirmMerge" : "approve" };
+  if (isHub(card)) {
+    // "…" on Approve & merge: Hub asks in its dialog first (design.md, "Wording").
+    const main = card.kind === "approve-merge" ? ["confirmMerge", "Approve & merge…"] : card.kind === "approve-plan" ? ["approve", "Approve"] : ["openHub", "Open in Hub"];
+    const hub = [{ action: main[0], label: main[1], primary: true }, { action: "pause", label: "Pause", primary: false }];
+    if (main[0] !== "openHub") hub.push({ action: "openHub", label: "Open in Hub", primary: false });
+    return { options: [], other: false, open: false, dismiss: true, primary: main[0], hub };
+  }
   if (blind(card)) return { options: [], other: false, open: true, dismiss: true, primary: "open" };
   const dialog = canAnswer(card) && card.guard.delivery !== "send";
   const options = dialog ? card.options.filter((o) => Number.isInteger(o.n) && o.n >= 1 && o.n <= 9) : [];

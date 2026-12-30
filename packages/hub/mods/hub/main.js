@@ -18,9 +18,9 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checking, props, openOverlay, nextCommand,
   knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
-import { sections, launchRequests, worktreeMap, STEP_LABELS } from "./board/model.js";
+import { sections, launchRequests, worktreeMap, hubCards, STEP_LABELS } from "./board/model.js";
 import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, mergeDialog,
-  MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge } from "./board/panel.js";
+  MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge, requestFor } from "./board/panel.js";
 import * as C from "./controls.js";
 import { sh } from "./sh.js";
 
@@ -77,6 +77,9 @@ const nodePath = () => {
 // { id, token, at }), which a mod can set and an agent cannot; the panel holding the merge takes it.
 let ASKING = null;
 const YES = `${MOD}.mergeYes`;
+// Shared `hub.cards` (the NEEDS YOU rows as Commissions cards) and `hub.request` ({ id, action, at },
+// a Commissions button: approve, approve-merge, pause, open), taken by takeRequest().
+const CARDS = `${MOD}.cards`, REQUEST = `${MOD}.request`;
 
 export default class Hub extends View {
   init(_props, cx) {
@@ -145,6 +148,7 @@ export default class Hub extends View {
           this.status = json;
           this.statusError = null;
           this.publishWorktrees();
+          this.publishCards();
         } else this.statusError = `Couldn't read the board: ${error ?? "hub status gave no projects"}`;
       } while (this.again && !this.closed);
     })();
@@ -157,6 +161,14 @@ export default class Hub extends View {
     if (this.dialog || this.closed || checking()) return;
     const next = worktreeMap(this.status, this.prCheck, home());
     if (JSON.stringify(next) !== JSON.stringify(shared(`${MOD}.worktrees`) ?? {})) setShared(`${MOD}.worktrees`, next);
+  }
+
+  // Shared `hub.cards`, for the Commissions panel: the NEEDS YOU rows of every project (whatever the
+  // board's project filter), written with each status read and only when it changed.
+  publishCards() {
+    if (this.dialog || this.closed || checking()) return;
+    const next = hubCards(sections(this.status, this.prCheck));
+    if (JSON.stringify(next) !== JSON.stringify(shared(CARDS) ?? [])) setShared(CARDS, next);
   }
 
   readStatus(cx) {
@@ -252,6 +264,44 @@ export default class Hub extends View {
       if (merge) this.runHub(merge.key, "approve-merge", merge.args, cx, (json, cx) => this.nextPart(merge, json, cx));
       cx.notify();
     });
+  }
+
+  // A Commissions button, from shared `hub.request` ({ id, action, at }). Taken after a cx.sleep(0)
+  // (not inside the draw) by the first copy that still finds it, which clears it; a later request
+  // overwrites an earlier one not yet taken (one slot, last write wins). It waits while this copy has
+  // no status yet. Acted on only for a current card, an action that card's row offers, and within
+  // MERGE_TTL_MS (requestFor()); anything else is cleared and ignored. Every action is the board's
+  // own button: approve-merge opens the merge dialog (confirmMerge()) and nothing more, so a merge
+  // still needs the dialog's Merge (hub.mergeYes with the token only the dialog holds).
+  takeRequest(cx) {
+    const req = shared(REQUEST);
+    if (!req || !this.status) return;
+    cx.spawn(async (cx) => {
+      await cx.sleep(0); // not inside the draw
+      const now = shared(REQUEST);
+      if (!now || now.id !== req.id || now.action !== req.action || now.at !== req.at) return; // taken, or replaced
+      setShared(REQUEST, null);
+      const all = sections(this.status, this.prCheck);
+      const ok = requestFor(req, hubCards(all), Date.now());
+      const row = ok && all.find((s) => s.key === "needs")?.rows.find((r) => rowKey(r) === ok.id);
+      if (row) this.answerRequest(row, ok.action, cx);
+      cx.notify();
+    });
+  }
+
+  answerRequest(row, type, cx) {
+    if (type === "open") {
+      run("layout.select", { stack: "panel-body", child: MOD });
+      run("layout.show", { id: "panel" });
+      return;
+    }
+    const action = (row.actions ?? []).find((a) => a.type === type);
+    if (!action) return; // the row has no such button
+    if (type !== "approve-merge") return this.act(row, action, cx);
+    // As the row's button: disabled while its merge waits for the dialog.
+    if (this.pending?.key === rowKey(row)) return;
+    const c = commandFor(action, row);
+    if (c.kind === "hub") this.confirmMerge(row, action, c.args, cx);
   }
 
   // After a merge from the board: the next part's agent, while the flow is active with a part to do.
@@ -443,6 +493,7 @@ export default class Hub extends View {
   render(cx) {
     if (this.dialog) return this.drawDialog();
     this.takeConfirmation(cx);
+    this.takeRequest(cx);
     return C.tabbed(this, cx, this.handle, () => this.draw());
   }
 

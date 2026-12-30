@@ -83,7 +83,7 @@ Use theme colors only. Write no hex color, `rgb()` or color name outside the fil
 | `t.chrome` | The sidebar and the status row |
 | Portraits | The ring and the dot of an agent's portrait use the status colors: `t.working`, `t.blocked`, `t.done`, `t.ansi2` for success, `t.idle` at rest. A portrait never has a color of its own |
 
-The `fantasy-glass` theme (`themes/fantasy-glass.json`) is the dark half of the layout's theme (`paper` is the light half). Its hex values live in that file and in the layout, nowhere else: gold `t.accent` `#cdb27a`, rose `t.blocked` `#d88a8a`, `t.working` `#d9b878`, sky `t.done` `#93aed8`, green `t.ansi2` `#93c4a8`, violet `t.ansi5` `#b9a6e0`. A Commissions card's ribbon has the color of its kind: Question `t.accent`, Decision `t.done`, Approval `t.blocked`, Plan review (Hub) `t.ansi5`, Ready to merge (Hub) `t.ansi2`, always with its word beside it. The card the keys act on has a `t.accent` border.
+The `fantasy-glass` theme (`themes/fantasy-glass.json`) is the dark half of the layout's theme (`paper` is the light half). Its hex values live in that file and in the layout, nowhere else: gold `t.accent` `#cdb27a`, rose `t.blocked` `#d88a8a`, `t.working` `#d9b878`, sky `t.done` `#93aed8`, green `t.ansi2` `#93c4a8`, violet `t.ansi5` `#b9a6e0`. A Commissions card's ribbon has the color of its kind: Question `t.accent`, Decision `t.done`, Approval `t.blocked`, Approve plan (Hub) `t.ansi5`, Ready to merge (Hub) `t.ansi2`, Needs you (Hub) `t.muted`, always with its word beside it. The card the keys act on has a `t.accent` border.
 
 The files that may hold hex colors, by mod:
 

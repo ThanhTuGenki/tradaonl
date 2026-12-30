@@ -1,4 +1,4 @@
-// Commissions: the questions, decisions and approvals agents wait on, and Hub's plans and merges, as
+// Commissions: the questions, decisions and approvals agents wait on, and Hub's flows that need you, as
 // cards in the right panel (stack child "commissions", first in `panel-body`; the tab bar's
 // Commissions button opens it). Answers go through engine.js deliver(), which reads the terminal
 // again right before any key.
@@ -19,7 +19,7 @@ import * as C from "./controls.js";
 import { scanLive, deliverLive } from "./terminals.js";
 import {
   orderCards, keyAction, keepFocus, moveFocus, actionsFor, namesFor, waitingCount, outcome, settle, rollDay, emptyHistory, age, hubCardsFrom,
-  panelShown, shouldPoll, sharedValue, sameShared, bodyRows,
+  panelShown, shouldPoll, sharedValue, sameShared, bodyRows, ribbonOf, hubRequest, hubNamesFor, hubDetail,
 } from "./cards.js";
 
 const MOD = "commissions";
@@ -29,14 +29,8 @@ const SPARKLE = `mods/${MOD}/sparkle.svg`, PENCIL = `mods/${MOD}/pencil.svg`;
 // the first one the system has (as spaces-sidebar and side-names do).
 const serif = () => (!window() || window().platform === "macos" ? "Iowan Old Style" : "Georgia");
 
-// The ribbon of each kind: its words and its color (docs/agents/design.md, "Colors").
-const RIBBON = {
-  question: ["Question", (t) => t.accent],
-  decision: ["Decision", (t) => t.done],
-  approval: ["Approval", (t) => t.blocked],
-  plan: ["Plan review", (t) => t.ansi5],
-  merge: ["Ready to merge", (t) => t.ansi2],
-};
+// Hub's mark, a text glyph, as the spaces sidebar draws it on a Hub worktree (in t.ansi5).
+const HUB_MARK = "❖";
 
 // Shared by both copies (see above). `version` goes up whenever something the panel draws changes.
 const M = {
@@ -138,16 +132,20 @@ export default class Commissions extends View {
     if (k.action === "open") return this.openTerminal(card);
     if (k.action === "dismiss") return this.dismiss(card);
     if (k.action === "other") return this.startTyping(card);
-    // Hub: a request the hub mod answers. "approve-merge" only opens Hub's own confirmation dialog
-    // (confirmMerge → hub.mergeYes → takeConfirmation); nothing here merges.
-    // Held back while an answer is on its way, and sent once per card: the card says "Sent to Hub"
-    // until Hub takes it off `hub.cards`.
-    if (k.action === "approve" || k.action === "confirmMerge") {
-      if (M.busy || M.toHub.has(card.id)) return;
+    // Hub: a request in shared `hub.request` ({ id, action, at }) the hub mod answers with its own
+    // button's action. "approve-merge" only opens Hub's own confirmation dialog (confirmMerge →
+    // hub.mergeYes → takeConfirmation); nothing here merges. One slot: a second request before Hub
+    // takes the first replaces it. Held back while an answer is on its way. Approve, Approve &
+    // merge… and Pause go once per card: the card says "Sent to Hub" until Hub takes it off
+    // `hub.cards`. Open in Hub changes nothing, so it can go again.
+    const req = hubRequest(card, k.action);
+    if (!req || M.busy) return;
+    if (req.action !== "open") {
+      if (M.toHub.has(card.id)) return;
       M.toHub.set(card.id, Date.now());
-      setShared("hub.request", { id: card.id, action: k.action === "confirmMerge" ? "approve-merge" : "approve", at: Date.now() });
-      M.version++;
     }
+    setShared("hub.request", req);
+    M.version++;
   }
 
   setFocus(id) {
@@ -257,8 +255,8 @@ export default class Commissions extends View {
 
   // The kind's word, and after it the short form of what it is about ("Bash · cat > plan.txt").
   ribbon(t, kind, brief = null) {
-    const [word, color] = RIBBON[kind] ?? RIBBON.question;
-    const c = color(t);
+    const [word, color] = ribbonOf(kind);
+    const c = t[color];
     return h_flex().gap(5).items_center().text_color(c)
       .child(svg(SPARKLE).size(11).flex_none())
       .child(div().flex_none().font_family(serif()).text_size(11.5).child(word))
@@ -346,20 +344,24 @@ export default class Commissions extends View {
         .child(C.icon(t, `dismiss-${key}`, C.chrome("x"), "Dismiss (Esc)", () => this.dismiss(card), { place: "row" })));
   }
 
-  hubCard(t, card, on, names) {
-    const key = card.id, merge = card.kind === "merge", sent = M.toHub.has(card.id);
+  // A Hub card: ❖ Hub, its flow and part (aliased under hide names), the ribbon, the title, its PR
+  // and CI, then its buttons, each a request to the hub mod (act()).
+  hubCard(t, card, on, hidden) {
+    const key = card.id, sent = M.toHub.has(card.id), a = actionsFor(card), names = hubNamesFor(card, hidden), detail = hubDetail(card);
+    const where = [names.flow, Number.isInteger(card.part) ? `Part ${card.part}` : null].filter(Boolean).join(" · ");
     return this.frame(t, card, on)
       .child(h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
+        .child(div().flex_none().text_size(12.5).text_color(t.ansi5).child(HUB_MARK))
         .child(div().flex_none().text_size(12.5).font_medium().text_color(t.foreground).child("Hub"))
-        .when(Boolean(names.space), (el) => el.child(div().flex_shrink(1).min_w(0).truncate().child(`· ${names.space}`)))
+        .when(Boolean(where), (el) => el.child(div().flex_shrink(1).min_w(0).truncate().child(`· ${where}`)))
         .child(div().flex_1())
         .child(div().flex_none().child(age(Date.now() - (card.since || Date.now())))))
       .child(this.ribbon(t, card.kind))
-      .when(Boolean(card.title), (el) => el.child(div().text_size(13).whitespace_normal().text_color(t.foreground).child(card.title)))
-      .when(Boolean(card.detail), (el) => el.child(div().text_size(11).text_color(t.muted).child(String(card.detail))))
-      .child(h_flex().gap(6).items_center()
-        .child(C.button(t, `hub-${key}`, merge ? "Approve & merge…" : "Approve", (cx) => this.act(card, { action: merge ? "confirmMerge" : "approve" }, cx),
-          { place: "panel", kind: "primary", still: sent || Boolean(M.busy) }))
+      .when(Boolean(names.title), (el) => el.child(div().text_size(13).whitespace_normal().text_color(t.foreground).child(names.title)))
+      .when(Boolean(detail), (el) => el.child(div().text_size(11).text_color(t.muted).child(detail)))
+      .child(h_flex().gap(6).items_center().flex_wrap()
+        .children(a.hub.map((b) => C.button(t, `hub-${b.action}-${key}`, b.label, (cx) => this.act(card, { action: b.action }, cx),
+          { place: "panel", kind: b.primary ? "primary" : undefined, still: Boolean(M.busy) || (sent && b.action !== "openHub") })))
         .when(sent, (el) => el.child(div().text_size(11).text_color(t.muted).child("Sent to Hub")))
         .child(div().flex_1())
         .child(C.icon(t, `dismiss-${key}`, C.chrome("x"), "Dismiss (Esc)", () => this.dismiss(card), { place: "row" })));
@@ -370,7 +372,7 @@ export default class Commissions extends View {
     if (!items.length) return C.message(t, "Nothing answered today");
     const spaceName = new Map(spaces().map((s) => [s.id, s.name]));
     return v_flex().id("commissions-history").max_h(180).overflow_y_scrollbar().px(6).gap(2).children(items.map((it, i) => {
-      const color = (RIBBON[it.kind] ?? RIBBON.question)[1](t);
+      const color = t[ribbonOf(it.kind)[1]];
       const names = namesFor(it, spaceName.get(it.space) ?? it.project, hidden);
       return v_flex().id(`done-${i}`).flex_none().px(8).py(4).gap(1).rounded(7)
         .child(h_flex().gap(7).items_center()
@@ -397,10 +399,8 @@ export default class Commissions extends View {
     if (this.typing && !list.some((c) => c.id === this.typing)) this.typing = null;
     const spaceName = new Map(spaces().map((s) => [s.id, s.name]));
     const notice = M.notice;
-    const cards = list.map((c) => {
-      const names = namesFor(c, c.source === "hub" ? c.project : spaceName.get(c.space), hidden);
-      return c.source === "hub" ? this.hubCard(t, c, c.id === this.focusId, names) : this.agentCard(t, c, c.id === this.focusId, names);
-    });
+    const cards = list.map((c) => c.source === "hub" ? this.hubCard(t, c, c.id === this.focusId, hidden)
+      : this.agentCard(t, c, c.id === this.focusId, namesFor(c, spaceName.get(c.space), hidden)));
     const empty = list.length ? null : v_flex().items_center().py(26).gap(6)
       .child(svg(SPARKLE).size(17).text_color(t.accent))
       .child(div().text_size(12).text_color(t.dim).child(this.scope === "space" && waiting ? "Nothing waiting in this space" : "Nothing waiting for you"))

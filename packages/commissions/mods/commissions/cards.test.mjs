@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   orderCards, keyFor, actionsFor, canAnswer, canType, namesFor, waitingCount, outcome, settle, rollDay, dayKey,
-  msToMidnight, age, hubCardsFrom, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory, keyAction, keepFocus, moveFocus, FOCUS_QUIET_MS, bodyRows,
+  msToMidnight, age, hubCardsFrom, hubRequest, hubNamesFor, hubDetail, ribbonOf, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory, keyAction, keepFocus, moveFocus, FOCUS_QUIET_MS, bodyRows,
 } from "./cards.js";
 import * as alias from "./alias.js";
 
@@ -19,8 +19,10 @@ const prose = (o = {}) => dialog({ id: "t2:p:4", terminal: "t2", options: [], ti
 // No guard: Codex, a dialog not fully drawn, or a report the screen does not match.
 const unguarded = (o = {}) => dialog({ id: "t3:1:s9", terminal: "t3", program: { key: "codex", name: "Codex", agent: true },
   guard: { delivery: "dialog", msg: "", turn: 1, app: "codex", message: null, screen: null, wizard: false }, ...o });
-const hubMerge = (o = {}) => ({ source: "hub", id: "hub:merge:p/f/1", kind: "merge", title: "delivery settings 1/2", detail: "PR #12", space: null, since: 1000, ...o });
-const hubPlan = (o = {}) => ({ source: "hub", id: "hub:plan:p/f", kind: "plan", title: "Plan for search", space: null, since: 500, ...o });
+// Hub cards as shared `hub.cards` holds them (hubCards() in the hub mod's board/model.js), after hubCardsFrom().
+const hubMerge = (o = {}) => ({ source: "hub", id: "p/03-delivery", kind: "approve-merge", title: "Delivery settings", flow: "03-delivery", part: 1, pr: 12, ci: "pass", since: 1000, ...o });
+const hubPlan = (o = {}) => ({ source: "hub", id: "p/02-search", kind: "approve-plan", title: "Plan for search", flow: "02-search", part: null, pr: null, ci: null, since: 500, ...o });
+const hubNeeds = (o = {}) => ({ source: "hub", id: "p/04-db", kind: "needs", title: "Pick a database", flow: "04-db", part: 2, pr: 9, ci: "fail", since: 700, ...o });
 
 test("scope this-space keeps only cards of the focused space", () => {
   const a = dialog({ id: "a", space: "s1" }), b = dialog({ id: "b", space: "s2" }), h = hubPlan({ space: "s2" }), g = hubMerge();
@@ -66,6 +68,7 @@ test("Enter takes the primary action, Escape dismisses", () => {
 test("Enter on a Hub merge card asks for the dialog, not merge", () => {
   assert.deepEqual(keyFor(hubMerge(), "enter"), { action: "confirmMerge" });
   assert.deepEqual(keyFor(hubPlan(), "enter"), { action: "approve" });
+  assert.deepEqual(keyFor(hubNeeds(), "enter"), { action: "openHub" });
   for (const k of ["1", "2", "9"]) assert.equal(keyFor(hubMerge(), k), null);
   assert.ok(!JSON.stringify(actionsFor(hubMerge())).includes("\"merge\""));
 });
@@ -127,8 +130,6 @@ test("hidden names alias space and agent names", () => {
   assert.notEqual(shown.space, "billing-api");
   // A program's own name is no one's name: it stays.
   assert.equal(namesFor(dialog({ agentName: "Claude Code" }), "", true).agent, "Claude Code");
-  // A Hub card names its project through the same alias.
-  assert.equal(namesFor(hubMerge({ project: "billing-api" }), null, true).space, alias.project("billing-api"));
 });
 
 test("waiting count covers all spaces", () => {
@@ -206,8 +207,9 @@ test("the scan runs only while an agent is blocked or the panel shows", () => {
 
 test("shared hub.cards: absent means no Hub cards", () => {
   for (const v of [undefined, null, {}, "x", 3]) assert.deepEqual(hubCardsFrom(v), []);
-  const got = hubCardsFrom([{ id: "m", kind: "merge", since: 5 }, { id: "x", kind: "other" }, { kind: "plan" }, null]);
-  assert.deepEqual(got.map((c) => [c.id, c.source, c.since]), [["m", "hub", 5]]);
+  const got = hubCardsFrom([{ id: "m", kind: "approve-merge", since: 5 }, { id: "n", kind: "needs" }, { id: "p", kind: "approve-plan", since: 7 },
+    { id: "x", kind: "other" }, { id: "old", kind: "merge" }, { id: "old2", kind: "plan" }, { kind: "needs" }, null]);
+  assert.deepEqual(got.map((c) => [c.id, c.source, c.since]), [["m", "hub", 5], ["n", "hub", 0], ["p", "hub", 7]]);
 });
 
 test("a card's age", () => {
@@ -271,4 +273,49 @@ test("the focus never slides to another card", () => {
   assert.equal(moveFocus(list, "a", "down"), "b");
   assert.equal(moveFocus(list, "b", "down"), "b");
   assert.equal(moveFocus([], "a", "down"), null);
+});
+
+test("a Hub card's buttons write hub.request in the brief's shape", () => {
+  const now = 42;
+  assert.deepEqual(hubRequest(hubMerge(), "confirmMerge", now), { id: "p/03-delivery", action: "approve-merge", at: 42 });
+  assert.deepEqual(hubRequest(hubPlan(), "approve", now), { id: "p/02-search", action: "approve", at: 42 });
+  for (const c of [hubMerge(), hubPlan(), hubNeeds()]) {
+    assert.deepEqual(hubRequest(c, "pause", now), { id: c.id, action: "pause", at: 42 });
+    assert.deepEqual(hubRequest(c, "openHub", now), { id: c.id, action: "open", at: 42 });
+  }
+  // Only the card's own action: no approve on a merge card, no merge on a plan or needs card.
+  assert.equal(hubRequest(hubMerge(), "approve", now), null);
+  assert.equal(hubRequest(hubPlan(), "confirmMerge", now), null);
+  assert.equal(hubRequest(hubNeeds(), "confirmMerge", now), null);
+  assert.equal(hubRequest(hubNeeds(), "approve", now), null);
+  assert.equal(hubRequest(hubMerge(), "merge", now), null);
+  assert.equal(hubRequest(dialog(), "approve", now), null); // an agent card never writes hub.request
+});
+
+test("a Hub card's buttons and words", () => {
+  const labels = (c) => actionsFor(c).hub.map((b) => [b.action, b.label, b.primary]);
+  assert.deepEqual(labels(hubMerge()), [["confirmMerge", "Approve & merge…", true], ["pause", "Pause", false], ["openHub", "Open in Hub", false]]);
+  assert.deepEqual(labels(hubPlan()), [["approve", "Approve", true], ["pause", "Pause", false], ["openHub", "Open in Hub", false]]);
+  assert.deepEqual(labels(hubNeeds()), [["openHub", "Open in Hub", true], ["pause", "Pause", false]]);
+  assert.deepEqual(ribbonOf("approve-plan"), ["Approve plan", "ansi5"]);
+  assert.deepEqual(ribbonOf("approve-merge"), ["Ready to merge", "ansi2"]);
+  assert.deepEqual(ribbonOf("needs"), ["Needs you", "muted"]);
+  assert.deepEqual(ribbonOf("approval"), ["Approval", "blocked"]);
+  assert.equal(hubDetail(hubMerge()), "PR #12 · Checks passed");
+  assert.equal(hubDetail(hubNeeds()), "PR #9 · Checks failed");
+  assert.equal(hubDetail(hubNeeds({ ci: "pending" })), "PR #9 · Checks running");
+  assert.equal(hubDetail(hubPlan()), "");
+  assert.equal(hubDetail(hubNeeds({ pr: null, ci: null, part: undefined })), "");
+});
+
+test("hidden names alias a Hub card's flow and title", () => {
+  const c = hubMerge();
+  assert.deepEqual(hubNamesFor(c, false), { title: "Delivery settings", flow: "03-delivery" });
+  const shown = hubNamesFor(c, true);
+  assert.equal(shown.title, alias.title("Delivery settings"));
+  assert.notEqual(shown.title, "Delivery settings");
+  assert.match(shown.flow, /^03-[a-z-]+$/); // the number stays, the words are made up
+  assert.ok(!shown.flow.includes("delivery"));
+  assert.equal(hubNamesFor(c, true).flow, shown.flow); // the same every time
+  assert.deepEqual(hubNamesFor(hubNeeds({ title: "", flow: "" }), true), { title: "", flow: "" });
 });
