@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { COMMANDS, SUBCOMMANDS } from "../lib/commands.mjs";
@@ -16,9 +17,12 @@ import {
 import { withLock } from "../lib/fsx.mjs";
 import { prCheck, prepareMerge, executeMerge } from "../lib/github.mjs";
 import { printable } from "../lib/text.mjs";
+import { setup } from "../lib/setup.mjs";
+import { hubHome } from "../lib/paths.mjs";
+import { fileURLToPath } from "node:url";
 
 const { HubRuleError } = F;
-const BOOLEAN_FLAGS = new Set(["json", "all", "from-board", "claim"]);
+const BOOLEAN_FLAGS = new Set(["json", "all", "from-board", "claim", "dry-run"]);
 
 function parseArgs(argv) {
   const pos = [];
@@ -278,6 +282,12 @@ const HANDLERS = {
     }
     const r = executeMerge(project, id, n, number, flags.head);
     emit({ flow: r.flow, merged: { pr: number, head: flags.head } }, `${id}: merged PR #${number}`);
+  },
+  async setup(_pos, flags) {
+    const home = os.homedir();
+    const modDir = path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), "..");
+    const lines = setup({ home, binDir: path.join(home, ".local", "bin"), hubHome: hubHome(), modDir, dryRun: Boolean(flags["dry-run"]) });
+    emit({ changes: lines }, lines.join("\n") || "nothing to change");
   },
   async wait(pos, flags) { need(pos, 2, 'wait <flow> "<text>"'); change(pos, flags, "wait", (cur) => F.wait(cur, pos[1])); },
   async block(pos, flags) { need(pos, 2, 'block <flow> "<text>"'); change(pos, flags, "block", (cur) => F.block(cur, pos[1])); },

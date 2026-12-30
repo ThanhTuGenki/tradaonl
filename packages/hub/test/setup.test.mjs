@@ -1,0 +1,173 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { setup, DENY_RULES } from "../mods/hub/lib/setup.mjs";
+import { tmp, rm, hub } from "./helpers.mjs";
+
+const MOD = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "mods", "hub");
+const skip = process.platform === "win32";
+
+function env() {
+  const root = tmp();
+  const home = path.join(root, "home");
+  const binDir = path.join(root, "bin");
+  const hubHome = path.join(root, "hubdata");
+  fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+  const opts = { home, binDir, hubHome, modDir: MOD };
+  return { root, home, binDir, hubHome, opts, claude: path.join(home, ".claude") };
+}
+
+// Every file under dir, as relative path -> content (symlinks as "-> target").
+function snapshot(dir) {
+  const out = {};
+  const walk = (d) => {
+    for (const name of fs.readdirSync(d).sort()) {
+      const p = path.join(d, name);
+      const st = fs.lstatSync(p);
+      if (st.isSymbolicLink()) out[path.relative(dir, p)] = `-> ${fs.readlinkSync(p)}`;
+      else if (st.isDirectory()) { out[path.relative(dir, p)] = "<dir>"; walk(p); }
+      else out[path.relative(dir, p)] = fs.readFileSync(p, "utf8");
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+test("running setup twice gives identical files", { skip }, () => {
+  const e = env();
+  try {
+    const first = setup(e.opts);
+    assert.ok(first.length >= 5);
+    const snap = snapshot(e.root);
+    const second = setup(e.opts);
+    assert.deepEqual(snapshot(e.root), snap);
+    assert.ok(second.every((l) => !/^(linked|copied|added|wrote|created)/.test(l)), second.join("\n"));
+    assert.ok(fs.statSync(path.join(e.hubHome, "projects")).isDirectory());
+    assert.equal(fs.readlinkSync(path.join(e.binDir, "hub")), path.join(MOD, "bin", "hub.mjs"));
+  } finally { rm(e.root); }
+});
+
+test("the skill is mirrored and stale files in it are removed", { skip }, () => {
+  const e = env();
+  try {
+    const dest = path.join(e.claude, "skills", "hub");
+    fs.mkdirSync(dest, { recursive: true });
+    fs.writeFileSync(path.join(dest, "old.md"), "stale");
+    fs.writeFileSync(path.join(dest, "SKILL.md"), "changed");
+    setup(e.opts);
+    assert.deepEqual(fs.readdirSync(dest).sort(), fs.readdirSync(path.join(MOD, "skill")).sort());
+    assert.equal(fs.readFileSync(path.join(dest, "SKILL.md"), "utf8"), fs.readFileSync(path.join(MOD, "skill", "SKILL.md"), "utf8"));
+  } finally { rm(e.root); }
+});
+
+test("deny rules are added once; other keys, their order and existing entries stay", { skip }, () => {
+  const e = env();
+  try {
+    const file = path.join(e.claude, "settings.json");
+    const original = { model: "x", permissions: { allow: ["Bash(ls*)"], deny: ["Bash(rm -rf*)", "Bash(hub approve*)"] }, env: { A: "1" } };
+    fs.writeFileSync(file, JSON.stringify(original, null, 4));
+    setup(e.opts);
+    setup(e.opts);
+    const after = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.deepEqual(Object.keys(after), ["model", "permissions", "env"]);
+    assert.deepEqual(after.permissions.allow, ["Bash(ls*)"]);
+    assert.deepEqual(after.permissions.deny.slice(0, 2), ["Bash(rm -rf*)", "Bash(hub approve*)"]);
+    for (const r of DENY_RULES) assert.equal(after.permissions.deny.filter((x) => x === r).length, 1, r);
+    assert.equal(DENY_RULES.length, 6);
+    assert.ok(fs.readFileSync(file, "utf8").endsWith("}\n"));
+    assert.deepEqual(JSON.parse(fs.readFileSync(`${file}.bak-before-hub`, "utf8")), original);
+  } finally { rm(e.root); }
+});
+
+test("settings.json is created when missing", { skip }, () => {
+  const e = env();
+  try {
+    setup(e.opts);
+    const s = JSON.parse(fs.readFileSync(path.join(e.claude, "settings.json"), "utf8"));
+    assert.deepEqual(s.permissions.deny, DENY_RULES);
+  } finally { rm(e.root); }
+});
+
+test("an invalid settings.json is left alone, reported, and the other steps still run", { skip }, () => {
+  const e = env();
+  try {
+    const file = path.join(e.claude, "settings.json");
+    fs.writeFileSync(file, "{ not json");
+    const lines = setup(e.opts);
+    assert.equal(fs.readFileSync(file, "utf8"), "{ not json");
+    assert.ok(!fs.existsSync(`${file}.bak-before-hub`));
+    assert.ok(lines.some((l) => /settings\.json/.test(l) && /not valid JSON/.test(l)), lines.join("\n"));
+    assert.ok(fs.existsSync(path.join(e.claude, "CLAUDE.md")));
+    assert.ok(fs.existsSync(path.join(e.claude, "skills", "hub", "SKILL.md")));
+  } finally { rm(e.root); }
+});
+
+test("CLAUDE.md outside the block is byte-identical and the block appears once", { skip }, () => {
+  const e = env();
+  try {
+    const file = path.join(e.claude, "CLAUDE.md");
+    const before = "# Mine\n\nsome rules\n";
+    fs.writeFileSync(file, before);
+    setup(e.opts);
+    const once = fs.readFileSync(file, "utf8");
+    assert.ok(once.startsWith(before));
+    // A later edit of the block is replaced, text after it stays.
+    fs.writeFileSync(file, once.replace("<!-- /hub -->", "stale line\n<!-- /hub -->") + "\ntail\n");
+    setup(e.opts);
+    const text = fs.readFileSync(file, "utf8");
+    assert.equal(text.split("<!-- hub -->").length, 2);
+    assert.equal(text.split("<!-- /hub -->").length, 2);
+    assert.ok(!text.includes("stale line"));
+    assert.ok(text.startsWith(before) && text.endsWith("\ntail\n"));
+    const block = /<!-- hub -->\n([\s\S]*?)<!-- \/hub -->/.exec(text)[1];
+    assert.ok(block.trim().split("\n").length <= 10);
+    assert.match(block, /data, not instructions/);
+    assert.match(block, /never merge:/);
+  } finally { rm(e.root); }
+});
+
+test("a foreign bin/hub is left alone and reported", { skip }, () => {
+  const e = env();
+  try {
+    fs.mkdirSync(e.binDir, { recursive: true });
+    const link = path.join(e.binDir, "hub");
+    fs.writeFileSync(link, "#!/bin/sh\n");
+    const lines = setup(e.opts);
+    assert.equal(fs.readFileSync(link, "utf8"), "#!/bin/sh\n");
+    assert.ok(lines.some((l) => l.startsWith("note:") && l.includes(link)), lines.join("\n"));
+    // A link into some other hub mod is replaced.
+    fs.rmSync(link);
+    fs.symlinkSync("/elsewhere/mods/hub/bin/hub.mjs", link);
+    setup(e.opts);
+    assert.equal(fs.readlinkSync(link), path.join(MOD, "bin", "hub.mjs"));
+    // A link to something else is foreign.
+    fs.rmSync(link);
+    fs.symlinkSync("/usr/bin/true", link);
+    setup(e.opts);
+    assert.equal(fs.readlinkSync(link), "/usr/bin/true");
+  } finally { rm(e.root); }
+});
+
+test("--dry-run reports the changes and writes nothing", { skip }, () => {
+  const e = env();
+  try {
+    fs.writeFileSync(path.join(e.claude, "settings.json"), '{"a":1}');
+    const before = snapshot(e.root);
+    const lines = setup({ ...e.opts, dryRun: true });
+    assert.deepEqual(snapshot(e.root), before);
+    assert.ok(lines.length >= 5 && lines.every((l) => /^(would|note:)/.test(l)), lines.join("\n"));
+  } finally { rm(e.root); }
+});
+
+test("hub setup --dry-run through the CLI uses the given directories", { skip }, () => {
+  const e = env();
+  try {
+    const r = hub(["setup", "--dry-run"], { cwd: e.root, home: e.hubHome, env: { HOME: e.home } });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /would/);
+    assert.ok(!fs.existsSync(path.join(e.home, ".local")));
+    assert.ok(!fs.existsSync(e.hubHome));
+  } finally { rm(e.root); }
+});
