@@ -147,12 +147,21 @@ git symbolic-ref -q HEAD || [ "$?" = 1 ] || exit 1
 printf '\\0'
 git rev-list --left-right --count 'HEAD...@{upstream}' || echo '0 0'
 printf '\\0'
-if o=$(git --no-optional-locks -c core.fsmonitor=false -c diff.autoRefreshIndex=false -c safe.bareRepository=explicit status --porcelain 2>/dev/null); then
-  if [ -z "$o" ]; then echo 0; else printf '%s\\n' "$o" | wc -l | tr -d ' '; fi
+# A repo's own filter program (filter.<x>.clean/process in its local or worktree config) would run
+# during status: count nothing then (an empty field), and when the config read itself fails.
+f=$(git --no-optional-locks -c safe.bareRepository=explicit config --show-scope --name-only --get-regexp '^filter\\..*\\.(clean|process)$' 2>/dev/null); c=$?
+if [ "$c" -le 1 ] && ! printf '%s\\n' "$f" | grep -Eq '^(local|worktree)[[:space:]]'; then
+  if o=$(git --no-optional-locks -c core.fsmonitor=false -c diff.autoRefreshIndex=false -c safe.bareRepository=explicit status --porcelain --ignore-submodules=all 2>/dev/null); then
+    if [ -z "$o" ]; then echo 0; else printf '%s\\n' "$o" | wc -l | tr -d ' '; fi
+  fi
 fi`;
 
 // Git's safe read flags, placed before `status` (as in tabs-names and git-panel): no index write, no
 // fsmonitor daemon, no bare repository surprises.
+const FILTERS = "^filter\\..*\\.(clean|process)$";
+// `git config --get-regexp`: 1 is "no match" (go on), 0 lists "scope<TAB>name" lines, else no answer.
+// A local or worktree filter means the repo would run its own program in status: skip the count.
+const filtersOk = (r) => r.code === 1 || (r.code === 0 && !r.stdout.split("\n").some((l) => /^(local|worktree)\s/.test(l)));
 const READ_GIT = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "safe.bareRepository=explicit"];
 
 // Four sequential reads, each previously allowed 30 seconds. On a remote
@@ -188,7 +197,10 @@ async function gitState(cwd, on) {
   const counts = await git("rev-list", "--left-right", "--count", "HEAD...@{upstream}");
   // The uncommitted lines; a failed read leaves the field empty, so no count is drawn.
   let changes = null;
-  try { changes = await git(...READ_GIT, "status", "--porcelain"); } catch {}
+  try {
+    const filters = await git(...READ_GIT, "config", "--show-scope", "--name-only", "--get-regexp", FILTERS);
+    if (filtersOk(filters)) changes = await git(...READ_GIT, "status", "--porcelain", "--ignore-submodules=all");
+  } catch {}
   const dirty = changes && changes.code === 0 ? String(changes.stdout.split("\n").filter(Boolean).length) : "";
   return { code: 0, stdout: [top.stdout, common.stdout, branch.stdout, counts.code === 0 ? counts.stdout : "0 0", dirty].join("\0") };
 }

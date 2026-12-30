@@ -32,7 +32,19 @@ export const toolbarLabels = value => value !== false;
 // Read flags copied from git-panel's git.js (a mod imports only from its own folder): a repository's own
 // config (core.fsmonitor) must not run a program when we only count its changes.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "safe.bareRepository=explicit"];
-export const statusArgs = () => [...READ, "status", "--porcelain"];
+export const statusArgs = () => [...READ, "status", "--porcelain", "--ignore-submodules=all"];
+
+// A repository's own config can name a filter program (`filter.<x>.clean` / `.process`) that status would
+// run. In this background read, ask first and count nothing when the local or worktree config has one
+// (global and system filters, such as git-lfs, are the person's own and fine).
+export const filterArgs = () => [...READ, "config", "--show-scope", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$"];
+
+// `git config --get-regexp`: exit 1 is "no match" (go on), 0 lists scope and name, anything else is no answer.
+export function filtersOk(r) {
+  if (!r || (r.code !== 0 && r.code !== 1)) return false;
+  if (r.code === 1) return true;
+  return !String(r.stdout ?? "").split("\n").some(line => /^(local|worktree)\s/.test(line));
+}
 
 // Lines of `git status --porcelain`; null when git failed.
 export function countPorcelain(stdout) {

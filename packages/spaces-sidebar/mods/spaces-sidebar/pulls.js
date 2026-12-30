@@ -5,6 +5,8 @@
 // than the counts: a title or a number never leaves `parsePulls()`.
 
 export const PULLS_TTL = 5 * 60 * 1000;
+// A hung gh or git must not hold a slot for ever.
+const TIMEOUT = 20000;
 
 // Git's read flags, before the command: no index write, no fsmonitor daemon, no bare repo surprises.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "safe.bareRepository=explicit"];
@@ -60,9 +62,9 @@ export class PullCache {
 
   // The counts, or null when the remote is not GitHub, `gh` is missing or fails, or its answer is no list.
   async read(dir) {
-    const remote = await this.run("git", [...READ, "remote", "get-url", "origin"], { cwd: dir });
+    const remote = await this.run("git", [...READ, "remote", "get-url", "origin"], { cwd: dir, timeout: TIMEOUT });
     if (remote.code !== 0 || !isGithub(remote.stdout)) return null;
-    const r = await this.run("gh", ["pr", "list", "--state", "open", "--json", "number,reviewDecision,reviewRequests"], { cwd: dir });
+    const r = await this.run("gh", ["pr", "list", "--state", "open", "--json", "number,reviewDecision,reviewRequests"], { cwd: dir, timeout: TIMEOUT });
     if (r.code !== 0) return null;
     try {
       if (!Array.isArray(JSON.parse(r.stdout))) return null;

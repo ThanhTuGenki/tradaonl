@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, fitPanels } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, fitPanels } from "./panels.js";
 import { formatShortcut } from "./shortcut.js";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
@@ -112,20 +112,46 @@ test("Hub stands after Extensions, only while its block shows its mod", () => {
 test("the status read uses the safe git flags before status", () => {
   const args = statusArgs();
   assert.ok(args.includes("core.fsmonitor=false") && args.includes("safe.bareRepository=explicit") && args.includes("--no-optional-locks"));
-  assert.deepEqual(args.slice(-2), ["status", "--porcelain"]);
+  assert.deepEqual(args.slice(-3), ["status", "--porcelain", "--ignore-submodules=all"]);
+  assert.ok(filterArgs().includes("--no-optional-locks") && filterArgs().includes("--get-regexp"));
+});
+
+test("a repository's own git filter hides the Changes count; global ones and no filter do not", async () => {
+  const cases = [
+    [{ code: 0, stdout: "local\tfilter.x.clean\n" }, null],
+    [{ code: 0, stdout: "global\tfilter.lfs.clean\nworktree\tfilter.y.process\n" }, null],
+    [{ code: 0, stdout: "global\tfilter.lfs.clean\n" }, 2],
+    [{ code: 1, stdout: "" }, 2],
+    [{ code: 128, stdout: "" }, null],
+  ];
+  for (const [config, expected] of cases) {
+    assert.equal(filtersOk(config), expected !== null);
+    const calls = [];
+    const counts = { changes: 9 };
+    const host = {
+      View: class {}, countPorcelain, statusArgs, filterArgs, filtersOk, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
+      spaces: () => [{ active: true, machine: null }], focused: () => ({ cwd: "/a" }),
+      exec: async (cmd, args) => { calls.push(args); return args.includes("config") ? config : { code: 0, stdout: " M x\n?? y\n" }; },
+    };
+    const { Tabs } = functionsFrom(new URL("./main.js", import.meta.url), host, ["Tabs"]);
+    await new Tabs().readChanges();
+    assert.equal(counts.changes, expected);
+    assert.equal(calls.some(args => args.includes("status")), expected !== null);
+  }
 });
 
 test("a git answer for a folder that is no longer the current one is dropped", async () => {
   let focus = "/a", release, counts = { changes: 7 };
   const { statusArgs: args } = { statusArgs };
   const host = {
-    View: class {}, countPorcelain, statusArgs: args, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
+    View: class {}, countPorcelain, statusArgs: args, filterArgs, filtersOk, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
     spaces: () => [{ active: true, machine: null }], focused: () => ({ cwd: focus }),
-    exec: () => new Promise(resolve => { release = () => resolve({ code: 0, stdout: " M x\n" }); }),
+    exec: (cmd, a) => a.includes("config") ? Promise.resolve({ code: 1, stdout: "" }) : new Promise(resolve => { release = () => resolve({ code: 0, stdout: " M x\n" }); }),
   };
   const { Tabs } = functionsFrom(new URL("./main.js", import.meta.url), host, ["Tabs"].map(() => "Tabs"));
   const view = new Tabs();
   const pending = view.readChanges();
+  await new Promise(resolve => setImmediate(resolve)); // the filter check answers first
   focus = "/b";
   release();
   assert.equal(await pending, false);

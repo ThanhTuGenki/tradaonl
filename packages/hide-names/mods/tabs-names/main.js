@@ -11,7 +11,7 @@ import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, setCount, getCount, fitPanels, TOOL_ICON_WIDTH } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, setCount, getCount, fitPanels, TOOL_ICON_WIDTH } from "./panels.js";
 // names: the key in a toolbar button's tooltip.
 import { formatShortcut } from "./shortcut.js";
 
@@ -123,8 +123,12 @@ export default class Tabs extends View {
     let next = null;
     if (target) {
       try {
-        const r = await exec("git", statusArgs(), { cwd: target.cwd, on: target.on, timeout: 10000 });
-        next = r.code === 0 ? countPorcelain(r.stdout) : null;
+        const where = { cwd: target.cwd, on: target.on, timeout: 10000 };
+        // A repo with its own filter program is not read in the background: no count.
+        if (filtersOk(await exec("git", filterArgs(), where))) {
+          const r = await exec("git", statusArgs(), where);
+          next = r.code === 0 ? countPorcelain(r.stdout) : null;
+        }
       } catch {}
       // The focus moved while git ran: this answer is for another folder.
       if (this.changesTarget()?.key !== target.key) return false;
