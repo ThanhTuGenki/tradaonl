@@ -637,7 +637,8 @@
           },
           "size": {
             "px": 0
-          }
+          },
+          "hidden": true
         },
         {
           "id": "hub-watch",
@@ -650,7 +651,8 @@
           },
           "size": {
             "px": 0
-          }
+          },
+          "hidden": true
         }
       ]
     }

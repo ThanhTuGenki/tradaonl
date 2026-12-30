@@ -10,6 +10,8 @@ const blocks = [
   ["machine_stats", "machine-stats", "machine-stats"],
   ["agent_usage", "usage-side", "agent-usage"],
   ["issues", "issues", "issues"],
+  ["commissions", "commissions-watch", "commissions"],
+  ["hub", "hub-watch", "hub"],
 ];
 
 function find(node, id) {
@@ -77,11 +79,15 @@ export async function syncBlocks() {
 export function followBlocks(owner, cx) {
   const prefs = shared(KEY);
   if (!prefs) return;
-  // A live update can load this mod before the layout adds its new blocks.
-  // Track membership separately from visibility, which syncBlocks changes itself.
+  // A live update can load this mod before the layout adds its new blocks, or before it marks a
+  // shown block hidden in the file (the Commissions and Hub watchers). Track membership, and
+  // whether a block's visibility is off its preference: once syncBlocks has fixed it the signature
+  // changes once more and the next check finds nothing to do, so this never loops.
   const tree = layout();
-  const signature = JSON.stringify(blocks.map(([key, id, mod]) =>
-    [prefs[key] !== false, find(tree, id)?.content?.mod === mod]));
+  const signature = JSON.stringify(blocks.map(([key, id, mod]) => {
+    const block = find(tree, id), on = prefs[key] !== false;
+    return [on, block?.content?.mod === mod, block?.content?.mod === mod && Boolean(block.hidden) === on];
+  }));
   if (signature === owner.featureSignature) return;
   owner.featureSignature = signature;
   const request = owner.featureRequest = {};

@@ -66,6 +66,7 @@ test("the layout puts Commissions first in panel-body, with its headless watcher
   const watch = find(layout, "commissions-watch");
   assert.deepEqual(watch.content, { mod: "commissions", props: { headless: true } });
   assert.equal(watch.size.px, 0);
+  assert.equal(watch.hidden, true, "optional: the status row shows it once commissions is installed");
   assert.deepEqual(panelTools(body, null).main[0].id, "commissions");
 });
 
