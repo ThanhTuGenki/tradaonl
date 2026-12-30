@@ -53,6 +53,7 @@ test("project init records the repo and defaults", { skip }, () => {
   assert.equal(data.base_branch, "main");
   assert.equal(data.merge_method, "squash");
   assert.equal(data.auto_merge, false);
+  assert.equal(data.require_checks, true);
   assert.ok(!("github" in data));
 });
 
@@ -109,7 +110,7 @@ test("project set changes a key and validates it", { skip }, () => {
   const repo = mkRepo(base);
   hub(["project", "init"], { cwd: repo, home });
   assert.equal(hub(["project", "set", "merge_method", "rebase"], { cwd: repo, home }).code, 0);
-  assert.equal(hub(["project", "set", "auto_merge", "true"], { cwd: repo, home }).code, 0);
+  assert.equal(hub(["project", "set", "auto_merge", "true", "--from-board"], { cwd: repo, home }).code, 0);
   const { data } = parseFrontmatter(fs.readFileSync(projectFile("repo"), "utf8"));
   assert.equal(data.merge_method, "rebase");
   assert.equal(data.auto_merge, true);

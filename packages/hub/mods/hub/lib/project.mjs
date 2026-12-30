@@ -50,6 +50,7 @@ export function loadProject(name) {
     name,
     ...(data.github ? { github: String(data.github) } : {}),
     auto_merge: data.auto_merge === true,
+    require_checks: data.require_checks !== false,
     merge_method: MERGE_METHODS.includes(data.merge_method) ? data.merge_method : "squash",
     base_branch: data.base_branch ? String(data.base_branch) : "main",
     repos: data.repos.map(String),
@@ -112,21 +113,21 @@ export function initProject(cwd, name) {
         auto_merge = runGh(["api", "user", "--jq", ".login"]).stdout.trim() === github.split("/")[0];
       } catch { /* gh missing or logged out: keep the safe default */ }
     }
-    const p = { name: pname, ...(github ? { github } : {}), auto_merge, merge_method: "squash", base_branch, repos: [root] };
+    const p = { name: pname, ...(github ? { github } : {}), auto_merge, require_checks: true, merge_method: "squash", base_branch, repos: [root] };
     saveProject(p);
     return p;
   });
 }
 
-const SETTABLE = ["github", "base_branch", "auto_merge", "merge_method", "repos"];
+const SETTABLE = ["github", "base_branch", "auto_merge", "require_checks", "merge_method", "repos"];
 
 export function setProjectKey(name, key, value) {
   if (!SETTABLE.includes(key)) throw new HubRuleError(`cannot set "${key}" (use ${SETTABLE.join(", ")})`);
   return withLock(projectFile(name), () => {
     const p = loadProject(name);
-    if (key === "auto_merge") {
-      if (value !== "true" && value !== "false") throw new HubRuleError("auto_merge must be true or false");
-      p.auto_merge = value === "true";
+    if (key === "auto_merge" || key === "require_checks") {
+      if (value !== "true" && value !== "false") throw new HubRuleError(`${key} must be true or false`);
+      p[key] = value === "true";
     } else if (key === "merge_method") {
       if (!MERGE_METHODS.includes(value)) throw new HubRuleError(`merge_method must be one of ${MERGE_METHODS.join(", ")}`);
       p.merge_method = value;

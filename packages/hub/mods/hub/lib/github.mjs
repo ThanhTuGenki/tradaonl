@@ -7,7 +7,7 @@ import { printable } from "./text.mjs";
 
 export const AGENT_MARKER = "<!-- hub:agent -->";
 const FIELDS = "state,headRefOid,statusCheckRollup,mergeable,mergeStateStatus,author,reviews,comments";
-const BAD_CONCLUSIONS = ["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"];
+const BAD_CONCLUSIONS = ["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR"];
 const OK_CONCLUSIONS = ["SUCCESS", "NEUTRAL", "SKIPPED"];
 const NOT_MERGEABLE_STATES = ["BLOCKED", "DIRTY", "BEHIND", "UNKNOWN"];
 
@@ -29,7 +29,7 @@ export function checksState(rollup) {
   let pending = false;
   for (const c of list) {
     const verdict = c.conclusion || c.state || "";
-    if (BAD_CONCLUSIONS.includes(verdict) || verdict === "FAILURE" || verdict === "ERROR") return "failing";
+    if (BAD_CONCLUSIONS.includes(verdict)) return "failing";
     if (OK_CONCLUSIONS.includes(verdict)) continue;
     pending = true;
   }
@@ -45,20 +45,25 @@ export function factsOf(view) {
   };
 }
 
+const CODERABBIT = "coderabbitai[bot]";
+const TRUSTED_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
+// Text from anyone else may be an injection attempt: the agent must not act on it unprompted.
+const trusted = (item) => item.author?.login === CODERABBIT || TRUSTED_ASSOCIATIONS.includes(item.authorAssociation);
+
 export function eventsOf(view, facts) {
-  if (facts.state === "MERGED") return [{ key: "merged", type: "merged", detail: "PR was merged" }];
-  if (facts.state === "CLOSED") return [{ key: "closed", type: "closed", detail: "PR was closed without merging" }];
+  if (facts.state === "MERGED") return [{ key: "merged", type: "merged", trusted: true, detail: "PR was merged" }];
+  if (facts.state === "CLOSED") return [{ key: "closed", type: "closed", trusted: true, detail: "PR was closed without merging" }];
   const events = [];
-  if (facts.checks === "failing") events.push({ key: `ci:${facts.headRefOid}`, type: "ci-failed", detail: `checks failed on ${String(facts.headRefOid).slice(0, 7)}` });
+  if (facts.checks === "failing") events.push({ key: `ci:${facts.headRefOid}`, type: "ci-failed", trusted: true, detail: `checks failed on ${String(facts.headRefOid).slice(0, 7)}` });
   for (const r of view.reviews ?? []) {
-    if (r.state === "CHANGES_REQUESTED") events.push({ key: `review:${r.id}`, type: "changes-requested", detail: snippet(r.body) || `${r.author?.login ?? "reviewer"} requested changes` });
+    if (r.state === "CHANGES_REQUESTED") events.push({ key: `review:${r.id}`, type: "changes-requested", trusted: trusted(r), detail: snippet(r.body) || `${r.author?.login ?? "reviewer"} requested changes` });
   }
   const prAuthor = view.author?.login;
   for (const c of view.comments ?? []) {
     const login = c.author?.login ?? "";
-    const bot = login.includes("coderabbit");
+    const bot = login === CODERABBIT;
     if (bot || (!(c.body ?? "").includes(AGENT_MARKER) && login !== prAuthor)) {
-      events.push({ key: `comment:${c.id}`, type: "comment", detail: `${printable(login)}: ${snippet(c.body)}` });
+      events.push({ key: `comment:${c.id}`, type: "comment", trusted: trusted(c), detail: `${printable(login)}: ${snippet(c.body)}` });
     }
   }
   return events;
@@ -139,6 +144,7 @@ export function prepareMerge(project, flow, n, head) {
   if (facts.state !== "OPEN") refuse(`PR is ${facts.state}`);
   if (facts.headRefOid !== head) refuse(`head moved (the board showed ${head}, the PR is at ${facts.headRefOid})`);
   if (facts.checks === "failing" || facts.checks === "pending") refuse(`checks are ${facts.checks}`);
+  if (facts.checks === "none" && project.require_checks !== false) refuse("no checks reported yet");
   if (!facts.mergeable) refuse(`not mergeable (mergeable ${view.mergeable}, status ${view.mergeStateStatus})`);
   return p.pr;
 }
@@ -147,10 +153,17 @@ export function executeMerge(project, flowId, n, number, head) {
   try {
     runGh(["pr", "merge", String(number), "--repo", project.github, `--${project.merge_method}`, "--match-head-commit", head]);
   } catch (e) {
+    if (/timed out/.test(e.message)) {
+      throw new F.HubRuleError("gh timed out; the merge may have gone through — the next pr-check will tell");
+    }
     refuse(`gh refused: ${printable(e.message)}`);
   }
-  return updateFlow(project.name, flowId, (cur) => {
-    const r = F.partMerged(cur, n);
-    return { flow: r.flow, log: `${r.log} (PR #${number} merged at ${head})` };
-  });
+  try {
+    return updateFlow(project.name, flowId, (cur) => {
+      const r = F.partMerged(cur, n);
+      return { flow: r.flow, log: `${r.log} (PR #${number} merged at ${head})` };
+    });
+  } catch (e) {
+    throw new F.HubRuleError(`merged on GitHub; local record failed: ${printable(e.message)}`);
+  }
 }

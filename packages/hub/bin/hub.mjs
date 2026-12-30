@@ -91,9 +91,14 @@ async function confirmTty(summary) {
 }
 
 // Only the user acts: the board passes --from-board, a terminal asks for "yes".
-async function userGate(flags, question, refusal) {
+const needUser = (flags) => {
+  if (!flags["from-board"] && !process.stdin.isTTY) {
+    fail("only the user can do this: run it in a terminal and type yes, or press the button on the board");
+  }
+};
+async function userGate(flags, question, refusal, verb = "do this") {
   if (flags["from-board"]) return;
-  if (!process.stdin.isTTY) fail("only the user can approve: run this in a terminal and type yes, or press the button on the board");
+  if (!process.stdin.isTTY) fail(`only the user can ${verb}: run this in a terminal and type yes, or press the button on the board`);
   if (!(await confirmTty(question))) fail(refusal);
 }
 
@@ -103,7 +108,7 @@ async function approveCmd(pos, flags) {
   const id = resolveFlow(project.name, pos[0]);
   const f = loadFlow(project.name, id);
   const gate = flags.gate ?? (f.level === "large" && !f.approvals.spec ? "spec" : "plan");
-  await userGate(flags, `Approve the ${gate} of ${f.id} (${f.title})?`, "not approved");
+  await userGate(flags, `Approve the ${gate} of ${f.id} (${f.title})?`, "not approved", "approve");
   const via = flags["from-board"] ? "board" : "terminal";
   const r = updateFlow(project.name, id, (cur) => {
     const res = F.approve(cur, gate);
@@ -128,7 +133,7 @@ function itemCmd(sub, pos, flags) {
   }
 }
 
-function projectCmd(sub, pos, flags) {
+async function projectCmd(sub, pos, flags) {
   if (sub === "init") {
     const p = initProject(process.cwd(), flags.name);
     emit({ project: p }, `project ${p.name}: ${p.repos.join(", ")}${p.github ? ` (${p.github})` : ""}`);
@@ -137,6 +142,9 @@ function projectCmd(sub, pos, flags) {
     emit({ project: p }, Object.entries(p).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`).join("\n"));
   } else {
     need(pos, 2, "project set <key> <value>");
+    if (pos[0] === "auto_merge" || pos[0] === "require_checks") {
+      await userGate(flags, `Set ${pos[0]} to ${pos[1]}?`, "not changed");
+    }
     const p = setProjectKey(currentProject(flags).name, pos[0], pos[1]);
     emit({ project: p }, `set ${pos[0]}`);
   }
@@ -178,7 +186,7 @@ const HANDLERS = {
   async project(pos, flags) {
     const sub = pos[0];
     if (!SUBCOMMANDS.project.includes(sub)) fail(`usage: hub project ${SUBCOMMANDS.project.join("|")}`);
-    projectCmd(sub, pos.slice(1), flags);
+    await projectCmd(sub, pos.slice(1), flags);
   },
   async new(pos, flags) {
     need(pos, 1, 'new "<title>" --level medium|large [--notion URL]');
@@ -258,12 +266,16 @@ const HANDLERS = {
   async merge(pos, flags) {
     need(pos, 2, "merge <flow> <n> --head <oid> [--from-board]");
     if (!flags.head) fail("--head <oid> is required");
-    if (!flags["from-board"] && !process.stdin.isTTY) await userGate(flags, "", "");
+    needUser(flags);
     const project = currentProject(flags);
     const id = resolveFlow(project.name, pos[0]);
     const n = num(pos[1], "part number");
     const number = prepareMerge(project, loadFlow(project.name, id), n, flags.head);
-    await userGate(flags, `Merge PR #${number} of ${id} at ${flags.head}?`, "not merged: not confirmed");
+    if (!flags["from-board"]) {
+      await userGate(flags, `Merge PR #${number} of ${id} at ${flags.head}?`, "not merged: not confirmed");
+      // The prompt can wait a long time: check all four conditions again right before gh.
+      prepareMerge(project, loadFlow(project.name, id), n, flags.head);
+    }
     const r = executeMerge(project, id, n, number, flags.head);
     emit({ flow: r.flow, merged: { pr: number, head: flags.head } }, `${id}: merged PR #${number}`);
   },
