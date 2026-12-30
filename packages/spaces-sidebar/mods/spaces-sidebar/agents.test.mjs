@@ -637,7 +637,7 @@ test("rail shows one portrait per agent with its status ring", () => {
     } });
     return el;
   };
-  const portrait = (_t, a, size) => { drawn.push([a.address, size]); return { portrait: a.address }; };
+  const portrait = (_t, a, size) => { drawn.push([a.address, a.status, size]); return { portrait: a.address }; };
   const host = {
     ...rows, TaskReader, TaskView, portrait, h_flex: element, div: element,
     nameUnder: ({ more }) => more, STATUS_WORD: { blocked: "Needs you", working: "Working", done: "Done", idle: "Idle" },
@@ -653,10 +653,10 @@ test("rail shows one portrait per agent with its status ring", () => {
   ];
   u.groups = bySpace(list, []);
   u.labelOf = (a) => ({ label: `name of ${a.address}`, more: `name of ${a.address}` });
-  u.hidden = false;
+  u.hidden = false; u.all = []; u.byAddress = new Map(list.map((a) => [a.address, a])); u.listed = new Map(); u.now = 10_000;
   const cells = u.rail({}, "a");
   assert.equal(cells.length, 3); // one per agent of the space, none for another space's
-  assert.equal(JSON.stringify(drawn), JSON.stringify([["t1", 26], ["t2", 26], ["t3", 26]]));
+  assert.equal(JSON.stringify(drawn), JSON.stringify([["t1", "blocked", 26], ["t2", "working", 26], ["t3", "idle", 26]]));
   const inner = (c) => c.props.children[0]; const props = inner(cells[0]).props;
   assert.equal(JSON.stringify(props.children), JSON.stringify([{ portrait: "t1" }]));
   assert.equal(props.tooltip, "name of t1 · Needs you");
@@ -669,4 +669,44 @@ test("rail shows one portrait per agent with its status ring", () => {
   u.folded.add("a");
   assert.equal(u.rail({}, "a").map((c) => inner(c).props.id).join(), "rail-agent-t1");
   assert.equal(u.rail({}, "none").length, 0);
+});
+
+test("the rail folds two or more idle agents into one +N cell until the space's idle fold is opened", () => {
+  const element = () => {
+    const props = { children: [] };
+    const el = new Proxy({}, { get: (_, key) => key === "props" ? props : (...a) => {
+      if (key === "child") props.children.push(a[0]); else props[key] = a[0];
+      return el;
+    } });
+    return el;
+  };
+  const host = { ...rows, TaskReader, TaskView, portrait: (_t, a) => ({ portrait: a.address }), h_flex: element, div: element,
+    nameUnder: ({ more }) => more, STATUS_WORD: { blocked: "Needs you", working: "Working", done: "Done", idle: "Idle" },
+    alias: { label: (x) => x }, run() {}, readDetails: () => null };
+  const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
+  const u = new UnderSpaces();
+  const list = [agent("w", "a", { status: "working" }), agent("p", "a", { status: "idle", pinned: true }),
+    agent("i1", "a", { status: "idle" }), agent("i2", "a", { status: "idle" }), agent("i3", "a", { status: "idle" }),
+    agent("one", "b", { status: "idle" })];
+  u.groups = bySpace(list, []);
+  u.labelOf = (a) => ({ label: a.address, more: a.address });
+  Object.assign(u, { hidden: false, all: [], byAddress: new Map(list.map((a) => [a.address, a])), listed: new Map(), now: 10_000 });
+  const id = (c) => c.props.children[0].props.id;
+  // Closed: the working and the pinned one, then "+3 idle".
+  let cells = u.rail({}, "a");
+  assert.equal(cells.map(id).join(), "rail-agent-p,rail-agent-w,rail-idle-a");
+  const more = cells[2].props.children[0].props;
+  assert.equal(more.tooltip, "3 idle");
+  assert.equal(more.text_size, 10);
+  assert.equal(more.children[0], "+3");
+  // A click opens the space's idle fold (the list's own), and the three show as portraits.
+  more.on_click({}, { notify() {} });
+  assert.ok(u.idle.isOpen("a"));
+  assert.equal(u.rail({}, "a").map(id).join(), "rail-agent-p,rail-agent-w,rail-agent-i1,rail-agent-i2,rail-agent-i3");
+  // One idle agent is no fold.
+  assert.equal(u.rail({}, "b").map(id).join(), "rail-agent-one");
+  // An idle lead whose helper needs you is never folded.
+  u.idle.toggle("a");
+  u.all = [live("h", "i1", "blocked")]; u.groups = bySpace(list, u.all);
+  assert.ok(u.rail({}, "a").map(id).includes("rail-agent-i1"));
 });

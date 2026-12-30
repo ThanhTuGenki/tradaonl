@@ -203,23 +203,33 @@ export class UnderSpaces {
   // The rail's portraits of space `id`: one 26 px portrait per agent in a cell of the rail's 32 px (its
   // status dot and arc stay inside it), the status as its ring. A click focuses the agent; the tooltip
   // says its name (aliased while names are hidden) and its status. A space folded in the list keeps
-  // the agents that need you or are done: a warning survives folding. No name is drawn.
+  // the agents that need you or are done: a warning survives folding. No name is drawn. Two or more
+  // idle agents (idle.js, as rows() folds them) are one "+N" cell while the space's idle fold is
+  // closed; a click on it opens the same fold, and the portraits follow.
   rail(t, id) {
     const folded = this.folded.has(id);
-    return (this.groups?.get(id) ?? [])
-      .filter((a) => !folded || a.status === "blocked" || a.status === "done")
-      .map((a) => {
-        const { label, more } = this.labelOf(a);
-        const name = nameUnder({ label, more }, a) || a.program?.name || "Agent";
-        const shown = this.hidden ? alias.label(name, a.program?.name) : name;
-        // Wrapped as the rail's other cells are (`railCell()` in main.js), so it centers in the rail.
-        return h_flex().flex_none().justify_center().child(
-          h_flex().id(`rail-agent-${a.address}`).flex_none().w(32).h(30).items_center().justify_center()
-            .rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
-            .tooltip(`${shown} · ${STATUS_WORD[a.status] ?? STATUS_WORD.idle}`)
-            .on_click(() => run("pane.focus", { pane: a.pane }))
-            .child(portrait(t, a, 26)));
-      });
+    const list = (this.groups?.get(id) ?? []).filter((a) => !folded || a.status === "blocked" || a.status === "done");
+    const waits = (a) => treeHere(this.all, a, this.byAddress).some((s) => kidStatus(s.t, this.listed) === "blocked");
+    const { live, idle } = splitIdle(list, this.now ?? Date.now(), waits);
+    const open = this.idle.isOpen(id);
+    const cell = (inner) => h_flex().flex_none().justify_center().child(inner);
+    const shown = (open ? [...live, ...idle] : live).map((a) => {
+      const { label, more } = this.labelOf(a);
+      const name = nameUnder({ label, more }, a) || a.program?.name || "Agent";
+      const said = this.hidden ? alias.label(name, a.program?.name) : name;
+      // Wrapped as the rail's other cells are (`railCell()` in main.js), so it centers in the rail.
+      return cell(h_flex().id(`rail-agent-${a.address}`).flex_none().w(32).h(32).items_center().justify_center()
+        .rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+        .tooltip(`${said} · ${STATUS_WORD[a.status] ?? STATUS_WORD.idle}`)
+        .on_click(() => run("pane.focus", { pane: a.pane }))
+        .child(portrait(t, a, 26)));
+    });
+    if (open || !idle.length) return shown;
+    return [...shown, cell(h_flex().id(`rail-idle-${id}`).flex_none().w(32).h(22).items_center().justify_center()
+      .rounded(6).cursor_pointer().text_size(10).text_color(t.dim).hover((s) => s.bg(t.hover))
+      .tooltip(`${idle.length} idle`)
+      .on_click((_e, cx) => { this.idle.toggle(id); cx?.notify?.(); })
+      .child(`+${idle.length}`))];
   }
 
   // "☾ 3 idle · oldest 9d", 22 px as a helper row, 11 px `t.dim`, with the fold's chevron.
