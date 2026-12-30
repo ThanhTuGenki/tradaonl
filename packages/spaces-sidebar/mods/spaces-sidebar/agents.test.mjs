@@ -343,3 +343,43 @@ test("the rail ends with the expand row only while the agents are under their sp
   width = 268;
   assert.equal(rows(), 0);
 });
+
+test("hidden names alias the agent name; the details and the handoff go to the row as they are", () => {
+  const seen = [];
+  const details = new Map([["t1", { model: "Opus 5.5", effort: "high", context: 62 }]]);
+  const host = {
+    ...rows, TaskReader, TaskView,
+    nameUnder: ({ more }) => more,
+    agentRow: (_t, a, o) => { seen.push(o); return `row ${a.address}`; },
+    alias: { label: (text) => `alias of ${text}`, machine: (m) => `machine ${m}` },
+    readDetails: (terminal) => details.get(terminal) ?? null,
+    openAgentMenu: () => {},
+  };
+  const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
+  const u = new UnderSpaces();
+  u.labelOf = () => ({ label: "fix login", more: "fix login" });
+  u.width = 268;
+  u.now = 5_000;
+  u.all = [live("t9", "t1", "working")];
+  u.listed = new Map();
+  const a = agent("t1", "a", { status: "working", since: 1_000, program: { name: "Claude Code" } });
+  for (const hidden of [false, true]) {
+    u.hidden = hidden;
+    u.row({}, a, 30, [], { folded: false, forced: false });
+  }
+  assert.equal(seen[0].name, "fix login");
+  assert.equal(seen[1].name, "alias of fix login");
+  assert.equal(seen[1].tip, "alias of fix login");
+  assert.deepEqual({ ...seen[1].details }, { model: "Opus 5.5", effort: "high", context: 62 });
+  assert.equal(seen[1].all, u.all);
+  assert.equal(seen[1].mod, "spaces-sidebar");
+  // An agent with no details (Codex, remote) gets none: its row stays one line.
+  u.row({}, agent("t2", "a", { program: { name: "Codex" } }), 30, [], { folded: false, forced: false });
+  assert.equal(seen[2].details, null);
+});
+
+test("the row's mana tone is agent-details.js's context tone", () => {
+  const { manaTone } = functionsFrom(source("./agent-row.js"), {}, ["manaTone"]);
+  const { contextTone } = functionsFrom(source("./agent-details.js"), {}, ["contextTone"]);
+  for (let pct = 0; pct <= 100; pct++) assert.equal(manaTone(pct), contextTone(pct), `at ${pct}%`);
+});

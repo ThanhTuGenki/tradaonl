@@ -206,7 +206,8 @@ The list of Quick Actions uses this frame, field, row colors and footer. The hei
 | Space and agent rows | 30 px, `rounded(7)`, 13 px (core). An agent row of two lines (name and state) is 40 px |
 | Machine header | 26 px, 11 px `t.dim` (core) |
 | A row or a block that lights under the pointer | `rounded(7)`. On the rail: 26 px, `rounded(6)` (core) |
-| State of an agent | The mark of `status()` in `agent-row.js`, everywhere in the sidebar |
+| State of an agent | The mark of `status()` in `agent-row.js`, everywhere in the sidebar. On a two-line agent row, the ring of `portrait()` there takes its place, with the state in words as its label and tooltip |
+| Helper rows under an agent | 22 px, the tree lines in `t.accent` + `33` |
 
 ## Controls
 

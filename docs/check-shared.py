@@ -39,7 +39,7 @@ COPIES = {
                     "back-and-forward", "quick-actions", "project-search"},
     # The agent rows, their menu, unread marks and instant pins: drawn by the agents list, and by the
     # spaces sidebar under each space while the layout's Agents option is "spaces".
-    **{name: {"mark-agents-unread", "spaces-sidebar"} for name in ("agent-row.js", "agent-menu.js", "agent-pins.js", "unread.js", "read.svg", "unread.svg", "tasks.js", "task-data.js", "task-processes.mjs")},
+    **{name: {"mark-agents-unread", "spaces-sidebar"} for name in ("agent-row.js", "agent-menu.js", "agent-pins.js", "unread.js", "read.svg", "unread.svg", "forward.svg", "tasks.js", "task-data.js", "task-processes.mjs")},
 }
 
 

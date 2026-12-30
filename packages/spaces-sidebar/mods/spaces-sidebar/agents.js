@@ -21,7 +21,7 @@ import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
 import { hidden as namesHidden } from "./names.js";
 import { TaskReader, TaskView } from "./tasks.js";
-import { startDetails } from "./agent-details.js";
+import { startDetails, readDetails } from "./agent-details.js";
 
 const MOD = "spaces-sidebar";
 const FOLDED = "agents.folded";
@@ -205,13 +205,20 @@ export class UnderSpaces {
     const hidden = this.hidden;
     const shownMore = hidden && more ? alias.label(more, a.program?.name) : more;
     const shownMachine = hidden && machine ? alias.machine(machine) : machine;
+    // Model, effort and context (agent-details.js): with them the row has two lines, and keeps its
+    // time on the second one even when the short warning would drop it.
+    const details = readDetails(a.address);
+    const since = typeof a.since === "number" ? Math.min(a.since, this.now) : 0;
     return agentRow(t, a, {
       unified: true,
       compactMark,
       name: hidden ? alias.label(name, a.program?.name) : name,
       machine: shownMachine,
       tip: [shownMore, shownMachine].filter(Boolean).join(" · "),
-      when: !compactMark && typeof a.since === "number" ? Math.min(a.since, this.now) : 0,
+      when: details || !compactMark ? since : 0,
+      details,
+      all: this.all,
+      mod: MOD,
       now: this.now,
       hovered: this.hovered === a.address,
       setHovered: (h) => { this.hovered = h; },

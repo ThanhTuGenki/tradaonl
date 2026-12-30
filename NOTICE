@@ -29,5 +29,11 @@ license texts are kept unchanged in LICENSES/.
    Files: packages/architect/
    Changes in tradaonl: self-update turned off; repository links point here.
 
+4. Lucide (icons)
+   Copyright (c) 2026 Lucide Icons and Contributors
+   ISC License (LICENSES/ISC-lucide.txt)
+   Files: forward.svg in packages/spaces-sidebar/ and packages/mark-agents-unread/
+   (Lucide's "forward" icon, the handoff badge of an agent row).
+
 Herdr (https://herdr.dev) is licensed under the Apache License, Version 2.0;
 files derived from it are listed in LICENSES/NOTICE-herdr-powertools.txt.
