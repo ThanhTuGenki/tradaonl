@@ -34,6 +34,7 @@ license texts are kept unchanged in LICENSES/.
    ISC License (LICENSES/ISC-lucide.txt)
    Files: forward.svg in packages/spaces-sidebar/ and packages/mark-agents-unread/
    (Lucide's "forward" icon, the handoff badge of an agent row).
+   Changes in tradaonl: formatting only (class attributes dropped).
 
 Herdr (https://herdr.dev) is licensed under the Apache License, Version 2.0;
 files derived from it are listed in LICENSES/NOTICE-herdr-powertools.txt.

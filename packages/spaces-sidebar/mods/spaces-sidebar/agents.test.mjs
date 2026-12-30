@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 const source = (name) => new URL(name, import.meta.url);
-const rows = functionsFrom(source("./agent-row.js"), {}, ["tree", "kidStatus", "RANK"]);
+const rows = functionsFrom(source("./agent-row.js"), {}, ["tree", "kidStatus", "RANK", "twoLined", "TWO_LINE"]);
 // Task lists (tasks.js) are tested in mark-agents-unread; here a stand-in says what each agent has.
 const taskLists = new Map();
 const started = [];
 class TaskReader { get(address) { return taskLists.get(address) ?? null; } start(_cx, wanted) { started.push(wanted); } observe() { return true; } }
 class TaskView {
-  rows(_t, a, tasks, { indent }) { return tasks ? [`tasks of ${a.address} at ${indent}`] : []; }
+  rows(_t, a, tasks, { indent, icon, gap }) { return tasks ? [`tasks of ${a.address} at ${indent}${icon ? ` icon ${icon} gap ${gap}` : ""}`] : []; }
   chip(_t, a, tasks) { return tasks ? `chip of ${a.address}` : null; }
 }
 const detailsStarted = [];
@@ -271,6 +271,7 @@ test("each agent's tasks go between its row and its helpers, a kept helper's und
     ...rows, TaskReader, TaskView,
     helpersOf: () => ({ folded: false, forced: false }),
     subRow: (_t, s, o) => `helper ${s.t.address}${o.chip ? ` with ${o.chip}` : ""}`,
+    readDetails: () => null,
   };
   const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
   const u = new UnderSpaces();
@@ -378,8 +379,59 @@ test("hidden names alias the agent name; the details and the handoff go to the r
   assert.equal(seen[2].details, null);
 });
 
-test("the row's mana tone is agent-details.js's context tone", () => {
+test("the row's mana tone and second line say what agent-details.js's contextTone() and detailLine() say", () => {
   const { manaTone } = functionsFrom(source("./agent-row.js"), {}, ["manaTone"]);
-  const { contextTone } = functionsFrom(source("./agent-details.js"), {}, ["contextTone"]);
+  const { contextTone, detailLine } = functionsFrom(source("./agent-details.js"), {}, ["contextTone", "detailLine"]);
   for (let pct = 0; pct <= 100; pct++) assert.equal(manaTone(pct), contextTone(pct), `at ${pct}%`);
+  // The model and effort text of line 2 (agent-row.js can't import detailLine()).
+  const make = () => (arg) => {
+    const node = { arg, kids: [] };
+    const el = new Proxy({}, { get: (_, key) => (key === "node" ? node : (a, b) => {
+      if (key === "when") { if (a) b(el); return el; }
+      if (key === "child" && a != null) node.kids.push(a?.node ?? a);
+      return el;
+    }) });
+    return el;
+  };
+  const { agentRow } = functionsFrom(source("./agent-row.js"), { div: make(), h_flex: make(), v_flex: make(), svg: make(), image: make(), C: { control: make() } }, ["agentRow"]);
+  const strings = (n, out = []) => { for (const k of n.kids) typeof k === "string" ? out.push(k) : strings(k, out); return out; };
+  for (const d of [{ model: "Opus 5.5", effort: "high", context: 3 }, { model: "Sonnet 5.5", effort: null, context: 50 }, { model: null, effort: "low", context: null }, { model: "", effort: "max", context: 99 }]) {
+    const row = agentRow({}, { address: "t1", status: "working", program: {} }, { name: "x", now: 1, details: d }).node;
+    assert.ok(strings(row).includes(detailLine(d)), `"${detailLine(d)}" in ${JSON.stringify(strings(row))}`);
+  }
+});
+
+test("under a two-line row, tasks line up with the name and the helpers' tree starts under the portrait", () => {
+  const details = new Map([["t1", { model: "Opus 5.5", effort: "high", context: 62 }]]);
+  const host = {
+    ...rows, TaskReader, TaskView,
+    helpersOf: () => ({ folded: false, forced: false }),
+    subRow: (_t, s, o) => `helper ${s.t.address} at ${o.pl}`,
+    readDetails: (terminal) => details.get(terminal) ?? null,
+  };
+  const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
+  const u = new UnderSpaces();
+  u.row = (_t, a) => `row ${a.address}`;
+  const list = [agent("t1", "a"), agent("t2", "a"), agent("t4", "a")];
+  u.all = [live("t2", "t1", "working"), live("t3", "t1", "working")];
+  u.groups = bySpace(list, u.all);
+  u.byAddress = new Map(list.map((a) => [a.address, a]));
+  u.listed = new Map();
+  u.width = 268;
+  u.now = 5_000;
+  taskLists.clear();
+  for (const t of ["t1", "t2", "t4"]) taskLists.set(t, [{ text: "Build", status: "active" }]);
+  assert.deepEqual([...u.rows({}, "a", 30)], [
+    "row t1",
+    // tasks.js puts the current task at indent + icon + gap: 30 + 30 + 9 = 69, where twoLines() starts the name.
+    "tasks of t1 at 30 icon 30 gap 9",
+    // The tree's trunk at the portrait's middle, 30 + 15; a kept helper's tasks 13 px a tree line in.
+    "helper t2 at 45",
+    "tasks of t2 at 58",
+    "helper t3 at 45",
+    // A row without details keeps the one-line places.
+    "row t4",
+    "tasks of t4 at 30",
+  ]);
+  taskLists.clear();
 });

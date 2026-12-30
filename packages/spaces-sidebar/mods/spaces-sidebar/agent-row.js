@@ -173,14 +173,29 @@ export function handoffOf(all, a) {
   return k ? k.program.name : null;
 }
 
+// What a two-line row's second line says: "Opus 5.5 · high" (as agent-details.js's detailLine()) and
+// the context % (0-100), each null when absent.
+const detailsOf = (d) => !d || typeof d !== "object" ? { said: "", pct: null } : {
+  said: [d.model, d.effort].filter((p) => typeof p === "string" && p).join(" · "),
+  pct: typeof d.context === "number" && Number.isFinite(d.context) ? Math.max(0, Math.min(100, Math.round(d.context))) : null,
+};
+
+// Whether agentRow() draws two lines for these details and this time (`when`, 0: unknown): the
+// caller lines up what goes under the row with it (TWO_LINE, the portrait's room).
+export function twoLined(details, when) {
+  if (!details || typeof details !== "object") return false;
+  const { said, pct } = detailsOf(details);
+  return Boolean(said) || pct !== null || Boolean(when);
+}
+// A two-line row's portrait and the space after it; a one-line row has 15 and 7 (the icon).
+export const TWO_LINE = { icon: 30, gap: 9 };
+
 // The second line's parts, each left out when its data is absent: "Opus 5.5 · high", the mana bar,
 // "62%", the time. Null when nothing is left.
 function secondLine(t, d, when, now) {
-  if (!d || typeof d !== "object") return null;
-  const said = [d.model, d.effort].filter((p) => typeof p === "string" && p).join(" · ");
-  const pct = typeof d.context === "number" && Number.isFinite(d.context) ? Math.max(0, Math.min(100, Math.round(d.context))) : null;
+  if (!twoLined(d, when)) return null;
+  const { said, pct } = detailsOf(d);
   const time = when ? duration(now - when) : null;
-  if (!said && pct === null && !time) return null;
   const tone = pct === null ? null : t[TONE[manaTone(pct)]];
   return h_flex().min_w(0).gap(6).items_center().text_size(10.5).text_color(t.dim)
     .when(Boolean(said), (el) => el.child(div().min_w(0).truncate().child(said)))
@@ -368,13 +383,13 @@ function twoLines(t, a, o, line2, handoff, mod) {
       cx.stop_propagation();
       toggleUnread(a.address);
     }))
-    .child(portrait(t, a, 30));
+    .child(portrait(t, a, TWO_LINE.icon));
   return h_flex()
     .id(`ag-${a.address}`)
     .h(40)
     .pl(pl)
     .pr(8)
-    .gap(9)
+    .gap(TWO_LINE.gap)
     .rounded(7)
     .flex_none()
     .items_center()

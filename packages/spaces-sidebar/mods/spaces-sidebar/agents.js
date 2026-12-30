@@ -14,8 +14,8 @@
 // tasks while the agents are here; this view reads them instead (`start()`), unless the Agent tasks
 // switch is off.
 
-import { panes, spaces, focused, layoutOptions, machines, exec, appHome, window, agents } from "herdr";
-import { labelsOf, nameUnder, helperChoices, helpersOf, kidStatus, agentRow, subRow, RANK } from "./agent-row.js";
+import { panes, spaces, focused, layoutOptions, machines, exec, appHome, window, agents, shared, setShared } from "herdr";
+import { labelsOf, nameUnder, helperChoices, helpersOf, kidStatus, agentRow, subRow, RANK, twoLined, TWO_LINE } from "./agent-row.js";
 import { openAgentMenu } from "./agent-menu.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
@@ -119,7 +119,7 @@ export class UnderSpaces {
   start(cx) {
     this.tasks.start(cx, under);
     // Model, effort and context of the Claude agents (agent-details.js): one python3 run for all of them.
-    startDetails(cx, () => ({ exec, appHome, window, agents }));
+    startDetails(cx, () => ({ exec, appHome, window, agents, shared, setShared }));
   }
 
   // Once per render, before the rows.
@@ -179,24 +179,35 @@ export class UnderSpaces {
     return (this.groups?.get(id) ?? []).flatMap((a) => {
       const subs = treeHere(this.all, a, this.byAddress);
       const helpers = helpersOf(a, subs, this.listed, this.choices);
-      const r = this.row(t, a, pl, subs, helpers);
+      // Model, effort and context (agent-details.js): with them the row has two lines and a 30 px
+      // portrait, and what goes under it lines up with that (twoLined()).
+      const details = readDetails(a.address);
+      const two = twoLined(details, this.sinceOf(a));
+      const r = this.row(t, a, pl, subs, helpers, details);
       // Its tasks between the row and its helpers, lined up with its icon (tasks.js).
-      const tasks = this.taskView.rows(t, a, this.tasks.get(a.address), { indent: pl, hidden: this.hidden });
+      const tasks = this.taskView.rows(t, a, this.tasks.get(a.address), { indent: pl, hidden: this.hidden, ...(two ? TWO_LINE : {}) });
       if (helpers.folded) return [r, ...tasks];
+      // The helpers' tree starts under the icon: the middle of the portrait on a two-line row.
+      const subPl = two ? pl + TWO_LINE.icon / 2 : pl + 4;
       return [r, ...tasks, ...subs.flatMap((s) => {
         // A kept helper's tasks under it, lined up with its icon (13 px a tree line).
         const agent = this.byAddress.get(s.t.address);
         const own = agent ? this.tasks.get(s.t.address) : null;
         return [subRow(t, s, {
-          unified: true, listed: this.listed, shown: this.shown, hidden: this.hidden, pl: pl + 4,
+          unified: true, listed: this.listed, shown: this.shown, hidden: this.hidden, pl: subPl,
           compact: this.width - pl - 13 * s.lines.length < 205,
           chip: agent ? this.taskView.chip(t, agent, own) : null,
-        }), ...(agent ? this.taskView.rows(t, agent, own, { indent: pl + 4 + 13 * s.lines.length, hidden: this.hidden }) : [])];
+        }), ...(agent ? this.taskView.rows(t, agent, own, { indent: subPl + 13 * s.lines.length, hidden: this.hidden }) : [])];
       })];
     });
   }
 
-  row(t, a, pl, subs, helpers) {
+  sinceOf(a) {
+    return typeof a.since === "number" ? Math.min(a.since, this.now) : 0;
+  }
+
+  // `details`: readDetails(a.address), read by rows().
+  row(t, a, pl, subs, helpers, details = readDetails(a.address)) {
     const { label, more } = this.labelOf(a);
     const name = nameUnder({ label, more }, a) || a.program?.name || "Agent";
     // Use the short warning and drop the age before squeezing out the name.
@@ -205,10 +216,9 @@ export class UnderSpaces {
     const hidden = this.hidden;
     const shownMore = hidden && more ? alias.label(more, a.program?.name) : more;
     const shownMachine = hidden && machine ? alias.machine(machine) : machine;
-    // Model, effort and context (agent-details.js): with them the row has two lines, and keeps its
-    // time on the second one even when the short warning would drop it.
-    const details = readDetails(a.address);
-    const since = typeof a.since === "number" ? Math.min(a.since, this.now) : 0;
+    // With details the row keeps its time, on the second line, even when the short warning would
+    // drop it.
+    const since = this.sinceOf(a);
     return agentRow(t, a, {
       unified: true,
       compactMark,

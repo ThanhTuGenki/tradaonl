@@ -219,3 +219,23 @@ test("a helper row is 22 px with its tree line in the accent", () => {
   assert.equal(row.props.h, 22);
   assert.ok(walk(row).some((n) => n.props?.border_color === theme.accent + "33"));
 });
+
+test("task rows line up with a one-line row's icon and a two-line row's portrait", async () => {
+  const data = await import("./task-data.js");
+  const { TaskView } = functionsFrom(new URL("./tasks.js", import.meta.url), { ...drawn(), ...data }, ["TaskView"]);
+  const { TWO_LINE, twoLined } = functionsFrom(source, {}, ["TWO_LINE", "twoLined"]);
+  assert.equal(twoLined({ model: "Opus" }, 0), true);
+  assert.equal(twoLined({ model: null, effort: null, context: null }, 0), false);
+  assert.equal(twoLined({ model: null, effort: null, context: null }, 5), true);
+  assert.equal(twoLined(null, 5), false);
+  const view = new TaskView();
+  const tasks = [{ text: "Build", status: "active" }];
+  const now = (more) => view.rows(theme, { address: "t1", status: "working" }, tasks, { indent: 8, ...more })[0].node;
+  // Folded, the current task: where the name starts (icon 15 + gap 7; portrait 30 + gap 9).
+  assert.equal(now({}).props.pl, 8 + 15 + 7);
+  assert.equal(now(TWO_LINE).props.pl, 8 + 30 + 9);
+  // Open, the list's line under the middle of the icon or the portrait.
+  view.open.t1 = true;
+  assert.equal(now({}).props.ml, 8 + 7);
+  assert.equal(now(TWO_LINE).props.ml, 8 + 15);
+});

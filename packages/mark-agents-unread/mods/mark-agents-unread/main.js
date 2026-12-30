@@ -17,13 +17,15 @@ import AgentMenu, { openAgentMenu } from "./agent-menu.js";
 import { byAttention, nextAttention, agentAction } from "./attention.js";
 import { KEY as UNREAD, marks, toggle } from "./unread.js";
 import { settleUnread } from "./unread-state.mjs";
-import { RANK, kidStatus, tree, icon, status, labelsOf, nameUnder, helperChoices, saveHelperChoices, helpersOf, agentRow, subRow } from "./agent-row.js";
+import { RANK, kidStatus, tree, icon, status, labelsOf, nameUnder, helperChoices, saveHelperChoices, helpersOf, agentRow, subRow, twoLined, TWO_LINE } from "./agent-row.js";
 import * as C from "./controls.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
 import { TaskReader, TaskView } from "./tasks.js";
 
 const MOD = "mark-agents-unread";
+// What spaces-sidebar's agent-details.js publishes: { [address]: { model, effort, context } }.
+const DETAILS = "agent-details";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -354,26 +356,35 @@ export default class Agents extends View {
     // choose, the layout's Helpers option decides; a helper that needs you always shows (as sheet-side).
     const choices = helperChoices();
 
+    // Model, effort and context of the Claude agents, which spaces-sidebar's collector publishes
+    // (agent-details.js): with them a row has two lines (agent-row.js). Without that mod, one line.
+    const sharedDetails = shared(DETAILS);
+    const detailsOf = (a) => (sharedDetails && typeof sharedDetails === "object" ? sharedDetails[a.address] ?? null : null);
+
     const withKids = (a, i) => {
       const subs = collapsed ? [] : tree(all, a.address);
       const helpers = helpersOf(a, subs, this.listed, choices);
-      const r = row(a, i, subs, helpers);
-      // Its tasks between the row and its helpers (tasks.js).
-      const tasks = collapsed ? [] : this.taskView.rows(t, a, this.tasks.get(a.address), { indent: 8, hidden });
+      const details = collapsed ? null : detailsOf(a);
+      const two = twoLined(details, this.since(a));
+      const r = row(a, i, subs, helpers, details);
+      // Its tasks between the row and its helpers (tasks.js), lined up with its icon or portrait.
+      const tasks = collapsed ? [] : this.taskView.rows(t, a, this.tasks.get(a.address), { indent: 8, hidden, ...(two ? TWO_LINE : {}) });
       if (helpers.folded) return [r, ...tasks];
+      // The helpers' tree starts under the middle of the portrait on a two-line row.
+      const subPl = two ? 8 + TWO_LINE.icon / 2 : 28;
       return [r, ...tasks, ...subs.flatMap((s) => {
-        // A kept helper's tasks under it, lined up with its icon (28 px in, 13 px a tree line).
+        // A kept helper's tasks under it, lined up with its icon (13 px a tree line).
         const agent = this.byAddress.get(s.t.address);
-        const own = agent ? this.taskView.rows(t, agent, this.tasks.get(s.t.address), { indent: 28 + 13 * s.lines.length, hidden }) : [];
+        const own = agent ? this.taskView.rows(t, agent, this.tasks.get(s.t.address), { indent: subPl + 13 * s.lines.length, hidden }) : [];
         const chip = agent ? this.taskView.chip(t, agent, this.tasks.get(s.t.address)) : null;
-        return [subRow(t, s, { listed: this.listed, shown, hidden, chip, compact: byPriority }), ...own];
+        return [subRow(t, s, { listed: this.listed, shown, hidden, chip, compact: byPriority, pl: subPl }), ...own];
       })];
     };
 
     // Read the pane snapshot once: every host read copies the whole list into JS.
     const labelOf = labelsOf(list, panes(), spaces());
 
-    const row = (a, i, subs = [], helpers = { folded: false, forced: false }) => {
+    const row = (a, i, subs = [], helpers = { folded: false, forced: false }, details = null) => {
       const { label, more } = labelOf(a);
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
@@ -422,6 +433,9 @@ export default class Agents extends View {
         listed: this.listed,
         chip: this.taskView.chip(t, a, this.tasks.get(a.address)),
         compactMark: byPriority && !a.pinned,
+        details,
+        all,
+        mod: MOD,
       });
     };
 

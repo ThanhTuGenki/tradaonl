@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { use, readDetails, detailLine, contextTone, AgentDetails, parseDetails, INTERVAL } from "./agent-details.js";
+import { use, readDetails, detailLine, contextTone, AgentDetails, parseDetails, INTERVAL, startDetails, SHARED } from "./agent-details.js";
 
 test("readDetails of a terminal nobody read is null", () => {
   assert.equal(readDetails("nope"), null);
@@ -95,5 +95,34 @@ test("readDetails reads what the collector in use holds", async () => {
   await d.refresh(cx, [claude("t1")], true);
   assert.deepEqual(readDetails("t1"), { model: "Opus", effort: "high", context: 3 });
   assert.equal(readDetails("t2"), null);
+  use(null);
+});
+
+test("the answer goes to shared agent-details for the agents list, three fields only, written only when it changed", async () => {
+  let answer = { t1: { model: "Opus", effort: "high", context: 3, prompt: "SECRET" } };
+  const run = async () => ({ code: 0, stdout: JSON.stringify(answer) });
+  const state = {}, writes = [];
+  const setShared = (k, v) => { writes.push([k, v]); state[k] = v; };
+  let timer = null;
+  const host = () => ({ exec: run, appHome: () => "/app", window: () => ({ visible: true, platform: "macos" }), agents: () => [claude("t1")], shared: (k) => state[k], setShared });
+  const jobs = [];
+  const d = startDetails({ spawn: (fn) => jobs.push(fn({ sleep: async () => {}, notify() {} })), timer: { every: (_ms, fn) => { timer = fn; } } }, host);
+  await Promise.all(jobs);
+  assert.deepEqual(writes, [[SHARED, { t1: { model: "Opus", effort: "high", context: 3 } }]]);
+  // The same answer again: nothing written.
+  await d.refresh(null, [claude("t1")], true);
+  assert.equal(writes.length, 1);
+  // Another copy wrote the same already: nothing written either.
+  answer = { t1: { model: "Opus", effort: "high", context: 9 } };
+  state[SHARED] = { t1: { model: "Opus", effort: "high", context: 9 } };
+  await d.refresh(null, [claude("t1")], true);
+  assert.equal(writes.length, 1);
+  // A change is written; no Claude agent left, an empty object.
+  answer = { t1: { model: "Opus", effort: "high", context: 12 } };
+  await d.refresh(null, [claude("t1")], true);
+  assert.deepEqual(writes.at(-1), [SHARED, { t1: { model: "Opus", effort: "high", context: 12 } }]);
+  await d.refresh(null, [codex("t2")], true);
+  assert.deepEqual(writes.at(-1), [SHARED, {}]);
+  assert.equal(typeof timer, "function");
   use(null);
 });

@@ -393,8 +393,10 @@ export class TaskView {
   }
 
   // The rows under the agent's row. `indent`: where the row's icon starts; `hidden`: hide names
-  // is on, and a task's words could tell what the work is.
-  rows(t, a, tasks, { indent = 8, hidden = false } = {}) {
+  // is on, and a task's words could tell what the work is. `icon`, `gap`: the row's icon and the
+  // space after it, 15 and 7 on a one-line row, 30 and 9 on a two-line one (agent-row.js
+  // TWO_LINE): the current task lines up with the name, the open list's line with the icon's middle.
+  rows(t, a, tasks, { indent = 8, hidden = false, icon = 15, gap = 7 } = {}) {
     if (!tasks?.length) return [];
     const say = (x) => (hidden ? `Task ${tasks.indexOf(x) + 1}` : x.text);
     if (!this.isOpen(a, tasks)) {
@@ -404,7 +406,7 @@ export class TaskView {
         .id(`tasks-now-${a.address}`)
         .h(20)
         .mt(-3)
-        .pl(indent + 22)
+        .pl(indent + icon + gap)
         .pr(8)
         .gap(6)
         .flex_none()
@@ -453,7 +455,7 @@ export class TaskView {
     const folded = earlier(tasks.slice(0, view.earlier));
     return [v_flex()
       .id(`tasks-${a.address}`)
-      .ml(indent + 7)
+      .ml(indent + Math.floor(icon / 2))
       .mb(4)
       .pl(8)
       .flex_none()
