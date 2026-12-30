@@ -6,7 +6,7 @@
 export const STEP_LABELS = ["Spec", "Plan", "Code", "Review", "PR", "Merge"];
 const PHASE_LABELS = { spec: "Spec", plan: "Plan", build: "Code", review: "Review", pr: "PR", done: "Done" };
 const PHASE_ORDER = ["spec", "plan", "build", "review", "pr", "done"];
-const LAUNCH_TYPES = ["ci-failed", "changes-requested", "comment", "merged"];
+const LAUNCH_TYPES = ["ci-failed", "changes-requested", "review-comment", "comment", "merged"];
 
 const SECTION_TITLES = { needs: "NEEDS YOU", running: "RUNNING", items: "QUICK ITEMS" };
 
@@ -36,29 +36,34 @@ function waitingGate(f) {
   return String(f.waiting_for ?? "").startsWith(`Approve the ${gate}`) ? gate : null;
 }
 
+// pr-check names who wrote an event (`login`); events from someone not trusted carry no text.
 const loginOf = (e) => {
+  if (e.login) return e.login;
   const d = String(e.detail ?? "");
   return /^([^\s:]+): /.exec(d)?.[1] ?? /^(\S+) requested changes$/.exec(d)?.[1] ?? "someone";
 };
 
-// Can the user merge this PR from the board?
-function ready(project, f, e) {
+// Can the user merge this PR from the board? (`anyChecks`: leave the checks out of it.)
+function ready(project, f, e, anyChecks = false) {
   const p = (f.parts ?? []).find((x) => x.n === e.part);
   const x = e.facts;
   return Boolean(
     p && p.state === "pr" && p.pr && p.pr === e.pr && x && x.state === "OPEN" && x.mergeable === true &&
-      (x.checks === "passing" || (x.checks === "none" && project.require_checks === false)),
+      (anyChecks || x.checks === "passing" || (x.checks === "none" && project.require_checks === false)),
   );
 }
 
-function waitingMessage(entries) {
+export const NO_CHECKS_HELD = 'No checks reported — if this repo has no CI, run "hub project set require_checks false" in a terminal';
+
+function waitingMessage(project, f, entries) {
   for (const e of entries) if (e.error) return e.error;
   for (const e of entries) {
     const x = e.facts;
     if (!x || x.state !== "OPEN") continue;
     if (x.checks === "pending") return "Waiting for CI";
     if (x.checks === "failing") return "Checks failed";
-    if (x.checks === "none") return "No checks reported";
+    // Approve & merge held back by require_checks alone: say how to allow it (a terminal only).
+    if (x.checks === "none") return project.auto_merge === true && project.require_checks !== false && ready(project, f, e, true) ? NO_CHECKS_HELD : "No checks reported";
     if (!x.mergeable) return "Not mergeable yet";
   }
   return null;
@@ -147,7 +152,7 @@ export function sections(status, prCheck) {
         }
       }
       const isReady = entries.some((x) => ready(project, f, x));
-      const message = waitingMessage(entries)
+      const message = waitingMessage(project, f, entries)
         ?? (isReady ? "PR ready — merge it on GitHub" : f.status === "paused" ? "Paused" : f.next_action || "");
       running.push(row(project, f, message, actionsOf(project, f, entries)));
     }

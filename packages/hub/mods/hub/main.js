@@ -20,7 +20,7 @@ import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checki
   knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
 import { sections, launchRequests, STEP_LABELS } from "./board/model.js";
 import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, shortHead,
-  MERGE_TTL_MS, newToken, takeMerge, pressedAgain } from "./board/panel.js";
+  MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge } from "./board/panel.js";
 import * as C from "./controls.js";
 import { sh } from "./sh.js";
 
@@ -73,8 +73,10 @@ const nodePath = () => {
 
 // The merge the confirmation dialog asks about: { id, token, title, detail }. Module scope is shared
 // by the copies of this mod, so the token goes from the panel to its dialog without props, which
-// Herdr can show to others; only the dialog's Merge sends it back, as `hub.merge <token>`.
+// Herdr can show to others. Only the dialog's Merge sends it back, in shared state (`hub.mergeYes`:
+// { id, token, at }), which a mod can set and an agent cannot; the panel holding the merge takes it.
 let ASKING = null;
+const YES = `${MOD}.mergeYes`;
 
 export default class Hub extends View {
   init(_props, cx) {
@@ -91,7 +93,7 @@ export default class Hub extends View {
     this.errors = new Map(); // row key -> the red line under it
     this.busy = new Map(); // row key -> the action whose command runs
     this.launched = new Set(); // project, flow and task of each agent started from a check
-    this.pending = null; // the merge waiting for its confirmation: { token, key, args, at }
+    this.pending = null; // the merge waiting for its confirmation: { id, token, key, args, pr, project, flow, at }
     this.recent = new Map(); // project, flow and task -> when Continue last started it
     this.menu = null; // the project list: { at }
     // Opened as the merge confirmation dialog (confirmMerge()): only that, nothing of the panel.
@@ -223,11 +225,30 @@ export default class Hub extends View {
   command(c, cx) {
     if (c === "focus") return this.handle.focus();
     if (c === "refresh") return this.refresh(cx);
-    const m = /^merge ([0-9a-f]{16,})$/.exec(c ?? "");
-    const merge = m && takeMerge(this.pending, m[1]);
-    if (!m) return;
-    this.dropMerge(m[1]);
-    if (merge) this.runHub(merge.key, "approve-merge", merge.args, cx);
+  }
+
+  // The dialog's Merge, from shared state: the copy holding that merge (id and token, within 2
+  // minutes) takes it, clears the key and runs the merge. An answer gone stale is cleared by any copy.
+  takeConfirmation(cx) {
+    const yes = shared(YES);
+    if (!yes || typeof yes !== "object") return;
+    const merge = confirmedMerge(this.pending, yes);
+    const ours = Boolean(this.pending) && yes.id === this.pending.id;
+    const stale = !(Number(yes.at) > Date.now() - MERGE_TTL_MS);
+    if (!merge && !ours && !stale) return; // another board's merge
+    if (ours) this.dropMerge(this.pending.token);
+    cx.spawn(async (cx) => {
+      await cx.sleep(0); // not inside the draw
+      if (shared(YES)?.token === yes.token) setShared(YES, null);
+      if (merge) this.runHub(merge.key, "approve-merge", merge.args, cx, (json, cx) => this.nextPart(merge, json, cx));
+      cx.notify();
+    });
+  }
+
+  // After a merge from the board: the next part's agent, while the flow is active with a part to do.
+  nextPart(merge, json, cx) {
+    const task = afterMerge(json?.flow, merge.pr);
+    if (task) this.launch({ project: merge.project, flow: merge.flow }, task, cx, true);
   }
 
   // Forgets the pending merge (all of it when no token is given).
@@ -242,33 +263,51 @@ export default class Hub extends View {
     const key = rowKey(row), c = commandFor(action, row);
     this.errors.delete(key);
     if (c.kind === "error") this.errors.set(key, c.error);
-    else if (c.kind === "launch") this.launch(row, c.task, cx, false);
+    else if (c.kind === "launch") this.continueFlow(row, cx);
     else if (c.kind === "url") this.openUrl(c.url, key, cx);
     else if (c.kind === "file") this.openFile(c.path, key, cx);
     else if (action.type === "approve-merge") this.confirmMerge(row, action, c.args, cx);
     else this.runHub(key, action.type, c.args, cx);
   }
 
-  runHub(key, type, args, cx) {
+  runHub(key, type, args, cx, after) {
     if (this.busy.has(key)) return;
     this.busy.set(key, type);
     cx.spawn(async (cx) => {
-      const { error } = await this.hub(args, TIMEOUT.act);
+      const { json, error } = await this.hub(args, TIMEOUT.act);
       this.busy.delete(key);
       if (error) this.errors.set(key, error);
       await this.refreshStatus();
+      if (json && after) after(json, cx);
+      cx.notify();
+    });
+  }
+
+  // Continue: `/hub continue <flow>`, with `--events` for the events handed out and not handled yet
+  // when the flow's current part waits on its PR (asked of `hub show --json`).
+  continueFlow(row, cx) {
+    const key = rowKey(row);
+    const flow = this.status?.projects?.find((p) => p.name === row.project)?.flows?.find((f) => f.id === row.flow);
+    if (!needsEvents(flow)) return this.launch(row, continueTask(row.flow), cx, false);
+    if (this.busy.has(key)) return;
+    this.busy.set(key, "continue");
+    cx.spawn(async (cx) => {
+      const { json, error } = await this.hub(["show", row.flow, "--project", row.project, "--json"], TIMEOUT.act);
+      this.busy.delete(key);
+      if (error) this.errors.set(key, `Couldn't read the flow: ${error}`);
+      else this.launch(row, continueTask(row.flow, Array.isArray(json.unhandled) ? json.unhandled : []), cx, false);
       cx.notify();
     });
   }
 
   // The confirmation dialog (this mod, opened with `{ confirm: true }`) names the pull request and
   // the commit the board saw. One merge waits at a time, under a random token, for 2 minutes; its
-  // Merge comes back as the command "merge <token>" (command()), and closing it otherwise forgets it.
-  // The CLI checks all four merge conditions again.
+  // Merge comes back in shared `hub.mergeYes` (takeConfirmation()), and closing it otherwise forgets
+  // it. The CLI checks all four merge conditions again.
   confirmMerge(row, action, args, cx) {
     // `id` names it in shared state (kept across restarts), so it is random too, not a count.
     const token = newToken(), id = newToken().slice(0, 8);
-    this.pending = { id, token, key: rowKey(row), args, at: Date.now() };
+    this.pending = { id, token, key: rowKey(row), args, pr: action.pr, project: row.project, flow: row.flow, at: Date.now() };
     ASKING = {
       id, token,
       title: `Merge PR #${action.pr}?`,
@@ -395,6 +434,7 @@ export default class Hub extends View {
 
   render(cx) {
     if (this.dialog) return this.drawDialog();
+    this.takeConfirmation(cx);
     return C.tabbed(this, cx, this.handle, () => this.draw());
   }
 
@@ -443,8 +483,8 @@ export default class Hub extends View {
     const merge = () => {
       if (d.gone) return closeOverlay(overlay);
       this.answered = true;
+      setShared(YES, { id: d.id, token: d.token, at: Date.now() });
       closeOverlay(overlay);
-      run(`${MOD}.merge ${d.token}`);
     };
     const cancel = () => closeOverlay(overlay);
     return v_flex().id("hub-confirm").track_focus(this.handle).size_full().min_h(0).p(18).gap(12).bg(t.popover).text_color(t.foreground)

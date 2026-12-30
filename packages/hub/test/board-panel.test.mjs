@@ -77,17 +77,12 @@ test("small helpers", () => {
   assert.equal(rowKey({ project: "p", flow: null, itemId: "i3" }), "p#i3");
 });
 
-test("merge tokens are long and random; a pending merge is taken only with its token, within 2 minutes", async () => {
-  const { newToken, takeMerge, MERGE_TTL_MS } = await import("../mods/hub/board/panel.js");
+test("merge tokens are long and random", async () => {
+  const { newToken } = await import("../mods/hub/board/panel.js");
   const a = newToken(), b = newToken();
   assert.match(a, /^[0-9a-f]{24}$/);
   assert.notEqual(a, b);
-  const pending = { token: a, key: "p/01-x", args: [], at: 1000 };
-  assert.equal(takeMerge(pending, a, 1000 + MERGE_TTL_MS - 1), pending);
-  assert.equal(takeMerge(pending, a, 1000 + MERGE_TTL_MS), null, "expired");
-  assert.equal(takeMerge(pending, b, 1001), null, "another token");
-  assert.equal(takeMerge(pending, "1", 1001), null);
-  assert.equal(takeMerge(null, a, 1001), null, "nothing pending");
+  assert.match(newToken(() => 0.5), /^(8000){6}$/);
 });
 
 test("a second Continue press within 10 s is ignored", async () => {
@@ -97,4 +92,57 @@ test("a second Continue press within 10 s is ignored", async () => {
   assert.equal(pressedAgain(recent, "p\0f\0t", RELAUNCH_MS - 1), true);
   assert.equal(pressedAgain(recent, "p\0g\0t", 5), false, "another flow");
   assert.equal(pressedAgain(recent, "p\0f\0t", RELAUNCH_MS + 1), false);
+});
+
+test("Continue on a flow at its PR passes the events no agent handled", async () => {
+  const { continueTask, needsEvents } = await import("../mods/hub/board/panel.js");
+  const atPr = { current_part: 2, parts: [{ n: 1, state: "merged" }, { n: 2, state: "pr", pr: 8 }] };
+  assert.equal(needsEvents(atPr), true);
+  assert.equal(needsEvents({ current_part: 2, parts: [{ n: 1, state: "pr" }, { n: 2, state: "doing" }] }), false);
+  assert.equal(needsEvents(null), false);
+  assert.equal(continueTask("01-x", ["ci:a", "comment:5"]), "/hub continue 01-x --events ci:a,comment:5");
+  assert.equal(continueTask("01-x", []), "/hub continue 01-x");
+  assert.equal(continueTask("01-x", null), "/hub continue 01-x");
+});
+
+test("after a board merge the next part starts only when the flow is active with a part to do", async () => {
+  const { afterMerge } = await import("../mods/hub/board/panel.js");
+  const next = { id: "01-x", status: "active", parts: [{ n: 1, state: "merged" }, { n: 2, state: "todo" }] };
+  assert.equal(afterMerge(next, 7), "/hub continue 01-x --events merged:7");
+  assert.equal(afterMerge({ ...next, status: "paused" }, 7), null);
+  assert.equal(afterMerge({ ...next, parts: [{ n: 1, state: "merged" }, { n: 2, state: "pr" }] }, 7), null);
+  assert.equal(afterMerge({ ...next, status: "done", parts: [{ n: 1, state: "merged" }] }, 7), null);
+  assert.equal(afterMerge(undefined, 7), null);
+});
+
+test("the dialog's Merge is taken only for the pending merge's id and token, within 2 minutes", async () => {
+  const { confirmedMerge, MERGE_TTL_MS } = await import("../mods/hub/board/panel.js");
+  const pending = { id: "ab12cd34", token: "f".repeat(24), key: "p/01-x", args: [], at: 1000 };
+  const yes = { id: "ab12cd34", token: "f".repeat(24), at: 1500 };
+  assert.equal(confirmedMerge(pending, yes, 2000), pending);
+  assert.equal(confirmedMerge(pending, { ...yes, token: "e".repeat(24) }, 2000), null, "another token");
+  assert.equal(confirmedMerge(pending, { ...yes, id: "00000000" }, 2000), null, "another id");
+  assert.equal(confirmedMerge(pending, yes, 1000 + MERGE_TTL_MS), null, "expired");
+  assert.equal(confirmedMerge(null, yes, 2000), null);
+  assert.equal(confirmedMerge(pending, null, 2000), null);
+  assert.equal(confirmedMerge(pending, "f".repeat(24), 2000), null);
+});
+
+test("tokens come from crypto.getRandomValues when it is there", async () => {
+  const { newToken } = await import("../mods/hub/board/panel.js");
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  let used = 0;
+  Object.defineProperty(globalThis, "crypto", { configurable: true, value: { getRandomValues: (a) => { used++; a.fill(0xabcd); return a; } } });
+  try {
+    assert.equal(newToken(), "abcd".repeat(6));
+    assert.equal(used, 1);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "crypto", saved); else delete globalThis.crypto;
+  }
+  Object.defineProperty(globalThis, "crypto", { configurable: true, value: undefined });
+  try {
+    assert.match(newToken(), /^[0-9a-f]{24}$/, "falls back to Math.random");
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "crypto", saved); else delete globalThis.crypto;
+  }
 });

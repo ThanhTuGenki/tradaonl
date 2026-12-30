@@ -248,3 +248,26 @@ test("a flow waiting on an untrusted comment launches nothing, even for a truste
   const evs = [{ key: "comment:c10", type: "comment", trusted: true, detail: "carol: nit" }, { key: "ci:abc", type: "ci-failed", trusted: true, detail: "x" }];
   assert.deepEqual(launchRequests({ flows: [entry({ events: evs })] }, status([proj({ flows: [waiting] })])), []);
 });
+
+test("a trusted review that only comments starts an agent", () => {
+  const evs = [{ key: "review:r1", type: "review-comment", trusted: true, login: "coderabbitai[bot]", detail: "x" }];
+  const r = launchRequests({ flows: [entry({ events: evs })] }, status([proj({ flows: [prFlow()] })]));
+  assert.equal(r[0].task, "/hub continue 01-x --events review:r1");
+});
+
+test("an untrusted event without text still names who wrote it", () => {
+  const ev = { key: "comment:1", type: "comment", trusted: false, login: "mallory" };
+  const s = sections(status([proj({ flows: [prFlow()] })]), { flows: [entry({ events: [ev] })] });
+  assert.equal(byKey(s, "needs")[0].message, "Comment from mallory needs you");
+});
+
+test("a merge held back only by missing checks says how to allow it", () => {
+  const s = sections(status([proj({ flows: [prFlow()] })]), { flows: [entry({ facts: facts({ checks: "none" }) })] });
+  assert.equal(byKey(s, "running")[0].message, 'No checks reported — if this repo has no CI, run "hub project set require_checks false" in a terminal');
+  // without auto_merge there is no Approve & merge to hold back
+  const off = sections(status([proj({ auto_merge: false, flows: [prFlow()] })]), { flows: [entry({ facts: facts({ checks: "none" }) })] });
+  assert.equal(byKey(off, "running")[0].message, "No checks reported");
+  // nor when something else is missing too
+  const both = sections(status([proj({ flows: [prFlow()] })]), { flows: [entry({ facts: facts({ checks: "none", mergeable: false }) })] });
+  assert.equal(byKey(both, "running")[0].message, "No checks reported");
+});

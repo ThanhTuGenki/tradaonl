@@ -19,7 +19,7 @@ export const PRIMARY = new Set(["approve", "approve-merge"]);
 export const shortHead = (head) => String(head ?? "").slice(0, 7);
 
 // What a button does, as data: `hub` (CLI arguments, the first word the command, so the deny rules
-// `Bash(hub approve*)` keep matching), `launch` (an agent's first message), `url` or `file`.
+// `Bash(*hub approve*)` keep matching), `launch` (an agent's first message), `url` or `file`.
 // Every hub call names its project, since the board runs outside any checkout.
 export function commandFor(action, row) {
   const project = ["--project", row.project];
@@ -108,13 +108,35 @@ export function filterSections(sections, project, names = []) {
   return sections.map((s) => ({ ...s, rows: s.rows.filter((r) => r.project === project) }));
 }
 
+// Continue on a flow whose current part waits on its PR passes the events handed out for it that no
+// agent has handled yet (`hub show --json`'s `unhandled`), so a claimed event is never lost.
+export function needsEvents(flow) {
+  const p = (flow?.parts ?? []).find((x) => x.n === flow.current_part);
+  return p?.state === "pr";
+}
+export const continueTask = (flow, keys) => (keys?.length ? `/hub continue ${flow} --events ${keys.join(",")}` : `/hub continue ${flow}`);
+
+// After Approve & merge: the next part's agent, when the flow (as `hub merge` answered it) is still
+// active and a part is still to do (spec §4).
+export function afterMerge(flow, pr) {
+  if (!flow || flow.status !== "active" || !(flow.parts ?? []).some((p) => p.state === "todo")) return null;
+  return `/hub continue ${flow.id} --events merged:${pr}`;
+}
+
 // A merge waiting for its confirmation: one at a time, under an unguessable token, for 2 minutes.
 export const MERGE_TTL_MS = 120000;
-export const newToken = (rand = Math.random) =>
-  Array.from({ length: 6 }, () => Math.floor(rand() * 0x10000).toString(16).padStart(4, "0")).join("");
-// The pending merge if `token` is its token and it has not expired, else null.
-export function takeMerge(pending, token, now = Date.now()) {
-  if (!pending || typeof token !== "string" || token !== pending.token) return null;
+const hex4 = (n) => n.toString(16).padStart(4, "0");
+export function newToken(rand) {
+  const c = globalThis.crypto;
+  if (!rand && typeof c?.getRandomValues === "function") return Array.from(c.getRandomValues(new Uint16Array(6)), hex4).join("");
+  const r = rand ?? Math.random;
+  return Array.from({ length: 6 }, () => hex4(Math.floor(r() * 0x10000))).join("");
+}
+// The dialog's Merge comes back in shared state as `{ id, token, at }`. The pending merge if that
+// answer is for it (id and token) and it has not expired, else null.
+export function confirmedMerge(pending, answer, now = Date.now()) {
+  if (!pending || !answer || typeof answer !== "object") return null;
+  if (answer.id !== pending.id || typeof answer.token !== "string" || answer.token !== pending.token) return null;
   return now - pending.at < MERGE_TTL_MS ? pending : null;
 }
 
