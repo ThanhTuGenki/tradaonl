@@ -40,6 +40,14 @@ test("unknown commands fail clearly", { skip }, () => {
   assert.match(r.err, /unknown command/);
 });
 
+test("--help, -h and help print the commands and exit 0", { skip }, () => {
+  for (const a of ["--help", "-h", "help"]) {
+    const r = run([a]);
+    assert.equal(r.code, 0, a);
+    assert.match(r.out, /usage: hub <project\|new\|/, a);
+  }
+});
+
 test("new creates numbered flows; flow args take NN or NN-slug", { skip }, () => {
   init();
   const a = run(["new", "Export PDF", "--level", "medium", "--notion", "https://notion.example/x", "--json"]);

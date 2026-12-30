@@ -334,6 +334,10 @@ const HANDLERS = {
 async function main() {
   const argv = process.argv.slice(2);
   json = argv.includes("--json");
+  if (["--help", "-h", "help"].includes(argv[0])) {
+    process.stdout.write(`usage: hub <${COMMANDS.join("|")}> ...\nSee docs/hub.md, or run a command without arguments for its usage.\n`);
+    return;
+  }
   try {
     const { pos, flags } = parseArgs(argv);
     // The first word must be the command, so deny rules like `Bash(*hub approve*)` match every real call.
