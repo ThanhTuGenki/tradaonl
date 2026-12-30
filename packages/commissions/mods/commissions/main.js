@@ -8,8 +8,8 @@
 // ever opened (a copy starts only the first time it shows). They share this module, so they share
 // the cards, today's history and the dismissed cards (`M`), and only one scans at a time.
 //
-// The scan (`scanLive()`, `hc read` of each blocked agent) runs every 2 s from a timer, only while an
-// agent is blocked or the panel shows in a visible window, and for 5 s after that (the engine needs
+// The scan (`scanLive()`, `hc read` of each blocked agent) runs every 2 s from a timer, only in a
+// visible window while an agent is blocked or the panel shows, and for 5 s after that (the engine needs
 // 3 s to see a dialog has gone). Never from render(). It publishes shared `commissions`:
 // `{ waiting, doneToday }`, written only when one of them changes.
 import { View, div, svg, image } from "gpui-kit";

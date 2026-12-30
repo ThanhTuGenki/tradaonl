@@ -20,7 +20,7 @@ The cards that have waited longest come first. Each says which agent asks, in wh
 
 Each option is a pill with its number; the agent's recommended option has a gold border and says "recommended". A long label wraps, so you read the whole option before you pick it. Under the options:
 
-- **Other answer…** types your own answer, for a turn that ended on a question and for a question dialog with a "Type something." option.
+- **Other answer…** types your own answer, for a turn that ended on a question. A question dialog's "Type something." option is answered in the terminal for now: use **Open terminal** (its numbered options still work from the card).
 - **Open terminal** goes to the agent's terminal.
 - **×** dismisses the card. The agent keeps waiting.
 
@@ -61,7 +61,7 @@ Each button asks Hub to do what its own button on the board does. **Approve & me
 
 Commissions finds questions and options by reading the screen itself, on this computer. It can also ask a model to read a screen it can't make sense of, but that is **off by default**, and while it is off no screen text leaves the computer.
 
-There is no switch for it yet. To turn it on, set `"commissions.classify": "on"` in the Herdr home's `shared.json` while Herdr is closed; any other value, or none, is off. When it is on, and only for a blocked agent whose status report and screen give no options, or for a finished turn's message, it sends the last 45 lines of the screen (6,000 characters at most), or the last 6,000 characters of the message, with a fixed prompt to `claude -p --model haiku` on this computer, which passes them to the service Claude Code is signed in to. The command runs with no tools, no slash commands, no MCP servers and none of your own settings, so text on an agent's screen can't make it act. A screen holds whatever the agent printed: turn this on only if you are fine with that leaving the computer.
+There is no switch for it yet. To turn it on, set `"commissions.classify": "on"` in the Herdr home's `shared.json` while Herdr is closed; any other value, or none, is off. When it is on, and only for a blocked agent whose status report and screen give no options, or for a finished turn's message, it sends the last 45 lines of the screen (6,000 characters at most), or the last 6,000 characters of the message, with a fixed prompt to `claude -p --model haiku` on this computer, which passes them to the service Claude Code is signed in to. The command runs with no tools, no slash commands, no MCP servers and none of your own settings, so text on an agent's screen can't make it act. If that call fails to sign in (your login lives in your settings), it is tried once more with your settings but with every hook turned off (`--settings '{"disableAllHooks":true}'`), still with no tools, slash commands or MCP servers, and later calls go straight to that form. A screen holds whatever the agent printed: turn this on only if you are fine with that leaving the computer.
 
 ## Limits
 

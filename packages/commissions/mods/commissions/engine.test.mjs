@@ -3,7 +3,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { scan, deliver, dialogText } from "./engine.js";
+import { scan, deliver, dialogText, classifierFor } from "./engine.js";
 import { resetState, createStore } from "./state.js";
 import { makeClassifier } from "./classify.js";
 
@@ -133,6 +133,26 @@ test("classify on: the retry with the person's settings turns their hooks off", 
   const retry = asks[1].argv;
   assert.ok(!retry.includes("--setting-sources"));
   assert.equal(retry[retry.indexOf("--settings") + 1], '{"disableAllHooks":true}');
+});
+
+test("classify on: the classifier persists across scans, so the CLI lookup and the auth fallback are remembered", async () => {
+  const calls = [];
+  const exec = async (cmd, args, opts) => {
+    calls.push({ argv: [cmd, ...args], opts });
+    if (args[0] === "--version") return { code: 0, stdout: "2.1.0", stderr: "" };
+    if (args.includes("--setting-sources")) return { code: 1, stdout: "", stderr: "Invalid API key, please run /login" };
+    return { code: 0, stdout: NO, stderr: "" };
+  };
+  const opts = { classify: "on", exec, cwd: "/home/demo" };
+  await scan([term("t7", { status: "done", turn: 3 })], screens({ t7: fixture("claude-offer") }), opts);
+  await scan([term("t7", { status: "done", turn: 4 })], screens({ t7: fixture("claude-offer") }), opts);
+  assert.equal(calls.filter((c) => c.argv[1] === "--version").length, 1, "the CLI is looked up once");
+  const asks = calls.filter((c) => c.argv.includes("-p"));
+  assert.equal(asks.length, 3, "the lean call and its retry, then only the retry's flags");
+  assert.ok(!asks[2].argv.includes("--setting-sources"));
+  assert.equal(classifierFor("on", exec, "/home/demo"), classifierFor("on", exec, "/home/demo"));
+  // Another setting (or exec) builds another one.
+  assert.notEqual(classifierFor("off", exec, "/home/demo"), classifierFor("on", exec, "/home/demo"));
 });
 
 // The card's terminal as deliver() looks it up, and a log of the keys it sends.

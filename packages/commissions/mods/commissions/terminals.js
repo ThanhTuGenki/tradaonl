@@ -35,9 +35,11 @@ export async function sendKeys(address, key) {
   if (r.code !== 0) throw new Error((r.stderr || "").trim() || "Couldn't press the key");
 }
 
-// `force`: into a dialog (Claude Code's question takes typed text as its own answer).
+// `force`: into a dialog (Claude Code's question takes typed text as its own answer). `--` ends hc's
+// options, so a typed answer that starts with `-` is text, not a flag (hc's parser takes it: without
+// it, `hc send t1 -x` is refused with "to pass '-x' as a value, use '-- -x'").
 export async function sendText(address, text, { force = false } = {}) {
-  const r = await hc(["send", "--json", ...(force ? ["--force"] : []), address, text]);
+  const r = await hc(["send", "--json", ...(force ? ["--force"] : []), "--", address, text]);
   if (r.code !== 0) throw new Error((r.stderr || "").trim() || "Couldn't send the answer");
 }
 

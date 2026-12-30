@@ -263,6 +263,17 @@ export function toCard(ask) {
 }
 
 
+// One classifier per module, built again only when the setting (or the exec or cwd it runs with)
+// changes, so what it learns persists across scans: `backend` (`claude --version`, asked once) and
+// `needsSettings` (after an auth error, every later call goes straight to the retry's flags).
+const CLASSIFIER = { key: null, exec: null, value: null };
+export function classifierFor(setting, exec, cwd) {
+  const key = `${setting}\n${cwd ?? ""}`;
+  if (CLASSIFIER.value && CLASSIFIER.key === key && CLASSIFIER.exec === exec) return CLASSIFIER.value;
+  Object.assign(CLASSIFIER, { key, exec, value: makeClassifier({ setting, exec, cwd }) });
+  return CLASSIFIER.value;
+}
+
 /**
  * One pass over the live agents. `agents`: terminals() records (address, state, status, report,
  * turn, program) with their agents() entry under `agent`. `readScreen(address, {lines})` gives the
@@ -271,7 +282,7 @@ export function toCard(ask) {
  */
 export async function scan(agents, readScreen, { now = Date.now(), classify = "off", exec = null, cwd, store = defaultStore() } = {}) {
   const on = classify === "on";
-  const classifier = makeClassifier({ setting: on ? "on" : "off", exec, cwd });
+  const classifier = classifierFor(on ? "on" : "off", exec, cwd);
   const live = (agents ?? []).filter(isAgent);
   const byAddress = new Map(live.map((t) => [t.address, t]));
   const s = store;

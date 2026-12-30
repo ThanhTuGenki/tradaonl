@@ -108,13 +108,12 @@ export function canAnswer(card) {
   return typeof card.guard.screen === "string" && card.guard.screen !== "" && (card.options?.length ?? 0) > 0;
 }
 
-// Typed text ("Other answer…"): a finished turn's question, or a question dialog that has an entry
-// for typed text among its options (Claude Code's "Type something."). Never a permission prompt.
-const FREE_TEXT = /^(type something|other)\b/i;
+// Typed text ("Other answer…"): only a finished turn's question (prose, `delivery: "send"`), typed at
+// the agent's prompt. A question dialog's "Type something." entry would need its number pressed and
+// then text typed into the dialog, a path not tried in a real window yet: such a card offers Open
+// terminal for it (its numbered options still work). Never a permission prompt.
 export function canType(card) {
-  if (!canAnswer(card)) return false;
-  if (card.guard.delivery === "send") return true;
-  return card.kind === "question" && card.options.some((o) => FREE_TEXT.test(String(o.label ?? "").trim()));
+  return canAnswer(card) && card.guard.delivery === "send";
 }
 
 // What a card offers. `options`: its option pills (1 to 9), only when the engine would send them.
@@ -275,7 +274,10 @@ export function panelShown(tree) {
   return Boolean(panel && !panel.hidden && body?.active === "commissions");
 }
 
-// Scan only while an agent is blocked, or while the panel shows in a visible window.
+// Scan only in a visible window, and there only while an agent is blocked or the panel shows. Hidden,
+// nothing scans (a blocked agent too: Herdr's own toast and sound say it needs you); the first tick
+// after the window shows again scans, so the count catches up within SCAN_MS.
 export function shouldPoll({ agents, visible, shown }) {
-  return (agents ?? []).some((a) => a?.status === "blocked") || (visible === true && shown === true);
+  if (visible !== true) return false;
+  return shown === true || (agents ?? []).some((a) => a?.status === "blocked");
 }

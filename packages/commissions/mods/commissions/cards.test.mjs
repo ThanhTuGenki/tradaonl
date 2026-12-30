@@ -101,12 +101,18 @@ test("a finished turn's question gets Other answer and Open terminal, no options
   assert.equal(canType(prose({ guard: { ...prose().guard, message: null } })), false);
 });
 
-test("Other answer on a dialog only where it takes typed text", () => {
+test("Other answer only on prose cards: a dialog with Type something. offers Open terminal instead", () => {
   assert.equal(canType(dialog()), false);
   const free = dialog({ options: [{ n: 1, label: "Postgres" }, { n: 2, label: "SQLite" }, { n: 3, label: "Type something." }] });
-  assert.equal(canType(free), true);
+  // Typing into a dialog (its number, then text) was not tried in a real window: no Other answer.
+  assert.equal(canType(free), false);
+  const a = actionsFor(free);
+  assert.equal(a.other, false);
+  assert.equal(a.open, true);
+  assert.deepEqual(a.options.map((o) => o.n), [1, 2, 3]); // the numbered options still answer
   assert.equal(canType({ ...free, kind: "approval" }), false);
   assert.equal(canType(unguarded({ options: free.options })), false);
+  assert.equal(canType(prose()), true);
 });
 
 test("an answerable dialog's options are its pills", () => {
@@ -196,9 +202,12 @@ test("the panel is shown when the panel is open on the commissions child", () =>
   assert.equal(panelShown(null), false);
 });
 
-test("the scan runs only while an agent is blocked or the panel shows", () => {
+test("the scan runs only in a visible window, while an agent is blocked or the panel shows", () => {
   const blocked = [{ status: "idle" }, { status: "blocked" }], calm = [{ status: "working" }, { status: "done" }];
-  assert.equal(shouldPoll({ agents: blocked, visible: false, shown: false }), true);
+  assert.equal(shouldPoll({ agents: blocked, visible: true, shown: false }), true);
+  // A hidden window scans nothing, for a blocked agent too (nobody sees the count meanwhile).
+  assert.equal(shouldPoll({ agents: blocked, visible: false, shown: false }), false);
+  assert.equal(shouldPoll({ agents: blocked, visible: undefined, shown: true }), false);
   assert.equal(shouldPoll({ agents: calm, visible: true, shown: true }), true);
   assert.equal(shouldPoll({ agents: calm, visible: true, shown: false }), false);
   assert.equal(shouldPoll({ agents: calm, visible: false, shown: true }), false);
