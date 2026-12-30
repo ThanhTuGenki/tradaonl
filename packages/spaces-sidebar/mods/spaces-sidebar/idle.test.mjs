@@ -28,6 +28,13 @@ test("a blocked, pinned or focused agent is never folded", () => {
   assert.equal(oldest, 2 * DAY);
 });
 
+test("an idle agent the caller holds out (its helper needs you) stays", () => {
+  const list = [agent("lead", "idle", { since: 0 }), agent("t2", "idle", { since: 0 }), agent("t3", "idle", { since: 0 })];
+  const { live, idle } = splitIdle(list, DAY, (a) => a.address === "lead");
+  assert.deepEqual(live.map((a) => a.address), ["lead"]);
+  assert.deepEqual(idle.map((a) => a.address), ["t2", "t3"]);
+});
+
 test("one idle agent keeps its row: a line in its place saves nothing", () => {
   const list = [agent("t1", "working"), agent("t2", "idle", { since: 0 })];
   const { live, idle, oldest } = splitIdle(list, DAY);

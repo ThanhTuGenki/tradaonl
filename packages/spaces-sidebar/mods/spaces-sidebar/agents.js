@@ -188,7 +188,9 @@ export class UnderSpaces {
   // go behind one line after the others (idle.js); a click on it shows them, after it.
   rows(t, id, pl) {
     if (this.folded.has(id)) return [];
-    const { live, idle, oldest } = splitIdle(this.groups?.get(id) ?? [], this.now ?? Date.now());
+    // A lead whose helper needs you stays: folded, the helper's row and its mark would go with it.
+    const waits = (a) => treeHere(this.all, a, this.byAddress).some((s) => kidStatus(s.t, this.listed) === "blocked");
+    const { live, idle, oldest } = splitIdle(this.groups?.get(id) ?? [], this.now ?? Date.now(), waits);
     if (!idle.length) return live.flatMap((a) => this.agentRows(t, a, pl));
     const open = this.idle.isOpen(id);
     return [

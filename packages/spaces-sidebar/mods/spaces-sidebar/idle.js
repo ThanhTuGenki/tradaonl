@@ -8,10 +8,11 @@ export const IDLE_OPEN = "agents.idleOpen";
 const FOLD_FROM = 2;
 
 // `list`: one space's agents as drawn (an unread idle one is already "done"). An agent that needs you,
-// a pinned one and the focused one are never folded. `oldest`: ms since the longest-idle folded agent
-// last changed (`since`), 0 when no folded agent has a known time.
-export function splitIdle(list, now) {
-  const foldable = (a) => a.status === "idle" && !a.pinned && !a.focused;
+// a pinned one and the focused one are never folded, nor one `keep(a)` holds out: an idle lead whose
+// helper needs you (its row is where that helper shows). `oldest`: ms since the longest-idle folded
+// agent last changed (`since`), 0 when no folded agent has a known time.
+export function splitIdle(list, now, keep = () => false) {
+  const foldable = (a) => a.status === "idle" && !a.pinned && !a.focused && !keep(a);
   const idle = list.filter(foldable);
   if (idle.length < FOLD_FROM) return { live: list, idle: [], oldest: 0 };
   const times = idle.map((a) => a.since).filter((s) => typeof s === "number" && Number.isFinite(s));

@@ -1879,7 +1879,8 @@ export default class Spaces extends View {
         // Too narrow for all: the title gives way first, then the figures. The buttons stay.
         .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child(filter === "agents" ? "Agents" : "Spaces"))
           .children(this.headSide ? [h_flex().min_w(0).overflow_hidden().mr(2).font_normal().child(this.headSide)] : [])
-          .child(C.icon(t, "folder-new", C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: here() }), { place: "sidebar" })))
+          // No folders in the Agents filter: New folder… goes, New space stays.
+          .when(filter !== "agents", el => el.child(C.icon(t, "folder-new", C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: here() }), { place: "sidebar" }))))
         .child(C.icon(t, "space-new", C.chrome("plus"), "New space", () => run("space.new"), { place: "sidebar" })))
       // Only a resize of the whole area should reveal the active space. The
       // bars change the list height while the user is scrolling away from it.

@@ -366,7 +366,7 @@ test("the rail ends with the expand row only while the agents are under their sp
 
 test("the ornament always, the filter only with the agents under their spaces; Agents lists by status", () => {
   let unified = true, filter = "all";
-  const ids = [], segs = [], ran = [];
+  const ids = [], segs = [], ran = [], icons = [];
   const element = () => {
     const el = new Proxy({}, { get: (_, key) => (a, b) => {
       if (key === "when" && a) b(el);
@@ -379,7 +379,7 @@ test("the ornament always, the filter only with the agents under their spaces; A
   const raw = [{ address: "t1", status: "blocked" }, { address: "t2", status: "idle" }, { address: "t3", status: "blocked" }];
   const panel = view(source("./main.js"), {
     h_flex: element, v_flex: element, div: element, svg: element,
-    C: { icon: element, chrome: (name) => name, segmented: (_t, id, items, current, pick) => { segs.push({ id, items, current, pick }); return element(); } },
+    C: { icon: (_t, id) => { icons.push(id); return element(); }, chrome: (name) => name, segmented: (_t, id, items, current, pick) => { segs.push({ id, items, current, pick }); return element(); } },
     FILTER: "spaces-sidebar.filter", filterOf: (v, u) => (u && v === "agents" ? "agents" : "all"), focused: () => null, readDetails: () => null,
     model: {}, stacks: idle, opening: idle, checking: () => true, theme: () => ({}),
     layout: () => ({ children: [{ id: "sidebar", size: { px: 268 } }] }),
@@ -394,9 +394,10 @@ test("the ornament always, the filter only with the agents under their spaces; A
   panel.statsScroll = { groups: [] };
   const statusRows = [];
   panel.agentsUnder = { tasks: new TaskReader(), prepare() {}, groups: new Map(), statusRows: () => { statusRows.push(1); return []; } };
-  const draw = () => { ids.length = 0; segs.length = 0; panel.render({}); return ids; };
+  const draw = () => { ids.length = 0; segs.length = 0; icons.length = 0; panel.render({}); return ids; };
   assert.ok(draw().includes("ornament"));
   assert.ok(ids.includes("agent-filter"));
+  assert.ok(icons.includes("folder-new") && icons.includes("space-new"));
   assert.equal(segs.length, 1);
   assert.equal(segs[0].current, "all");
   // "Agents 3 ● 2", and a label that says it.
@@ -410,6 +411,9 @@ test("the ornament always, the filter only with the agents under their spaces; A
   assert.equal(statusRows.length, 1);
   assert.equal(arranged, 1);
   assert.equal(grouped, 1);
+  // No folders there: New folder goes, New space stays.
+  assert.ok(!icons.includes("folder-new"));
+  assert.ok(icons.includes("space-new"));
   // The list mode: the agents list groups them itself, so no filter and the spaces as always.
   unified = false;
   assert.ok(draw().includes("ornament"));
@@ -563,6 +567,29 @@ test("two or more idle agents fold behind one line after the others; a click ope
   assert.deepEqual([...u.rows({}, "b", 30)], ["row t5"]);
   // Another copy reads the fold back.
   assert.equal(new UnderSpaces().idle.isOpen("a"), true);
+});
+
+test("an idle lead whose helper needs you never folds, so the helper and its mark stay", () => {
+  const host = {
+    ...rows, TaskReader, TaskView, div: keeper, h_flex: keeper, svg: keeper,
+    helpersOf: () => ({ folded: false, forced: true }),
+    subRow: (_t, s) => `helper ${s.t.address}`,
+    readDetails: () => null,
+  };
+  const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
+  const u = new UnderSpaces();
+  u.row = (_t, a) => `row ${a.address}`;
+  const list = [agent("lead", "a"), agent("t2", "a"), agent("t3", "a")];
+  // The lead reports idle; its helper (no pane, so no agent of its own) waits for you.
+  u.all = [live("kid", "lead", "blocked")];
+  u.groups = bySpace(list, u.all);
+  u.byAddress = new Map(list.map((a) => [a.address, a]));
+  u.listed = new Map(list.map((a) => [a.address, a.status]));
+  u.width = 268;
+  u.now = 1;
+  taskLists.clear();
+  const drawn = [...u.rows({}, "a", 30)].map((r) => (typeof r === "string" ? r : text(r)));
+  assert.deepEqual(drawn, ["row lead", "helper kid", "☾ 2 idle"]);
 });
 
 test("the Agents filter lists every agent by status under a heading, with its space after its name", () => {

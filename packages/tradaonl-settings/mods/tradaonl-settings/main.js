@@ -401,7 +401,7 @@ export default class TradaonlSettings extends View {
       return row(t, title, detail, toggle(t, "feature-" + key, title, on, () => this.setFeature(key, !on)));
     };
     const seconds = intervals.some(([value]) => value === prefs.stats_interval) ? prefs.stats_interval : "10";
-    const stats = [feature("machine_stats", "Machine Stats", "Show resource use for each connected machine in the sidebar.")];
+    const stats = [feature("machine_stats", "Machine Stats", "Show this computer's resource use in the status row.")];
     if (this.available?.machine_stats && prefs.machine_stats !== false) {
       stats.push(row(t, "Stats refresh", "How often to read stats while Herdr is active.",
         segmented(t, "stats-refresh", intervals, seconds, value => this.setFeature("stats_interval", value))));
