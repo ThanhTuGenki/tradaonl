@@ -1,0 +1,230 @@
+// The flow state machine. Every function is pure: it returns {flow, log} (a new
+// flow object plus one log line) or throws HubRuleError.
+
+export class HubRuleError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "HubRuleError";
+  }
+}
+
+const PHASES = ["spec", "plan", "build", "review", "pr", "done"];
+const RESULTS = ["APPROVED", "APPROVED_WITH_NOTES", "REJECTED"];
+const MAX_REJECTIONS = 3;
+
+const now = () => new Date().toISOString();
+const fail = (msg) => { throw new HubRuleError(msg); };
+
+function edit(flow, fn) {
+  const f = structuredClone(flow);
+  const log = fn(f);
+  f.updated = now();
+  return { flow: f, log };
+}
+
+function part(f, n) {
+  return f.parts.find((p) => p.n === n) ?? fail(`no part ${n}`);
+}
+
+// After a part is finished: start the next unfinished one, or finish the flow.
+function moveOn(f, n) {
+  const next = f.parts.find((p) => p.n > n && p.state !== "merged" && p.state !== "done");
+  if (next) {
+    f.current_part = next.n;
+    f.phase = "build";
+    f.status = "active";
+    f.waiting_for = null;
+    f.next_action = `Start part ${next.n}: ${next.title}`;
+  } else {
+    f.phase = "done";
+    f.status = "done";
+    f.waiting_for = null;
+    f.next_action = "";
+  }
+}
+
+export function newFlow({ id, title, level, notion = null }) {
+  if (level === "small") fail("small work has no flow");
+  if (level !== "medium" && level !== "large") fail(`unknown level "${level}"`);
+  return {
+    id,
+    title,
+    level,
+    phase: level === "large" ? "spec" : "plan",
+    status: "active",
+    approvals: { spec: null, plan: null },
+    parts: [],
+    current_part: 1,
+    next_action: level === "large" ? "Write the spec" : "Write the plan",
+    waiting_for: null,
+    notion: notion ?? null,
+    dispatched: {},
+    updated: now(),
+  };
+}
+
+export function approve(flow, gate) {
+  if (gate !== "spec" && gate !== "plan") fail(`unknown gate "${gate}" (use spec or plan)`);
+  return edit(flow, (f) => {
+    const at = now();
+    if (f.level === "medium") {
+      if (gate === "spec") fail("medium work has no separate spec gate; approve the plan");
+      f.approvals.spec = at;
+      f.approvals.plan = at;
+      f.next_action = "Split the plan into parts and start building";
+    } else if (gate === "spec") {
+      f.approvals.spec = at;
+      f.next_action = "Write the plan";
+    } else {
+      if (!f.approvals.spec) fail("spec is not approved");
+      f.approvals.plan = at;
+      f.next_action = "Split the plan into parts and start building";
+    }
+    f.status = "active";
+    f.waiting_for = null;
+    return `approved ${gate}`;
+  });
+}
+
+export function advance(flow, phase) {
+  if (!PHASES.includes(phase)) fail(`unknown phase "${phase}"`);
+  return edit(flow, (f) => {
+    const target = PHASES.indexOf(phase);
+    if (f.level === "medium" && phase === "spec") fail("medium work has no spec phase");
+    if (target > PHASES.indexOf("spec") && f.level === "large" && !f.approvals.spec) fail("spec is not approved");
+    if (target >= PHASES.indexOf("build")) {
+      if (!f.approvals.plan) fail("plan is not approved");
+      if (f.parts.length === 0) fail("the plan has no parts yet (add one with addPart)");
+    }
+    if (phase === "done" && f.parts.some((p) => p.state !== "merged" && p.state !== "done")) {
+      fail("not every part is finished");
+    }
+    const from = f.phase;
+    f.phase = phase;
+    return `advanced ${from} -> ${phase}`;
+  });
+}
+
+export function addPart(flow, title) {
+  return edit(flow, (f) => {
+    const n = f.parts.length + 1;
+    f.parts.push({ n, title, branch: `hub/${f.id}-${n}`, pr: null, state: "todo", review_rounds: 0 });
+    return `added part ${n}: ${title}`;
+  });
+}
+
+export function startPart(flow, n) {
+  return edit(flow, (f) => {
+    const p = part(f, n);
+    if (!f.approvals.plan) fail("plan is not approved");
+    if (p.state !== "todo" && p.state !== "doing") fail(`part ${n} is ${p.state}, cannot start it`);
+    p.state = "doing";
+    f.current_part = n;
+    f.phase = "build";
+    f.next_action = `Build part ${n}: ${p.title}`;
+    return `started part ${n}`;
+  });
+}
+
+export function partToReview(flow, n) {
+  return edit(flow, (f) => {
+    const p = part(f, n);
+    if (p.state !== "doing") fail(`part ${n} is ${p.state}, not doing`);
+    p.state = "review";
+    f.phase = "review";
+    f.next_action = `Review part ${n}`;
+    return `part ${n} ready for review`;
+  });
+}
+
+export function recordReview(flow, n, result, hasGithub) {
+  if (!RESULTS.includes(result)) fail(`unknown review result "${result}"`);
+  return edit(flow, (f) => {
+    const p = part(f, n);
+    if (p.state === "merged" || p.state === "done") fail(`part ${n} is already ${p.state}`);
+    if (result === "REJECTED") {
+      p.review_rounds += 1;
+      p.state = "doing";
+      f.phase = "build";
+      if (p.review_rounds >= MAX_REJECTIONS) {
+        f.status = "needs-you";
+        f.waiting_for = `Part ${n} was rejected ${MAX_REJECTIONS} times in review; decide how to go on`;
+        f.next_action = "Wait for your decision";
+      } else {
+        f.next_action = `Fix part ${n} after review`;
+      }
+    } else if (hasGithub) {
+      p.state = "pr";
+      f.phase = "pr";
+      f.next_action = `Open the PR for part ${n}`;
+    } else {
+      p.state = "done";
+      moveOn(f, n);
+    }
+    return `review of part ${n}: ${result}`;
+  });
+}
+
+export function recordPr(flow, n, number) {
+  if (!Number.isInteger(number) || number < 1) fail(`bad PR number "${number}"`);
+  return edit(flow, (f) => {
+    const p = part(f, n);
+    p.pr = number;
+    p.state = "pr";
+    f.phase = "pr";
+    f.next_action = `Wait for PR #${number} to be merged`;
+    return `part ${n} PR #${number}`;
+  });
+}
+
+export function partMerged(flow, n) {
+  return edit(flow, (f) => {
+    const p = part(f, n);
+    p.state = "merged";
+    moveOn(f, n);
+    return `part ${n} merged`;
+  });
+}
+
+export function partClosed(flow, n) {
+  return edit(flow, (f) => {
+    const p = part(f, n);
+    f.status = "needs-you";
+    f.waiting_for = `PR #${p.pr} was closed without merging; decide what to do with part ${n}`;
+    f.next_action = "Wait for your decision";
+    return `part ${n} PR #${p.pr} closed without merging`;
+  });
+}
+
+export function wait(flow, text) {
+  return edit(flow, (f) => {
+    f.status = "needs-you";
+    f.waiting_for = text;
+    return `waiting for you: ${text}`;
+  });
+}
+
+export function block(flow, text) {
+  return edit(flow, (f) => {
+    f.status = "blocked";
+    f.waiting_for = text;
+    return `blocked: ${text}`;
+  });
+}
+
+export function pause(flow) {
+  return edit(flow, (f) => {
+    if (f.status === "done") fail("the flow is done");
+    f.status = "paused";
+    return "paused";
+  });
+}
+
+export function resume(flow) {
+  return edit(flow, (f) => {
+    if (f.status === "done") fail("the flow is done");
+    f.status = "active";
+    f.waiting_for = null;
+    return "resumed";
+  });
+}
