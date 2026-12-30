@@ -3,6 +3,7 @@
 
     python3 tools/install.py            # mods, layout, keys, Architect CLI and skill
     python3 tools/install.py --no-architect-setup
+    python3 tools/install.py --no-hub-setup
     python3 tools/install.py --dry-run  # show what would change
 
 Steps:
@@ -11,7 +12,8 @@ Steps:
 3. Merge keys.json: the "layout:tradaonl" section is ours and is replaced whole; in every
    other section only keys the home does not bind yet are added, nothing is overwritten.
 4. Run Architect's setup (its `architect` CLI and the /architect skill for the agents found).
-5. Run `herdr-app check` on each mod and report failures.
+5. Run Hub's setup (its `hub` CLI, the /hub skill, deny rules and a CLAUDE.md block for Claude Code).
+6. Run `herdr-app check` on each mod and report failures.
 
 It never switches your layout: pick "tradaonl" with Cmd+Shift+L when you're ready.
 """
@@ -69,6 +71,7 @@ def main():
     parser.add_argument("--home")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-architect-setup", action="store_true")
+    parser.add_argument("--no-hub-setup", action="store_true")
     args = parser.parse_args()
     home = home_dir(args.home)
     if not home.is_dir():
@@ -88,6 +91,22 @@ def main():
             subprocess.run([node, str(home / "mods" / "architect" / "bin" / "architect.mjs"), "setup"])
         else:
             print("architect: node not found, skipped setup (needs Node 20+)")
+
+    if not args.no_hub_setup:
+        node = shutil.which("node")
+        if node:
+            cmd = [node, str(home / "mods" / "hub" / "bin" / "hub.mjs"), "setup"]
+            if args.dry_run:
+                cmd.append("--dry-run")
+            if Path(cmd[1]).exists():
+                print("hub setup: adds deny rules and a block to ~/.claude/CLAUDE.md; skip with --no-hub-setup")
+                code = subprocess.run(cmd).returncode
+                if code != 0:
+                    print(f"hub setup: failed with exit code {code}")
+            else:
+                print("hub: not installed in the home yet, skipped setup (run without --dry-run first)")
+        else:
+            print("hub: node not found, skipped setup (needs Node 20+)")
 
     if args.dry_run:
         return

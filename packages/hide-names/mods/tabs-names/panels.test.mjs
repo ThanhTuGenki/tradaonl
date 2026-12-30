@@ -62,3 +62,16 @@ test("a tooltip has the key that is bound to what its button does, and Herdr's o
   assert.deepEqual(tips([changes, database], []), ["Git", "Databases"]);
   assert.deepEqual(tips([{ id: "changes", content: { mod: "changes" } }], bindings), ["Changes"]);
 });
+
+test("Hub stands after Extensions, only while its block shows its mod", () => {
+  const extensions = { id: "extensions", content: { mod: "extensions" } }, hub = { id: "hub", type: "block", content: { mod: "hub" } };
+  const { buttons, enabled } = panelTools({ children: [hub, files, changes, search, extensions] }, null);
+  assert.deepEqual(buttons.map(b => [b.label, b.width]), [["Files", 64], ["Search", 78], ["Git", 54], ["Extensions", 102], ["Hub", 60]]);
+  assert.equal(buttons.at(-1).icon, "mods/hub/hub.svg");
+  assert.ok(enabled.has("hub"), "a space's choice of it is restored");
+  for (const child of [{ ...hub, hidden: true }, { id: "hub", content: { mod: "other" } }]) {
+    const off = panelTools({ children: [files, child] }, ["files", "hub"]);
+    assert.deepEqual(off.buttons.map(b => b.id), ["files"]);
+    assert.ok(!off.enabled.has("hub"));
+  }
+});

@@ -9,6 +9,7 @@ const definitions = [
   { id: "issues", mod: "issues", label: "Issues", icon: "mods/issues/issues.svg", width: 74 },
   { id: "database", mod: "database-explorer", label: "Databases", icon: "mods/database-explorer/database.svg", width: 102, toggle: "toggle-database" },
   { id: "extensions", mod: "extensions", label: "Extensions", icon: "mods/extensions/extensions.svg", width: 102 },
+  { id: "hub", mod: "hub", label: "Hub", icon: "mods/hub/hub.svg", width: 60 },
 ];
 
 export function panelTools(body, workspace) {

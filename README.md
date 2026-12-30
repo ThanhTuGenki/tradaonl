@@ -24,6 +24,7 @@ and review an agent's plan as diagrams before it writes code.
 | `back-and-forward`, `quick-actions`, `pane-menu` | Go back to where you were, saved project commands, equalize panes |
 | `tradaonl-settings` | One dialog to turn features on and off |
 | `extensions` | Skills, plugins and MCP servers of Claude Code and Codex in one panel |
+| `hub` | Track agent work across projects: approve specs and plans, merge PRs, and agents start on PR events |
 | `architect` | Agents write a plan with D2 diagrams; review it in a Plan tab before they build |
 
 The full feature guide is in [docs/feature-guide.md](docs/feature-guide.md); each mod has notes in

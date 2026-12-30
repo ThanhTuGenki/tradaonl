@@ -491,6 +491,13 @@
                           "content": {
                             "mod": "extensions"
                           }
+                        },
+                        {
+                          "id": "hub",
+                          "type": "block",
+                          "content": {
+                            "mod": "hub"
+                          }
                         }
                       ]
                     }

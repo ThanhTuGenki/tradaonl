@@ -1,0 +1,167 @@
+// The board panel's pure helpers: what a button runs, how a CLI answer is read, where an agent
+// starts. No imports, so both Herdr and `node --test` can load it (test/board-panel.test.mjs).
+
+// The words on each button. "…" where a dialog asks first (docs/agents/design.md, "Wording").
+export const ACTION_LABELS = {
+  "approve": "Approve",
+  "approve-merge": "Approve & merge…",
+  "continue": "Continue",
+  "pause": "Pause",
+  "resume": "Resume",
+  "open-pr": "Open PR",
+  "open-spec": "Open spec",
+  "open-plan": "Open plan",
+};
+
+// The two that act for the user on GitHub or on a gate: the primary buttons.
+export const PRIMARY = new Set(["approve", "approve-merge"]);
+
+export const shortHead = (head) => String(head ?? "").slice(0, 7);
+
+// The merge confirmation's words: the PR's number, its real title, head and base branches (from
+// pr-check's facts), the commit the board saw, and the flow. Long text is cut short; the CLI checks the rest.
+export function mergeDialog(row, action) {
+  const cut = (s, n) => {
+    const t = String(s ?? "").replace(/\s+/g, " ").trim();
+    return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+  };
+  const title = cut(action.title, 120);
+  return {
+    title: `Merge PR #${action.pr}?`,
+    detail: `${title ? `“${title}”` : "(unknown title)"} from ${cut(action.branch, 80) || "(unknown branch)"} into ${cut(action.base, 80) || "(unknown base)"} at commit ${shortHead(action.head)}, for “${cut(row.title, 80)}” in ${row.project}. Hub merges it only if GitHub still has this commit on the part's branch, every check passed and the PR can merge.`,
+  };
+}
+
+// What a button does, as data: `hub` (CLI arguments, the first word the command, so the deny rules
+// `Bash(*hub approve*)` keep matching), `launch` (an agent's first message), `url` or `file`.
+// Every hub call names its project, since the board runs outside any checkout.
+export function commandFor(action, row) {
+  const project = ["--project", row.project];
+  switch (action.type) {
+    case "approve":
+      return { kind: "hub", args: ["approve", row.flow, "--gate", action.gate, ...project, "--from-board", "--json"] };
+    case "approve-merge":
+      return { kind: "hub", args: ["merge", row.flow, String(action.part), "--head", action.head, ...project, "--from-board", "--json"] };
+    case "pause":
+    case "resume":
+      return { kind: "hub", args: [action.type, row.flow, ...project, "--json"] };
+    case "continue":
+      return { kind: "launch", task: `/hub continue ${row.flow}` };
+    case "open-pr":
+      return action.url ? { kind: "url", url: action.url } : { kind: "error", error: "This project has no GitHub repository" };
+    case "open-spec":
+    case "open-plan":
+      return row.dir ? { kind: "file", path: `${row.dir}/${action.type === "open-spec" ? "spec" : "plan"}.md` } : { kind: "error", error: "This flow has no folder" };
+    default:
+      return { kind: "error", error: `Unknown action ${action.type}` };
+  }
+}
+
+const lastLine = (s) => String(s ?? "").trim().split("\n").filter((l) => l.trim()).pop() ?? "";
+
+// An exec result of `hub … --json` as `{ json }` or `{ error }`, never a throw. A non-zero exit
+// gives the CLI's `error` text, else the last line of stderr, else the exit code.
+export function readAnswer(r) {
+  if (!r || r.failed) return { error: r?.failed ? `Couldn't run hub: ${r.failed}` : "Couldn't run hub" };
+  let json = null;
+  try {
+    json = JSON.parse(lastLine(r.stdout));
+  } catch {}
+  if (r.code !== 0) return { error: (json && typeof json.error === "string" && json.error) || lastLine(r.stderr) || `hub exited with code ${r.code}` };
+  if (!json || typeof json !== "object") return { error: "hub gave no answer" };
+  if (typeof json.error === "string") return { error: json.error };
+  return { json };
+}
+
+const trim = (p) => String(p ?? "").replace(/[\\/]+$/, "");
+// The repository of `repos` that `cwd` is in (the deepest, when one holds another), or null.
+export function repoOf(cwd, repos) {
+  const c = trim(cwd);
+  if (!c) return null;
+  let best = null;
+  for (const r of repos ?? []) {
+    const root = trim(r);
+    if (root && (c === root || c.startsWith(root + "/")) && (!best || root.length > best.length)) best = root;
+  }
+  return best;
+}
+
+// Where an agent for this project starts: a space on this computer with a terminal in one of the
+// project's repositories (the shown space first), as `{ space, folder }`, else `{ space: null,
+// folder }` with the first repository, for a new space.
+export function placeFor(repos, spaceList, paneList) {
+  const tabsOf = new Map();
+  for (const s of spaceList ?? []) {
+    if (s.machine) continue;
+    for (const t of s.tabs ?? []) tabsOf.set(t.id, s);
+  }
+  const hits = [];
+  for (const p of paneList ?? []) {
+    if (!p.terminal) continue;
+    const s = tabsOf.get(p.tab), folder = s && repoOf(p.cwd, repos);
+    if (folder) hits.push({ space: s.id, folder, active: Boolean(s.active) });
+  }
+  const hit = hits.find((h) => h.active) ?? hits[0];
+  if (hit) return { space: hit.space, folder: hit.folder };
+  return { space: null, folder: repos?.[0] ?? null };
+}
+
+// The `tab.new` or `space.new` command that starts `argv` with `task` there.
+export function launchCommand(place, argv, task, title, focus = true) {
+  const name = String(title ?? "").slice(0, 40);
+  if (place.space) return ["tab.new", { space: place.space, folder: place.folder, argv, task, name, focus }];
+  return ["space.new", { ...(place.folder ? { folder: place.folder } : {}), machine: "", argv, task, tab: name, focus }];
+}
+
+// The project names of a status answer, in order.
+export const projectNames = (status) => (status?.projects ?? []).map((p) => p.name);
+
+// The sections with only one project's rows ("" or a gone name: all of them).
+export function filterSections(sections, project, names = []) {
+  if (!project || !names.includes(project)) return sections;
+  return sections.map((s) => ({ ...s, rows: s.rows.filter((r) => r.project === project) }));
+}
+
+// Continue on a flow whose current part waits on its PR passes the events handed out for it that no
+// agent has handled yet (`hub show --json`'s `unhandled`), so a claimed event is never lost.
+export function needsEvents(flow) {
+  const p = (flow?.parts ?? []).find((x) => x.n === flow.current_part);
+  return p?.state === "pr";
+}
+export const continueTask = (flow, keys) => (keys?.length ? `/hub continue ${flow} --events ${keys.join(",")}` : `/hub continue ${flow}`);
+
+// After Approve & merge: the next part's agent, when the flow (as `hub merge` answered it) is still
+// active and a part is still to do (spec §4).
+export function afterMerge(flow, pr) {
+  if (!flow || flow.status !== "active" || !(flow.parts ?? []).some((p) => p.state === "todo")) return null;
+  return `/hub continue ${flow.id} --events merged:${pr}`;
+}
+
+// A merge waiting for its confirmation: one at a time, under an unguessable token, for 2 minutes.
+export const MERGE_TTL_MS = 120000;
+const hex4 = (n) => n.toString(16).padStart(4, "0");
+export function newToken(rand) {
+  const c = globalThis.crypto;
+  if (!rand && typeof c?.getRandomValues === "function") return Array.from(c.getRandomValues(new Uint16Array(6)), hex4).join("");
+  const r = rand ?? Math.random;
+  return Array.from({ length: 6 }, () => hex4(Math.floor(r() * 0x10000))).join("");
+}
+// The dialog's Merge comes back in shared state as `{ id, token, at }`. The pending merge if that
+// answer is for it (id and token) and it has not expired, else null.
+export function confirmedMerge(pending, answer, now = Date.now()) {
+  if (!pending || !answer || typeof answer !== "object") return null;
+  if (answer.id !== pending.id || typeof answer.token !== "string" || answer.token !== pending.token) return null;
+  return now - pending.at < MERGE_TTL_MS ? pending : null;
+}
+
+// A manual launch of the same flow and task within this long is a second press: ignored.
+export const RELAUNCH_MS = 10000;
+export function pressedAgain(recent, once, now = Date.now()) {
+  const at = recent.get(once);
+  if (at != null && now - at < RELAUNCH_MS) return true;
+  recent.set(once, now);
+  return false;
+}
+
+// The key of a row, for its error line and its busy button.
+export const rowKey = (row) => (row.flow ? `${row.project}/${row.flow}` : `${row.project}#${row.itemId}`);
