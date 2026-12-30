@@ -15,7 +15,7 @@ USAGE_PANEL = (
 # The builders of the controls. The first mod holds the source.
 CONTROLS = ("database-explorer", "agent-usage", "back-and-forward", "file-editor", "file-explorer", "git-diff", "git-panel",
             "go-to", "go-to-file", "issues", "machine-stats", "mark-agents-unread", "tradaonl-settings", "project-search", "quick-actions",
-            "spaces-sidebar", "spotify-mini")
+            "spaces-sidebar", "spotify-mini", "hub")
 
 COPIES = {
     **{file: {"agent-usage", "tradaonl-settings"} for file in USAGE_PANEL},
@@ -31,7 +31,7 @@ COPIES = {
     "goodie.js": {"tabs-names", "pane-names"},
     "syntax.js": {"file-editor", "git-diff"},
     "wrap.js": {"file-editor", "git-diff"},
-    "sh.js": {"agent-usage", "file-editor", "file-explorer", "git-diff", "git-panel", "go-to-file", "mark-agents-unread", "project-search", "spaces-sidebar", "machine-stats", "pane-menu"},
+    "sh.js": {"agent-usage", "file-editor", "file-explorer", "git-diff", "git-panel", "go-to-file", "mark-agents-unread", "project-search", "spaces-sidebar", "machine-stats", "pane-menu", "hub"},
     "stats-row.js": {"machine-stats", "spaces-sidebar"},
     # The icons stats-row.js draws: svg() reads a mod's pictures from its own folder.
     **{f"stat-{name}.svg": {"machine-stats", "spaces-sidebar"} for name in ("cpu", "gpu", "ram", "disk", "power", "temp")},
