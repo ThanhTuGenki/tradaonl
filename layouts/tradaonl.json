@@ -249,8 +249,8 @@
   ],
   "background": {
     "gradient": [
-      "#252d4d",
-      "#1b1a2e"
+      "raised",
+      "chrome"
     ],
     "angle": 160
   },

@@ -24,3 +24,11 @@ test("colors.accent is #cdb27a and colors.blocked is #d88a8a", () => {
   assert.equal(ansi[2], "#93c4a8");
   assert.equal(ansi[5], "#b9a6e0");
 });
+
+test("the root background names theme colors, so the light theme gets a light one", () => {
+  const { background } = read("layouts/tradaonl.json");
+  assert.ok(Array.isArray(background.gradient) && background.gradient.length >= 2);
+  for (const stop of background.gradient) assert.doesNotMatch(stop, /^#/, `${stop} is hex: it would stay dark in the light theme`);
+  const { colors } = read("themes/fantasy-glass.json");
+  for (const stop of background.gradient) assert.ok(stop in colors, `${stop} is a color of the theme`);
+});
