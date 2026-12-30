@@ -14,11 +14,11 @@
 // `{ waiting, doneToday }`, written only when one of them changes.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, ScrollHandle } from "gpui-base";
-import { theme, shared, setShared, spaces, agents, focused, layout, window, run, checking, props, nextCommand } from "herdr";
+import { theme, shared, setShared, spaces, agents, focused, layout, window, run, checking, props, nextCommand, settings } from "herdr";
 import * as C from "./controls.js";
 import { scanLive, deliverLive } from "./terminals.js";
 import {
-  orderCards, keyFor, actionsFor, namesFor, waitingCount, outcome, settle, rollDay, emptyHistory, age, hubCardsFrom,
+  orderCards, keyAction, keepFocus, moveFocus, actionsFor, namesFor, waitingCount, outcome, settle, rollDay, emptyHistory, age, hubCardsFrom,
   panelShown, shouldPoll, sharedValue, sameShared,
 } from "./cards.js";
 
@@ -41,7 +41,7 @@ const RIBBON = {
 // Shared by both copies (see above). `version` goes up whenever something the panel draws changes.
 const M = {
   agentCards: [], history: emptyHistory(Date.now()), dismissed: new Set(), notice: null, error: null,
-  busy: null, scanning: false, lastScan: 0, wantedAt: 0, version: 0,
+  busy: null, toHub: new Map(), scanning: false, lastScan: 0, wantedAt: 0, version: 0,
 };
 
 const plain = (label) => String(label ?? "").replace(/\s*\(recommended\)\s*$/i, "");
@@ -57,7 +57,8 @@ export default class Commissions extends View {
       this.input = InputState.new({ placeholder: "Your answer" });
       this.input.on("submit", (_e, cx) => this.sendTyped(cx));
       this.typing = null; // the id of the card whose "Other answer" field is open
-      this.focusId = null;
+      this.focusId = null; // the card the keys act on: only one the person picked (click, Up, Down)
+      this.focusedAt = 0;
       this.showHistory = false;
       try { this.scope = localStorage.getItem("scope") === "space" ? "space" : "all"; } catch { this.scope = "all"; }
     }
@@ -137,9 +138,19 @@ export default class Commissions extends View {
     if (k.action === "other") return this.startTyping(card);
     // Hub: a request the hub mod answers. "approve-merge" only opens Hub's own confirmation dialog
     // (confirmMerge → hub.mergeYes → takeConfirmation); nothing here merges.
+    // Held back while an answer is on its way, and sent once per card: the card says "Sent to Hub"
+    // until Hub takes it off `hub.cards`.
     if (k.action === "approve" || k.action === "confirmMerge") {
+      if (M.busy || M.toHub.has(card.id)) return;
+      M.toHub.set(card.id, Date.now());
       setShared("hub.request", { id: card.id, action: k.action === "confirmMerge" ? "approve-merge" : "approve", at: Date.now() });
+      M.version++;
     }
+  }
+
+  setFocus(id) {
+    if (id !== this.focusId) this.focusedAt = Date.now();
+    this.focusId = id;
   }
 
   answer(card, choice, cx, words) {
@@ -185,7 +196,7 @@ export default class Commissions extends View {
 
   startTyping(card) {
     this.typing = card.id;
-    this.focusId = card.id;
+    this.setFocus(card.id);
     this.input.set_value("");
     this.input.focus();
   }
@@ -214,20 +225,23 @@ export default class Commissions extends View {
       if (e.key === "escape") { cx.stop_propagation(); this.stopTyping(); cx.notify(); }
       return;
     }
-    const list = this.shown ?? [], i = Math.max(0, list.findIndex((c) => c.id === this.focusId));
+    // A held key's repeats do nothing: one press, one answer.
+    if (e.is_held) return;
+    const list = this.shown ?? [];
     if (e.key === "up" || e.key === "down") {
-      if (!list.length) return;
-      const next = Math.min(list.length - 1, Math.max(0, i + (e.key === "up" ? -1 : 1)));
-      this.focusId = list[next].id;
-      this.scroll.scroll_to_item(next);
+      const next = moveFocus(list, this.focusId, e.key);
+      if (next == null) return;
+      this.setFocus(next);
+      this.scroll.scroll_to_item(list.findIndex((c) => c.id === next));
       cx.stop_propagation();
       cx.notify();
       return;
     }
-    const k = keyFor(list[i], e.key);
+    // Only the card the person focused, and no answer key just after the focus moved.
+    const k = keyAction(list, this.focusId, e.key, { now: Date.now(), focusedAt: this.focusedAt });
     if (!k) return;
     cx.stop_propagation();
-    this.act(list[i], k, cx);
+    this.act(list.find((c) => c.id === this.focusId), k, cx);
     cx.notify();
   }
 
@@ -239,12 +253,25 @@ export default class Commissions extends View {
     return C.tabbed(this, cx, this.handle, () => this.draw());
   }
 
-  ribbon(t, kind) {
+  // The kind's word, and after it the short form of what it is about ("Bash · cat > plan.txt").
+  ribbon(t, kind, brief = null) {
     const [word, color] = RIBBON[kind] ?? RIBBON.question;
     const c = color(t);
     return h_flex().gap(5).items_center().text_color(c)
       .child(svg(SPARKLE).size(11).flex_none())
-      .child(div().font_family(serif()).text_size(11.5).child(word));
+      .child(div().flex_none().font_family(serif()).text_size(11.5).child(word))
+      .when(Boolean(brief), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`· ${brief}`)));
+  }
+
+  // The dialog's body in the terminal's font, lines kept as drawn (never wrapped: a long command
+  // scrolls sideways), up to 160 px tall, then it scrolls down. Its height is set, from rows of a
+  // set height: a scroll area left to size itself came out a row too tall, and the card under it
+  // a row too short (its last row drawn over the border; seen in Herdr 0.1.21).
+  body(t, card) {
+    const lines = String(card.body).split("\n"), ROW = 18;
+    return v_flex().id(`body-${card.id}`).flex_none().items_start().h(Math.min(160, lines.length * ROW + 12)).overflow_scrollbar().px(8).py(6).rounded(8).bg(t.raised)
+      .font_family(settings()?.font_family ?? "JetBrains Mono").text_size(11.5).text_color(t.foreground)
+      .children(lines.map((l) => div().flex_none().h(ROW).whitespace_nowrap().child(l || " ")));
   }
 
   programIcon(t, p) {
@@ -257,11 +284,13 @@ export default class Commissions extends View {
   frame(t, card, on) {
     return v_flex().id(`card-${card.id}`).flex_none().p(10).gap(6).rounded(13).bg(t.surface).border_1()
       .border_color(on ? t.accent : t.border)
-      .on_click((_e, cx) => { this.focusId = card.id; this.handle.focus(); cx.notify(); });
+      .on_click((_e, cx) => { this.setFocus(card.id); this.handle.focus(); cx.notify(); });
   }
 
   agentCard(t, card, on, names) {
     const key = card.id, a = actionsFor(card), busy = M.busy === card.id;
+    // An approval's or a decision's dialog as drawn (the command, the diff): read before any pill.
+    const shows = (card.kind === "approval" || card.kind === "decision") && Boolean(card.body);
     const head = h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
       .when(Boolean(card.program?.icon), (el) => el.child(this.programIcon(t, card.program)))
       .child(div().flex_shrink(1).min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground).child(names.agent || card.program?.name || "Agent"))
@@ -272,20 +301,22 @@ export default class Commissions extends View {
       const label = plain(o.label);
       const pill = C.control(t, `opt-${key}-${o.n}`, (cx) => this.answer(card, o.n, cx, label), {
         name: `${o.n} ${label}${o.recommended ? ", recommended" : ""}`, still: Boolean(M.busy), hover: (s) => s.bg(t.selected),
-      }).justify_start().w_full().h(30).px(10).gap(8).rounded(15).text_size(12).text_color(t.foreground)
+      }).justify_start().w_full().min_h(30).px(10).py(6).gap(8).rounded(15).text_size(12).text_color(t.foreground)
         .bg(o.recommended ? t.accent + "10" : t.hover);
       if (o.recommended) pill.border_color(t.accent + "88");
       return pill
         .child(h_flex().size(17).flex_none().items_center().justify_center().rounded_full().border_1().border_color(t.input)
           .text_size(10).text_color(t.muted).child(String(o.n)))
-        .child(div().flex_1().min_w(0).truncate().child(label))
+        // A long label wraps: the whole of what an option does is read before it is pressed.
+        .child(div().flex_1().min_w(0).whitespace_normal().child(label))
         .when(o.recommended, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.accent).child("recommended")));
     });
     const typing = this.typing === card.id;
     return this.frame(t, card, on)
       .child(head)
-      .child(this.ribbon(t, card.kind))
+      .child(this.ribbon(t, card.kind, shows ? card.brief : null))
       .when(Boolean(card.title), (el) => el.child(div().text_size(13).whitespace_normal().text_color(t.foreground).child(card.title)))
+      .when(shows, (el) => el.child(this.body(t, card)))
       .when(!a.options.length && card.options?.length > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child("Answer in the terminal")))
       .when(options.length > 0, (el) => el.child(v_flex().gap(5).children(options)))
       .when(busy, (el) => el.child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
@@ -303,7 +334,7 @@ export default class Commissions extends View {
   }
 
   hubCard(t, card, on, names) {
-    const key = card.id, merge = card.kind === "merge";
+    const key = card.id, merge = card.kind === "merge", sent = M.toHub.has(card.id);
     return this.frame(t, card, on)
       .child(h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
         .child(div().flex_none().text_size(12.5).font_medium().text_color(t.foreground).child("Hub"))
@@ -315,7 +346,8 @@ export default class Commissions extends View {
       .when(Boolean(card.detail), (el) => el.child(div().text_size(11).text_color(t.muted).child(String(card.detail))))
       .child(h_flex().gap(6).items_center()
         .child(C.button(t, `hub-${key}`, merge ? "Approve & merge…" : "Approve", (cx) => this.act(card, { action: merge ? "confirmMerge" : "approve" }, cx),
-          { place: "panel", kind: "primary" }))
+          { place: "panel", kind: "primary", still: sent || Boolean(M.busy) }))
+        .when(sent, (el) => el.child(div().text_size(11).text_color(t.muted).child("Sent to Hub")))
         .child(div().flex_1())
         .child(C.icon(t, `dismiss-${key}`, C.chrome("x"), "Dismiss (Esc)", () => this.dismiss(card), { place: "row" })));
   }
@@ -346,7 +378,9 @@ export default class Commissions extends View {
     const list = orderCards(agentCards, hubCards, this.scope, space);
     const waiting = agentCards.length + hubCards.length;
     this.shown = list;
-    if (!list.some((c) => c.id === this.focusId)) this.focusId = list[0]?.id ?? null;
+    // A card gone takes the focus with it: no other card gets the keys until the person picks one.
+    this.focusId = keepFocus(list, this.focusId);
+    for (const id of M.toHub.keys()) if (!hubCards.some((c) => c.id === id)) M.toHub.delete(id);
     if (this.typing && !list.some((c) => c.id === this.typing)) this.typing = null;
     const spaceName = new Map(spaces().map((s) => [s.id, s.name]));
     const notice = M.notice;

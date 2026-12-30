@@ -342,3 +342,51 @@ test("a non-agent terminal never makes a card", async () => {
   const shell = { ...term("t9", { status: "blocked", report: DIALOG_REPORT }), program: { key: "shell", name: "zsh", agent: false }, agent: null };
   assert.deepEqual(await scan([shell], screens({ t9: fixture("claude-dialog") })), []);
 });
+
+// What an approval approves: the card carries the dialog's body (the command, the diff) so the
+// panel never offers Yes on a title alone.
+test("the Bash card carries the command in its body, and a short form of it", async () => {
+  const t7 = term("t7", { status: "blocked", report: { msg: "" } });
+  const [card] = await scan([t7], screens({ t7: fixture("claude-bash") }));
+  assert.equal(card.kind, "approval");
+  for (const line of ["cat > plan.txt <<'EOF'", "1. Yes", "Do you want to proceed?", "EOF"]) assert.ok(card.body.split("\n").includes(line), line);
+  assert.ok(!/│|╌/.test(card.body), "the gutter and the dashed rules come off");
+  assert.ok(!card.body.includes("4. No"), "the options are not in the body");
+  assert.equal(card.brief, "Bash · cat > plan.txt <<'EOF'");
+});
+
+test("the edit card carries the diff in its body, lines kept as drawn", async () => {
+  const t8 = term("t8", { status: "blocked", report: { kind: "permission", msg: "approve Edit: note.txt" } });
+  const [card] = await scan([t8], screens({ t8: fixture("claude-edit") }));
+  const lines = card.body.split("\n");
+  assert.ok(lines.includes("1 -hello world") && lines.includes("1 +goodbye world"));
+  assert.equal(lines[0], "Edit file");
+  assert.equal(card.brief, "Edit · note.txt");
+  assert.equal(card.options[1].label, "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)");
+  assert.equal(typeof card.guard.screen, "string", "the joined label still lines up with the screen");
+});
+
+test("a Codex command dialog makes a card with no options to press and no '? ' mark", async () => {
+  const t5 = term("t5", { status: "blocked", report: { kind: "permission", msg: "approve command: printf" }, program: CODEX, app: "codex" });
+  const [card] = await scan([t5], screens({ t5: fixture("codex-command") }));
+  assert.equal(card.kind, "approval");
+  assert.deepEqual(card.options, []);
+  assert.equal(card.guard.screen, null);
+  assert.equal(card.body, null);
+  const t6 = term("t6", { status: "blocked", report: { msg: "" }, program: CODEX, app: "codex" });
+  const [q] = await scan([t6], screens({ t6: "codex\n────────────────────────────────────────\n? Allow command?\n\n npm test\n\n❯ 1. Yes\n  2. No\n" }));
+  assert.equal(q.title, "Allow command?");
+});
+
+test("a failure after the number went closes the card as partial, so it is never pressed again", async () => {
+  const t1 = term("t1", { status: "blocked", report: DIALOG_REPORT });
+  const [card] = await scan([t1], screens({ t1: fixture("claude-dialog") }));
+  const keys = [];
+  const sendKeys = async (a, k) => { keys.push(k); if (k === "enter") throw new Error("gone"); };
+  assert.equal(await deliver(card, 1, { readScreen: screens({ t1: fixture("claude-dialog") }), sendKeys, terminal: liveAs(t1), sleep: async () => {} }), "partial");
+  assert.deepEqual(keys, ["1", "enter"]);
+  // The wait after the number failing: partial too.
+  const t2 = term("t2", { status: "blocked", report: DIALOG_REPORT });
+  const [again] = await scan([t2], screens({ t2: fixture("claude-dialog") }));
+  assert.equal(await deliver(again, 1, { readScreen: screens({ t2: fixture("claude-dialog") }), sendKeys: async () => {}, terminal: liveAs(t2), sleep: async () => { throw new Error("stopped"); } }), "partial");
+});

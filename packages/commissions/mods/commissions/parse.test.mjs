@@ -32,6 +32,17 @@ test("Claude Code: permission prompts on screen (real captures)", () => {
   assert.equal(b.options[3].label, "No");
 });
 
+test("a wrapped option label is joined; a description under an option is not", () => {
+  const e = parseScreen(fixture("claude-edit"));
+  assert.equal(e.options[1].label, "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)");
+  assert.equal(e.options[1].detail, "");
+  const b = parseScreen(fixture("claude-bash"));
+  assert.equal(b.options[1].label, "Yes, and always allow access to /home/you/project from this project");
+  const d = parseScreen(fixture("claude-dialog"));
+  assert.equal(d.options[1].label, "Red");
+  assert.equal(d.options[1].detail, "Use red for the heading.");
+});
+
 test("Claude Code: the status report carries the dialog", () => {
   const q = parseReport({ kind: "question", msg: "answer: Which colour should the heading be? (Green (Recommended) · Red · Blue)" });
   assert.equal(q.kind, "DECISION");

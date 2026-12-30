@@ -62,19 +62,27 @@ export function parseScreen(text) {
   // before the question line ("│ Which colour?"): the borders come off first.
   const lines = (text ?? "").replace(/\r/g, "").split("\n").map((l) => l.replace(/^\s*│\s?/, "").replace(/\s*│\s*$/, ""));
   // Only the dialog at the bottom: start after the last rule above the first option run.
-  let options = [], cursor = null, context = "", question = "";
+  let options = [], cursor = null, context = "", question = "", firstAt = -1;
   for (let i = 0; i < lines.length; i++) {
     const m = OPTION.exec(lines[i]);
     if (!m) continue;
     const n = Number(m[2]);
     if (options.length && n !== options.at(-1).n + 1) { options = []; cursor = null; }
     if (!options.length && n !== 1) continue;
-    const detail = lines[i + 1] && !OPTION.test(lines[i + 1]) && !RULE.test(lines[i + 1]) && /^\s{4,}\S/.test(lines[i + 1]) ? lines[i + 1].trim() : "";
-    options.push({ n, label: m[3], detail });
+    // tradaonl: a label too long for the terminal goes on in indented lines under it. A line
+    // that starts with anything but a capital letter is that label going on ("session
+    // (shift+tab)"); one that starts with a capital is the option's description, as
+    // AskUserQuestion draws one under each option ("Use red for the heading.").
+    const under = (l) => l != null && !OPTION.test(l) && !RULE.test(l) && /^\s{4,}\S/.test(l);
+    let label = m[3], j = i + 1;
+    while (under(lines[j]) && !/^[A-Z]/.test(lines[j].trim())) { label = `${label} ${lines[j].trim()}`; j++; }
+    const detail = under(lines[j]) ? lines[j].trim() : "";
+    if (!options.length) firstAt = i;
+    options.push({ n, label, detail });
     if (m[1]) cursor = n;
   }
   if (options.length) {
-    const first = lines.findIndex((l) => OPTION.exec(l)?.[2] === "1" && l.includes(options[0].label));
+    const first = firstAt;
     for (let i = first - 1; i >= 0 && first - i < 12; i--) {
       const l = lines[i].trim();
       if (!l || RULE.test(l)) continue;

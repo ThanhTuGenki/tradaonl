@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   orderCards, keyFor, actionsFor, canAnswer, canType, namesFor, waitingCount, outcome, settle, rollDay, dayKey,
-  msToMidnight, age, hubCardsFrom, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory,
+  msToMidnight, age, hubCardsFrom, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory, keyAction, keepFocus, moveFocus, FOCUS_QUIET_MS,
 } from "./cards.js";
 import * as alias from "./alias.js";
 
@@ -216,4 +216,40 @@ test("a card's age", () => {
   assert.equal(age(4 * 60000), "4m");
   assert.equal(age(125 * 60000), "2h");
   assert.equal(age(3 * 1440 * 60000), "3d");
+});
+
+test("an approval or decision with no body offers Open terminal only", () => {
+  for (const kind of ["approval", "decision"]) {
+    const a = actionsFor(dialog({ kind, body: null }));
+    assert.deepEqual([a.options, a.other, a.open, a.primary], [[], false, true, "open"], kind);
+    assert.equal(keyFor(dialog({ kind, body: "  " }), "1"), null);
+    assert.equal(actionsFor(dialog({ kind, body: "$ npm test" })).options.length, 2);
+  }
+  // A question's title is what it asks: its options stay without a body.
+  assert.equal(actionsFor(dialog({ kind: "question", body: null })).options.length, 2);
+});
+
+test("keys act only on the focused card, never on a held key or within the quiet time", () => {
+  const list = [dialog({ id: "a" }), dialog({ id: "b" })];
+  const calm = { now: 5000, focusedAt: 1000 };
+  assert.equal(keyAction(list, null, "enter", calm), null, "no focus: nothing");
+  assert.equal(keyAction(list, "gone", "1", calm), null, "a focus on a card no longer shown: nothing");
+  assert.deepEqual(keyAction(list, "b", "2", calm), { action: "pick", n: 2 });
+  assert.equal(keyAction(list, "b", "2", { ...calm, held: true }), null, "a held key's repeats do nothing");
+  assert.equal(keyAction(list, "b", "enter", { now: 1400, focusedAt: 1000 }), null, "Enter right after the focus moved");
+  assert.equal(keyAction(list, "b", "1", { now: 1000 + FOCUS_QUIET_MS - 1, focusedAt: 1000 }), null);
+  assert.deepEqual(keyAction(list, "b", "1", { now: 1000 + FOCUS_QUIET_MS, focusedAt: 1000 }), { action: "pick", n: 1 });
+  assert.deepEqual(keyAction(list, "b", "escape", { now: 1100, focusedAt: 1000 }), { action: "dismiss" });
+});
+
+test("the focus never slides to another card", () => {
+  const list = [dialog({ id: "a" }), dialog({ id: "b" })];
+  assert.equal(keepFocus(list, "b"), "b");
+  assert.equal(keepFocus(list, "gone"), null);
+  assert.equal(keepFocus([], "a"), null);
+  assert.equal(moveFocus(list, null, "down"), "a");
+  assert.equal(moveFocus(list, null, "up"), "b");
+  assert.equal(moveFocus(list, "a", "down"), "b");
+  assert.equal(moveFocus(list, "b", "down"), "b");
+  assert.equal(moveFocus([], "a", "down"), null);
 });

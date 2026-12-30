@@ -31,6 +31,21 @@ export const squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 // null, so nothing can be pressed, when no options are shown, no raw top edge is found or the
 // dialog is taller than MAX_DIALOG lines.
 export function dialogText(text) {
+  const r = dialogRange(text);
+  if (!r) return null;
+  const out = [];
+  for (let i = r.top + 1; i <= r.end; i++) {
+    const m = r.best.at.get(i);
+    const line = squash(m ? `${m[2]}. ${m[3]}` : r.raw[i]);
+    if (line) out.push(line);
+  }
+  return out.join("\n");
+}
+
+// The dialog's lines and where its parts are: `raw` (the screen's lines), `top` (its top edge),
+// `best` (the run of options: start, end, the matches by line) and `end` (the last line of the
+// options, wrapped labels included). null as dialogText() says.
+function dialogRange(text) {
   const raw = (text ?? "").replace(/\r/g, "").split("\n");
   const lines = raw.map((l) => l.replace(/^\s*│\s?/, "").replace(/\s*│\s*$/, ""));
   let run = null, best = null;
@@ -49,13 +64,41 @@ export function dialogText(text) {
   let end = best.end;
   while (end + 1 < lines.length && /^\s{4,}\S/.test(raw[end + 1]) && !OPTION.test(lines[end + 1])) end++;
   if (end - top > MAX_DIALOG) return null;
-  const out = [];
-  for (let i = top + 1; i <= end; i++) {
-    const m = best.at.get(i);
-    const line = squash(m ? `${m[2]}. ${m[3]}` : raw[i]);
-    if (line) out.push(line);
+  return { raw, top, best, end };
+}
+
+// tradaonl: what the dialog shows above its options, for the card to show before anything is
+// pressed: the tool line ("Bash command", "Edit file"), what Claude says it does, the command or
+// the diff, and the question. Lines keep their shape (indents, the diff's -/+ columns); the
+// command's ` │ ` gutter and the dashed ╌ rules around it come off, and so does the one space
+// every line starts with. `brief`: the tool's name and the first line of the command (Bash), or
+// of what it acts on (the file), as in "Bash · cat > plan.txt". Both null where dialogText() is
+// null: nothing to show, so the card can't be answered from the panel either.
+const DASHED = /^\s*╌{3,}\s*$/;
+export function dialogBody(text) {
+  const r = dialogRange(text);
+  if (!r) return { body: null, brief: null };
+  const lines = [], code = [];
+  let inCode = false;
+  for (let i = r.top + 1; i < r.best.start; i++) {
+    // Claude Code draws the whole dialog from the second column.
+    const l = r.raw[i].replace(/\s+$/, "").replace(/^ /, "");
+    if (DASHED.test(l)) { inCode = !inCode; continue; }
+    const gutter = /^│ ?/.exec(l);
+    const line = gutter ? l.slice(gutter[0].length) : l;
+    lines.push(line);
+    if (inCode && line.trim()) code.push(line);
   }
-  return out.join("\n");
+  while (lines.length && !lines[0].trim()) lines.shift();
+  while (lines.length && !lines.at(-1).trim()) lines.pop();
+  const squeezed = lines.filter((l, i) => l.trim() || lines[i - 1]?.trim());
+  const indent = Math.min(...squeezed.filter((l) => l.trim()).map((l) => /^ */.exec(l)[0].length));
+  const body = squeezed.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join("\n");
+  if (!body.trim()) return { body: null, brief: null };
+  const words = squeezed.map((l) => l.trim()).filter(Boolean);
+  const tool = words[0].split(/\s+/)[0];
+  const what = tool === "Bash" ? code[0]?.trim() : words[1] && !/\?$/.test(words[1]) ? words[1] : code[0]?.trim();
+  return { body, brief: what ? `${tool} · ${what}` : tool };
 }
 export const dialogKey = (text) => { const d = dialogText(text); return d == null ? null : hash(d); };
 
@@ -72,6 +115,9 @@ function keyFor(ask, text) {
   const d = dialogText(text);
   return d != null && optionsOnScreen(ask.options ?? [], text) ? d : null;
 }
+
+// The body a card shows: none for a several-question wizard (the card sends nobody to it).
+const shownBody = (ask, text) => (ask.wizard ? { body: null, brief: null } : dialogBody(text));
 
 const programOf = (t) => {
   const p = t.agent?.program ?? t.program;
@@ -166,7 +212,9 @@ export function toCard(ask) {
   if (!kind) return null;
   return {
     id: ask.id, terminal: ask.address, space: ask.space, kind, agentName: ask.agent, program: ask.program,
-    title: ask.question ?? "",
+    // Codex draws "? Allow command?": the mark is not part of the question.
+    title: String(ask.question ?? "").replace(/^\?\s+/, ""),
+    body: ask.body ?? null, brief: ask.brief ?? null,
     options: (ask.options ?? []).map((o, i) => ({ n: o.n, label: o.label, recommended: i === ask.recommended || /\(recommended\)/i.test(o.label) })),
     since: ask.detected_at,
     // For deliver(): what must still be on the terminal for an answer to go there.
@@ -205,6 +253,7 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
         const screen = await read();
         Object.assign(known, known.base, await enrich({ ...known, ...known.base }, screen, async () => null));
         known.screen = keyFor(known, screen);
+        Object.assign(known, shownBody(known, screen));
       }
       continue;
     }
@@ -218,6 +267,7 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
       Object.assign(ask, await enrich(ask, screen, classifier));
       ask.base = base;
       ask.screen = keyFor(ask, screen);
+      Object.assign(ask, shownBody(ask, screen));
     }
     s.asks.unshift(ask);
   }
@@ -285,7 +335,8 @@ function sameTerminal(card, t) {
  * required, with none nothing is sent), optional `sendText(address, text)` and `sleep(ms)`
  * (to press Enter after the number when the dialog stays up).
  * "sent": the answer went. "stale": the card's dialog is gone or changed; nothing was sent and
- * the card is closed. "partial" (only with `sleep`): the number went, then the dialog was still
+ * the card is closed. "partial": sending the number failed part way (the card is closed, since the
+ * key may have gone), or (with `sleep`) the number went, then the dialog was still
  * up but no longer the card's dialog with the cursor on that option, so Enter was held back;
  * the card counts as answered ("Number sent; Enter held back"), look at the terminal.
  */
@@ -316,24 +367,30 @@ export async function deliver(card, choice, io, store = defaultStore()) {
     await sendText(card.terminal, message, { force: !prose });
     return settle("sent");
   }
-  await sendKeys(card.terminal, String(option.n));
-  // Claude Code selects on the number alone; another dialog may want Enter. Upstream pressed it
-  // when the status report was unchanged after a moment. tradaonl also reads the screen again
-  // and presses Enter only on the same dialog, with the cursor on the chosen option and the
-  // turn not moved on; otherwise Enter could confirm a different dialog.
-  if (sleep) {
-    let t = null, still = true;
-    for (let waited = 0; waited < 1500 && still; waited += 400) {
-      await sleep(400);
-      t = await look();
-      still = stillAsking({ msg: card.guard.msg }, t);
+  // tradaonl: from here on the number may have gone, so a failure (the key itself, a sleep, a
+  // read, Enter) closes the card as "partial", never leaves it to be pressed again.
+  try {
+    await sendKeys(card.terminal, String(option.n));
+    // Claude Code selects on the number alone; another dialog may want Enter. Upstream pressed it
+    // when the status report was unchanged after a moment. tradaonl also reads the screen again
+    // and presses Enter only on the same dialog, with the cursor on the chosen option and the
+    // turn not moved on; otherwise Enter could confirm a different dialog.
+    if (sleep) {
+      let t = null, still = true;
+      for (let waited = 0; waited < 1500 && still; waited += 400) {
+        await sleep(400);
+        t = await look();
+        still = stillAsking({ msg: card.guard.msg }, t);
+      }
+      if (still) {
+        const now = await screen();
+        const ok = now != null && !wizardOn(now) && stillShown(card, now) && parseScreen(now).cursor === option.n && (t.turn ?? 0) <= (card.guard.turn ?? 0);
+        if (!ok) return settle("partial");
+        await sendKeys(card.terminal, "enter");
+      }
     }
-    if (still) {
-      const now = await screen();
-      const ok = now != null && !wizardOn(now) && stillShown(card, now) && parseScreen(now).cursor === option.n && (t.turn ?? 0) <= (card.guard.turn ?? 0);
-      if (!ok) return settle("partial");
-      await sendKeys(card.terminal, "enter");
-    }
+  } catch {
+    return settle("partial");
   }
   return settle("sent");
 }

@@ -50,8 +50,12 @@ export function canType(card) {
 // What a card offers. `options`: its option pills (1 to 9), only when the engine would send them.
 // `primary`: what Enter does: "pick" (the recommended option, else the first), "open" (Open
 // terminal), or for a Hub card "approve" / "confirmMerge".
+// An approval or a decision with nothing to show of what it is about (no `body`: the command, the
+// diff) offers Open terminal only: no Yes on a title alone.
+export const blind = (card) => (card?.kind === "approval" || card?.kind === "decision") && card.guard?.delivery !== "send" && !String(card.body ?? "").trim();
 export function actionsFor(card) {
   if (isHub(card)) return { options: [], other: false, open: false, dismiss: true, primary: card.kind === "merge" ? "confirmMerge" : "approve" };
+  if (blind(card)) return { options: [], other: false, open: true, dismiss: true, primary: "open" };
   const dialog = canAnswer(card) && card.guard.delivery !== "send";
   const options = dialog ? card.options.filter((o) => Number.isInteger(o.n) && o.n >= 1 && o.n <= 9) : [];
   return { options, other: canType(card), open: true, dismiss: true, primary: options.length ? "pick" : "open" };
@@ -72,6 +76,29 @@ export function keyFor(card, key) {
     return a.options.some((o) => o.n === n) ? { action: "pick", n } : null;
   }
   return null;
+}
+
+// The keys' focus. Only a card the person put the focus on (a click, Up or Down) takes keys:
+// when it goes, the focus goes with it (null, no gold border) and never slides to another card.
+export const FOCUS_QUIET_MS = 500;
+export const keepFocus = (list, focusId) => (focusId != null && (list ?? []).some((c) => c.id === focusId) ? focusId : null);
+// Up or Down from the focus (none: the first card for Down, the last for Up). Null: no cards.
+export function moveFocus(list, focusId, key) {
+  const n = (list ?? []).length;
+  if (!n) return null;
+  const i = list.findIndex((c) => c.id === focusId);
+  const next = i < 0 ? (key === "up" ? n - 1 : 0) : Math.min(n - 1, Math.max(0, i + (key === "up" ? -1 : 1)));
+  return list[next].id;
+}
+// What a key does, with the focus as it is: nothing without a focused card shown, nothing for a
+// key held down (its repeats), and no answer (Enter, 1 to 9) in the FOCUS_QUIET_MS after the focus
+// moved, so a key meant for one card can't land on the next. Escape still dismisses.
+export function keyAction(list, focusId, key, { held = false, now = 0, focusedAt = 0 } = {}) {
+  if (held) return null;
+  const card = (list ?? []).find((c) => c.id === focusId);
+  if (!card) return null;
+  if ((key === "enter" || /^[1-9]$/.test(key ?? "")) && now - focusedAt < FOCUS_QUIET_MS) return null;
+  return keyFor(card, key);
 }
 
 // The agent's and the space's names as the card shows them. `agentName` is raw (the engine never
