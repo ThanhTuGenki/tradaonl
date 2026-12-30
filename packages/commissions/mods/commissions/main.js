@@ -19,7 +19,7 @@ import * as C from "./controls.js";
 import { scanLive, deliverLive } from "./terminals.js";
 import {
   orderCards, keyAction, keepFocus, moveFocus, actionsFor, namesFor, waitingCount, outcome, settle, rollDay, emptyHistory, age, hubCardsFrom,
-  panelShown, shouldPoll, sharedValue, sameShared,
+  panelShown, shouldPoll, sharedValue, sameShared, bodyRows,
 } from "./cards.js";
 
 const MOD = "commissions";
@@ -263,15 +263,24 @@ export default class Commissions extends View {
       .when(Boolean(brief), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`· ${brief}`)));
   }
 
-  // The dialog's body in the terminal's font, lines kept as drawn (never wrapped: a long command
-  // scrolls sideways), up to 160 px tall, then it scrolls down. Its height is set, from rows of a
-  // set height: a scroll area left to size itself came out a row too tall, and the card under it
-  // a row too short (its last row drawn over the border; seen in Herdr 0.1.21).
+  // The dialog's body in the terminal's font, every word of it: a line wider than the box is broken
+  // onto rows of its own (bodyRows), never cut at the edge. Up to 8 rows show, then the box scrolls
+  // and "N more lines" under it says so. The box's height is set from 18 px rows: a scroll area left
+  // to size itself came out a row too tall and the card under it a row too short (its last row drawn
+  // over the border; seen in Herdr 0.1.21). The rows' width comes from the box's measured width.
   body(t, card) {
-    const lines = String(card.body).split("\n"), ROW = 18;
-    return v_flex().id(`body-${card.id}`).flex_none().items_start().h(Math.min(160, lines.length * ROW + 12)).overflow_scrollbar().px(8).py(6).rounded(8).bg(t.raised)
-      .font_family(settings()?.font_family ?? "JetBrains Mono").text_size(11.5).text_color(t.foreground)
-      .children(lines.map((l) => div().flex_none().h(ROW).whitespace_nowrap().child(l || " ")));
+    const ROW = 18, SHOWN = 8, CHAR = 11.5 * 0.62;
+    const cols = Math.floor(((this.bodyWidth || 300) - 16 - 10) / CHAR);
+    const rows = bodyRows(card.body, cols), more = rows.length - SHOWN;
+    return v_flex().flex_none().gap(3)
+      .child(v_flex().id(`body-${card.id}`).flex_none().h(Math.min(SHOWN, rows.length) * ROW + 12).overflow_y_scrollbar().px(8).py(6).rounded(8).bg(t.raised)
+        .font_family(settings()?.font_family ?? "JetBrains Mono").text_size(11.5).text_color(t.foreground)
+        .on_size_change((size, cx) => {
+          const w = size.width / (settings()?.zoom || 1);
+          if (Math.abs(w - (this.bodyWidth ?? 0)) > 2) { this.bodyWidth = w; cx.notify(); }
+        })
+        .children(rows.map((l) => div().flex_none().h(ROW).whitespace_nowrap().child(l || " "))))
+      .when(more > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${more} more ${more === 1 ? "line" : "lines"}: scroll the box`)));
   }
 
   programIcon(t, p) {
@@ -298,7 +307,8 @@ export default class Commissions extends View {
       .child(div().flex_1())
       .child(div().flex_none().child(age(Date.now() - (card.since ?? Date.now()))));
     const options = a.options.map((o) => {
-      const label = plain(o.label);
+      // An approval's or a decision's option says all the screen says under it (`full`).
+      const label = plain(o.full ?? o.label);
       const pill = C.control(t, `opt-${key}-${o.n}`, (cx) => this.answer(card, o.n, cx, label), {
         name: `${o.n} ${label}${o.recommended ? ", recommended" : ""}`, still: Boolean(M.busy), hover: (s) => s.bg(t.selected),
       }).justify_start().w_full().min_h(30).px(10).py(6).gap(8).rounded(15).text_size(12).text_color(t.foreground)

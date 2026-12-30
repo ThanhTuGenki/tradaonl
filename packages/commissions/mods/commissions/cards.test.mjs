@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   orderCards, keyFor, actionsFor, canAnswer, canType, namesFor, waitingCount, outcome, settle, rollDay, dayKey,
-  msToMidnight, age, hubCardsFrom, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory, keyAction, keepFocus, moveFocus, FOCUS_QUIET_MS,
+  msToMidnight, age, hubCardsFrom, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory, keyAction, keepFocus, moveFocus, FOCUS_QUIET_MS, bodyRows,
 } from "./cards.js";
 import * as alias from "./alias.js";
 
@@ -240,6 +240,23 @@ test("keys act only on the focused card, never on a held key or within the quiet
   assert.equal(keyAction(list, "b", "1", { now: 1000 + FOCUS_QUIET_MS - 1, focusedAt: 1000 }), null);
   assert.deepEqual(keyAction(list, "b", "1", { now: 1000 + FOCUS_QUIET_MS, focusedAt: 1000 }), { action: "pick", n: 1 });
   assert.deepEqual(keyAction(list, "b", "escape", { now: 1100, focusedAt: 1000 }), { action: "dismiss" });
+});
+
+test("an approval with words under no option offers Open terminal only", () => {
+  const a = actionsFor(dialog({ kind: "approval", body: "rm -rf build", loose: true }));
+  assert.deepEqual([a.options, a.primary], [[], "open"]);
+  assert.equal(actionsFor(dialog({ kind: "approval", body: "rm -rf build", loose: false })).options.length, 2);
+});
+
+test("a long body line is broken into rows that give it back whole", () => {
+  const long = `rm -rf ${"a/".repeat(40)}THE-TAIL`;
+  const rows = bodyRows(`short\n${long}`, 20);
+  assert.equal(rows[0], "short");
+  assert.ok(rows.slice(1).every((r) => r.length <= 20));
+  assert.equal(rows.slice(1).join(""), long);
+  assert.ok(rows.at(-1).endsWith("THE-TAIL"));
+  // Wide characters take two cells; blank lines stay rows.
+  assert.deepEqual(bodyRows("日本語テキスト\n\nx", 8), ["日本語テ", "キスト", "", "x"]);
 });
 
 test("the focus never slides to another card", () => {

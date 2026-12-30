@@ -51,8 +51,34 @@ export function canType(card) {
 // `primary`: what Enter does: "pick" (the recommended option, else the first), "open" (Open
 // terminal), or for a Hub card "approve" / "confirmMerge".
 // An approval or a decision with nothing to show of what it is about (no `body`: the command, the
-// diff) offers Open terminal only: no Yes on a title alone.
-export const blind = (card) => (card?.kind === "approval" || card?.kind === "decision") && card.guard?.delivery !== "send" && !String(card.body ?? "").trim();
+// diff) offers Open terminal only: no Yes on a title alone. So does one with words among its
+// options that belong to no option (`loose`): the card could not show them.
+export const blind = (card) => (card?.kind === "approval" || card?.kind === "decision") && card.guard?.delivery !== "send"
+  && (!String(card.body ?? "").trim() || card.loose === true);
+
+// The body's lines broken to `cols` cells (a wide character, as CJK, takes two), so a long line is
+// shown whole on rows of its own rather than cut at the box's edge, broken after a space where it
+// can be. Joined, a line's rows give the line back.
+const cells = (ch) => (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(ch) || ch.codePointAt(0) > 0xffff ? 2 : 1);
+export function bodyRows(body, cols) {
+  const width = Math.max(8, Math.floor(cols) || 8), rows = [];
+  for (const line of String(body ?? "").split("\n")) {
+    let row = [];
+    const used = (r) => r.reduce((n, ch) => n + cells(ch), 0);
+    for (const ch of line) {
+      if (row.length && used(row) + cells(ch) > width) {
+        // Break after the row's last space when it is in the row's second half, else mid-word.
+        const space = row.lastIndexOf(" ");
+        const cut = space >= row.length / 2 ? space + 1 : row.length;
+        rows.push(row.slice(0, cut).join(""));
+        row = row.slice(cut);
+      }
+      row.push(ch);
+    }
+    rows.push(row.join(""));
+  }
+  return rows;
+}
 export function actionsFor(card) {
   if (isHub(card)) return { options: [], other: false, open: false, dismiss: true, primary: card.kind === "merge" ? "confirmMerge" : "approve" };
   if (blind(card)) return { options: [], other: false, open: true, dismiss: true, primary: "open" };

@@ -353,14 +353,62 @@ test("the Bash card carries the command in its body, and a short form of it", as
   assert.ok(!/│|╌/.test(card.body), "the gutter and the dashed rules come off");
   assert.ok(!card.body.includes("4. No"), "the options are not in the body");
   assert.equal(card.brief, "Bash · cat > plan.txt <<'EOF'");
+  const lines = card.body.split("\n");
+  assert.equal(lines[0], "Write plan.txt with the given numbered options and prompt", "the tool line is in the brief, not the body");
+  assert.equal(lines.at(-1), "EOF", "the dialog's own question is the title, not the body");
+});
+
+// A real-looking dialog: `options` are the lines under the question, `above` the command lines.
+const permission = (above, options) => [
+  "⏺ Bash(…)", "", "─".repeat(60), " Bash command", "", ...above.map((l) => `   ${l}`), "", " Do you want to proceed?", ...options, "", " Esc to cancel",
+].join("\n");
+
+test("every line under an approval's option is in its label, capital or not", async () => {
+  const screen = permission(["rm -rf build"], [
+    " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for rm commands in",
+    "      Documents/work and its subfolders for this session",
+    "      only",
+    "   3. No",
+  ]);
+  const t3 = term("t3", { status: "blocked", report: { msg: "" } });
+  const [card] = await scan([t3], screens({ t3: screen }));
+  assert.equal(card.kind, "approval");
+  assert.equal(card.options[1].full, "Yes, and don't ask again for rm commands in Documents/work and its subfolders for this session only");
+  assert.equal(card.loose, false);
+  assert.equal(typeof card.guard.screen, "string", "the guard still compares the raw dialog");
+  assert.ok(card.guard.screen.includes("Documents/work and its subfolders for this session"));
+});
+
+test("words in the options' part that belong to no option make the card loose", async () => {
+  const flush = permission(["rm -rf build"], [" ❯ 1. Yes", "Note: runs in every subfolder", "   2. No"]);
+  const [a] = await scan([term("t3", { status: "blocked", report: { msg: "" } })], screens({ t3: flush }));
+  assert.equal(a.loose, true, "a line flush left between options");
+  resetState();
+  const under = permission(["rm -rf build"], [" ❯ 1. Yes", "   2. No", "   and keep going"]);
+  const [b] = await scan([term("t4", { status: "blocked", report: { msg: "" } })], screens({ t4: under }));
+  assert.equal(b.loose, true, "a line under the last option that the dialog's range left out");
+});
+
+test("a long one-line command is in the body whole, its tail included", async () => {
+  const long = `find . -name '*.log' -mtime +30 -print0 | xargs -0 rm -f ${"--verbose ".repeat(20)}&& echo THE-TAIL`;
+  const t3 = term("t3", { status: "blocked", report: { msg: "" } });
+  const [card] = await scan([t3], screens({ t3: fixture("claude-bash").replace(/ │ cat > plan[\s\S]*? │ EOF/, ` │ ${long}`) }));
+  assert.ok(card.body.split("\n").includes(long));
+  assert.ok(card.body.endsWith("THE-TAIL"));
+});
+
+test("a decision read off the screen gets its first line as the brief, without the mark", async () => {
+  const t3 = term("t3", { status: "blocked", report: { msg: "" } });
+  const [card] = await scan([t3], screens({ t3: fixture("claude-dialog") }));
+  assert.equal(card.brief, "Heading colour");
 });
 
 test("the edit card carries the diff in its body, lines kept as drawn", async () => {
   const t8 = term("t8", { status: "blocked", report: { kind: "permission", msg: "approve Edit: note.txt" } });
   const [card] = await scan([t8], screens({ t8: fixture("claude-edit") }));
-  const lines = card.body.split("\n");
-  assert.ok(lines.includes("1 -hello world") && lines.includes("1 +goodbye world"));
-  assert.equal(lines[0], "Edit file");
+  // The tool line and the file are in the brief, the question is the title: the diff is the body.
+  assert.equal(card.body, "1 -hello world\n1 +goodbye world");
   assert.equal(card.brief, "Edit · note.txt");
   assert.equal(card.options[1].label, "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)");
   assert.equal(typeof card.guard.screen, "string", "the joined label still lines up with the screen");

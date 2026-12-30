@@ -64,41 +64,82 @@ function dialogRange(text) {
   let end = best.end;
   while (end + 1 < lines.length && /^\s{4,}\S/.test(raw[end + 1]) && !OPTION.test(lines[end + 1])) end++;
   if (end - top > MAX_DIALOG) return null;
-  return { raw, top, best, end };
+  return { raw, lines, top, best, end };
 }
 
-// tradaonl: what the dialog shows above its options, for the card to show before anything is
-// pressed: the tool line ("Bash command", "Edit file"), what Claude says it does, the command or
-// the diff, and the question. Lines keep their shape (indents, the diff's -/+ columns); the
-// command's ` │ ` gutter and the dashed ╌ rules around it come off, and so does the one space
-// every line starts with. `brief`: the tool's name and the first line of the command (Bash), or
-// of what it acts on (the file), as in "Bash · cat > plan.txt". Both null where dialogText() is
-// null: nothing to show, so the card can't be answered from the panel either.
+// tradaonl: what the card shows of a dialog before anything is pressed (none of it is the guard,
+// which stays dialogText()).
+// `body`: what the dialog shows above its options, less what the card already says elsewhere:
+// Claude's description of the call and the command or the diff, as drawn (indents and the diff's
+// -/+ columns kept; the command's ` │ ` gutter, the dashed ╌ rules around it and the one space
+// every line starts with come off). With a command or diff frame, the tool line ("Bash command",
+// "Edit file") goes, and so does the header line the brief already names (the file).
+// `brief`: the tool's name and the first line of the command (Bash), or of what it acts on (the
+// file), as in "Bash · cat > plan.txt"; a leading mark ("☐") is skipped.
+// `labels`: each option's whole text by number: its line and every line under it, joined, as an
+// approval or a decision draws it (parseScreen keeps a line that starts with a capital apart, as
+// AskUserQuestion's description; here nothing under an option is left out).
+// `loose`: words in the options' part of the dialog that are under no option: a line flush to the
+// left between options, or one right under the last option that the dialog's range left out. Such
+// a card shows only Open terminal.
+// All empty where dialogText() is null: nothing to show, so the card can't be answered either.
 const DASHED = /^\s*╌{3,}\s*$/;
-export function dialogBody(text) {
+const RULE_LINE = /^[\s─╌═━]+$/;
+const NOTHING = { body: null, brief: null, labels: null, loose: false };
+export function dialogParts(text) {
   const r = dialogRange(text);
-  if (!r) return { body: null, brief: null };
-  const lines = [], code = [];
+  if (!r) return NOTHING;
+  // The options' whole text.
+  const labels = {};
+  let loose = false, n = null;
+  for (let i = r.best.start; i <= r.end; i++) {
+    const m = r.best.at.get(i);
+    if (m) { n = Number(m[2]); labels[n] = m[3].trim(); continue; }
+    const l = r.lines[i];
+    if (!l.trim() || RULE_LINE.test(l)) continue;
+    if (/^\s{2,}\S/.test(l)) labels[n] = `${labels[n]} ${l.trim()}`;
+    else loose = true;
+  }
+  for (let i = r.end + 1; i < r.lines.length && r.lines[i].trim(); i++) loose = true;
+
+  // Above the options.
+  let rows = [];
   let inCode = false;
   for (let i = r.top + 1; i < r.best.start; i++) {
     // Claude Code draws the whole dialog from the second column.
     const l = r.raw[i].replace(/\s+$/, "").replace(/^ /, "");
     if (DASHED.test(l)) { inCode = !inCode; continue; }
     const gutter = /^│ ?/.exec(l);
-    const line = gutter ? l.slice(gutter[0].length) : l;
-    lines.push(line);
-    if (inCode && line.trim()) code.push(line);
+    rows.push({ line: gutter ? l.slice(gutter[0].length) : l, code: inCode });
   }
-  while (lines.length && !lines[0].trim()) lines.shift();
-  while (lines.length && !lines.at(-1).trim()) lines.pop();
-  const squeezed = lines.filter((l, i) => l.trim() || lines[i - 1]?.trim());
+  const filled = (e) => Boolean(e.line.trim());
+  const words = rows.filter(filled).map((e) => e.line.trim());
+  if (!words.length) return { ...NOTHING, labels, loose };
+  const tool = words[0].split(/\s+/).find((w) => /\p{L}/u.test(w)) ?? "";
+  const code = rows.filter((e) => e.code && filled(e));
+  const header = rows.filter((e) => !e.code && filled(e)).map((e) => e.line.trim());
+  const what = tool === "Bash" ? code[0]?.line.trim() : header[1] && !/\?$/.test(header[1]) ? header[1] : code[0]?.line.trim();
+  // No command or diff (a decision read off the screen): its first line, less a leading mark.
+  const brief = !code.length ? words[0].replace(/^[^\p{L}\p{N}]+/u, "") || null : tool ? (what ? `${tool} · ${what}` : tool) : null;
+  if (code.length) {
+    const toolAt = rows.findIndex((e) => filled(e) && !e.code);
+    if (toolAt >= 0 && rows.indexOf(code[0]) > toolAt) rows.splice(toolAt, 1);
+    const whatAt = rows.findIndex((e) => !e.code && e.line.trim() === what);
+    if (whatAt >= 0 && whatAt < rows.indexOf(code[0])) rows.splice(whatAt, 1);
+  }
+  return { body: shape(rows.map((e) => e.line)), brief, labels, loose };
+}
+
+// Lines without blank ones at either end or two in a row, and without the indent they all share;
+// null when nothing is left.
+export function shape(lines) {
+  const out = [...lines];
+  while (out.length && !out[0].trim()) out.shift();
+  while (out.length && !out.at(-1).trim()) out.pop();
+  const squeezed = out.filter((l, i) => l.trim() || out[i - 1]?.trim());
+  if (!squeezed.length) return null;
   const indent = Math.min(...squeezed.filter((l) => l.trim()).map((l) => /^ */.exec(l)[0].length));
-  const body = squeezed.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join("\n");
-  if (!body.trim()) return { body: null, brief: null };
-  const words = squeezed.map((l) => l.trim()).filter(Boolean);
-  const tool = words[0].split(/\s+/)[0];
-  const what = tool === "Bash" ? code[0]?.trim() : words[1] && !/\?$/.test(words[1]) ? words[1] : code[0]?.trim();
-  return { body, brief: what ? `${tool} · ${what}` : tool };
+  return squeezed.map((l) => l.slice(indent)).join("\n");
 }
 export const dialogKey = (text) => { const d = dialogText(text); return d == null ? null : hash(d); };
 
@@ -117,7 +158,7 @@ function keyFor(ask, text) {
 }
 
 // The body a card shows: none for a several-question wizard (the card sends nobody to it).
-const shownBody = (ask, text) => (ask.wizard ? { body: null, brief: null } : dialogBody(text));
+const shownBody = (ask, text) => (ask.wizard ? { body: null, brief: null, labels: null, loose: false } : dialogParts(text));
 
 const programOf = (t) => {
   const p = t.agent?.program ?? t.program;
@@ -210,16 +251,29 @@ function kindOf(ask) {
 export function toCard(ask) {
   const kind = kindOf(ask);
   if (!kind) return null;
+  // Codex draws "? Allow command?": the mark is not part of the question.
+  const title = String(ask.question ?? "").replace(/^\?\s+/, "");
+  const plainSpoken = kind === "approval" || kind === "decision";
   return {
     id: ask.id, terminal: ask.address, space: ask.space, kind, agentName: ask.agent, program: ask.program,
-    // Codex draws "? Allow command?": the mark is not part of the question.
-    title: String(ask.question ?? "").replace(/^\?\s+/, ""),
-    body: ask.body ?? null, brief: ask.brief ?? null,
-    options: (ask.options ?? []).map((o, i) => ({ n: o.n, label: o.label, recommended: i === ask.recommended || /\(recommended\)/i.test(o.label) })),
+    title, body: withoutTitle(ask.body, title), brief: ask.brief ?? null, loose: Boolean(ask.loose),
+    // `full`: an approval's or a decision's option as the screen shows it, every line under it
+    // joined (what the pill says); `label` stays what the guard compares.
+    options: (ask.options ?? []).map((o, i) => ({ n: o.n, label: o.label, recommended: i === ask.recommended || /\(recommended\)/i.test(o.label),
+      ...(plainSpoken && ask.labels?.[o.n] ? { full: ask.labels[o.n] } : {}) })),
     since: ask.detected_at,
     // For deliver(): what must still be on the terminal for an answer to go there.
     guard: { delivery: ask.delivery ?? "dialog", msg: ask.msg, turn: ask.turn, app: ask.app, message: ask.message_hash ?? null, screen: ask.screen ?? null, wizard: Boolean(ask.wizard) },
   };
+}
+
+// The body less its last line when that is the question the title already asks.
+function withoutTitle(body, title) {
+  if (!body) return null;
+  const lines = body.split("\n");
+  const last = lines.findLastIndex((l) => l.trim());
+  if (last >= 0 && /\?\s*$/.test(lines[last]) && squash(title).includes(squash(lines[last]))) lines.splice(last, 1);
+  return shape(lines);
 }
 
 /**
