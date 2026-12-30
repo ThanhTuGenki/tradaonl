@@ -235,3 +235,16 @@ test("every row has the same keys", () => {
   assert.equal(keys.length, 4);
   assert.equal(new Set(keys).size, 1);
 });
+
+test("an approval row has Approve and Pause but no Resume", () => {
+  const med = flow({ phase: "plan", status: "needs-you", approvals: { spec: null, plan: null }, parts: [], waiting_for: "Approve the plan: /d/plan.md" });
+  const types = byKey(sections(status([proj({ flows: [med] })]), { flows: [] }), "needs")[0].actions.map((a) => a.type);
+  assert.ok(types.includes("approve") && types.includes("pause"));
+  assert.ok(!types.includes("resume"));
+});
+
+test("a flow waiting on an untrusted comment launches nothing, even for a trusted event", () => {
+  const waiting = prFlow({ status: "needs-you", waiting_for: "Comment from mallory needs you" });
+  const evs = [{ key: "comment:c10", type: "comment", trusted: true, detail: "carol: nit" }, { key: "ci:abc", type: "ci-failed", trusted: true, detail: "x" }];
+  assert.deepEqual(launchRequests({ flows: [entry({ events: evs })] }, status([proj({ flows: [waiting] })])), []);
+});

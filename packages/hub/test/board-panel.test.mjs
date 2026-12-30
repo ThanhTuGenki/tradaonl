@@ -76,3 +76,25 @@ test("small helpers", () => {
   assert.equal(rowKey({ project: "p", flow: "01-x" }), "p/01-x");
   assert.equal(rowKey({ project: "p", flow: null, itemId: "i3" }), "p#i3");
 });
+
+test("merge tokens are long and random; a pending merge is taken only with its token, within 2 minutes", async () => {
+  const { newToken, takeMerge, MERGE_TTL_MS } = await import("../mods/hub/board/panel.js");
+  const a = newToken(), b = newToken();
+  assert.match(a, /^[0-9a-f]{24}$/);
+  assert.notEqual(a, b);
+  const pending = { token: a, key: "p/01-x", args: [], at: 1000 };
+  assert.equal(takeMerge(pending, a, 1000 + MERGE_TTL_MS - 1), pending);
+  assert.equal(takeMerge(pending, a, 1000 + MERGE_TTL_MS), null, "expired");
+  assert.equal(takeMerge(pending, b, 1001), null, "another token");
+  assert.equal(takeMerge(pending, "1", 1001), null);
+  assert.equal(takeMerge(null, a, 1001), null, "nothing pending");
+});
+
+test("a second Continue press within 10 s is ignored", async () => {
+  const { pressedAgain, RELAUNCH_MS } = await import("../mods/hub/board/panel.js");
+  const recent = new Map();
+  assert.equal(pressedAgain(recent, "p\0f\0t", 0), false);
+  assert.equal(pressedAgain(recent, "p\0f\0t", RELAUNCH_MS - 1), true);
+  assert.equal(pressedAgain(recent, "p\0g\0t", 5), false, "another flow");
+  assert.equal(pressedAgain(recent, "p\0f\0t", RELAUNCH_MS + 1), false);
+});

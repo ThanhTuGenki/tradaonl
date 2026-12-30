@@ -108,5 +108,24 @@ export function filterSections(sections, project, names = []) {
   return sections.map((s) => ({ ...s, rows: s.rows.filter((r) => r.project === project) }));
 }
 
+// A merge waiting for its confirmation: one at a time, under an unguessable token, for 2 minutes.
+export const MERGE_TTL_MS = 120000;
+export const newToken = (rand = Math.random) =>
+  Array.from({ length: 6 }, () => Math.floor(rand() * 0x10000).toString(16).padStart(4, "0")).join("");
+// The pending merge if `token` is its token and it has not expired, else null.
+export function takeMerge(pending, token, now = Date.now()) {
+  if (!pending || typeof token !== "string" || token !== pending.token) return null;
+  return now - pending.at < MERGE_TTL_MS ? pending : null;
+}
+
+// A manual launch of the same flow and task within this long is a second press: ignored.
+export const RELAUNCH_MS = 10000;
+export function pressedAgain(recent, once, now = Date.now()) {
+  const at = recent.get(once);
+  if (at != null && now - at < RELAUNCH_MS) return true;
+  recent.set(once, now);
+  return false;
+}
+
 // The key of a row, for its error line and its busy button.
 export const rowKey = (row) => (row.flow ? `${row.project}/${row.flow}` : `${row.project}#${row.itemId}`);

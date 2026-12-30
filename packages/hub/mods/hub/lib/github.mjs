@@ -56,20 +56,27 @@ export function eventsOf(view, facts) {
   const events = [];
   if (facts.checks === "failing") events.push({ key: `ci:${facts.headRefOid}`, type: "ci-failed", trusted: true, detail: `checks failed on ${String(facts.headRefOid).slice(0, 7)}` });
   for (const r of view.reviews ?? []) {
-    if (r.state === "CHANGES_REQUESTED") events.push({ key: `review:${r.id}`, type: "changes-requested", trusted: trusted(r), detail: snippet(r.body) || `${r.author?.login ?? "reviewer"} requested changes` });
+    if (r.state === "CHANGES_REQUESTED") events.push({ key: `review:${r.id}`, type: "changes-requested", trusted: trusted(r), login: printable(r.author?.login ?? "someone"), detail: snippet(r.body) || `${r.author?.login ?? "reviewer"} requested changes` });
   }
   const prAuthor = view.author?.login;
   for (const c of view.comments ?? []) {
     const login = c.author?.login ?? "";
     const bot = login === CODERABBIT;
     if (bot || (!(c.body ?? "").includes(AGENT_MARKER) && login !== prAuthor)) {
-      events.push({ key: `comment:${c.id}`, type: "comment", trusted: trusted(c), detail: `${printable(login)}: ${snippet(c.body)}` });
+      events.push({ key: `comment:${c.id}`, type: "comment", trusted: trusted(c), login: printable(login), detail: `${printable(login)}: ${snippet(c.body)}` });
     }
   }
   return events;
 }
 
 class NothingToClaim extends Error {}
+
+// Who wrote an event: "login: text" or "login requested changes".
+const loginOf = (e) => {
+  if (e.login) return e.login;
+  const d = String(e.detail ?? "");
+  return /^([^\s:]+): /.exec(d)?.[1] ?? /^(\S+) requested changes$/.exec(d)?.[1] ?? "someone";
+};
 
 // Record events as dispatched and apply merged/closed, all under the flow lock.
 // Returns the events that this call won.
@@ -91,6 +98,14 @@ function claim(project, flowId, n, number, events) {
           flow = r.flow;
           logs.push(r.log);
         }
+      }
+      // An event from someone not trusted is claimed once, so it would not come back: the flow
+      // waits for the user instead, which also keeps the board from launching agents for it.
+      const untrusted = won.find((e) => e.trusted === false);
+      if (untrusted && flow.status !== "done") {
+        const r = F.wait(flow, `Comment from ${loginOf(untrusted)} needs you`);
+        flow = r.flow;
+        logs.push(r.log);
       }
       return { flow, log: logs.join("; ") };
     });

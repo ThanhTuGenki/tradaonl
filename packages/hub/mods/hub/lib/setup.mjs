@@ -7,6 +7,9 @@ const GATED = [
   "Bash(hub merge*)",
   "Bash(gh pr merge*)",
   "Bash(*--from-board*)",
+  // The board's merge confirmation comes back as the mod command `hub.merge <token>`; an agent
+  // must not deliver it with `herdr-app do`.
+  "Bash(*herdr-app*hub.*)",
   "Bash(hub project set auto_merge*)",
   "Bash(hub project set require_checks*)",
   "Bash(*hub.mjs approve*)",

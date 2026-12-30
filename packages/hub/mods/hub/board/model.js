@@ -68,7 +68,8 @@ function actionsOf(project, f, entries, extra = []) {
   const a = [...extra];
   if (f.status === "active") a.push({ type: "continue" }, { type: "pause" });
   else if (f.status === "paused") a.push({ type: "resume" });
-  else if (f.status === "needs-you" || f.status === "blocked") a.push({ type: "resume" }, { type: "pause" });
+  // Resume would clear an approval wait without approving it: beside Approve, only Pause.
+  else if (f.status === "needs-you" || f.status === "blocked") a.push(...(a.some((x) => x.type === "approve") ? [] : [{ type: "resume" }]), { type: "pause" });
   const parts = f.parts ?? [];
   const part = parts.find((p) => p.n === f.current_part && p.pr) ?? parts.find((p) => p.pr);
   const pr = entries.find((e) => e.pr)?.pr ?? part?.pr;

@@ -17,9 +17,10 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checking, props, openOverlay, nextCommand,
-  knownAgents, watchFolder, window, readTextFile, setShared } from "herdr";
+  knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
 import { sections, launchRequests, STEP_LABELS } from "./board/model.js";
-import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, shortHead } from "./board/panel.js";
+import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, shortHead,
+  MERGE_TTL_MS, newToken, takeMerge, pressedAgain } from "./board/panel.js";
 import * as C from "./controls.js";
 import { sh } from "./sh.js";
 
@@ -48,21 +49,32 @@ function inSheet(node, inside = false) {
 }
 
 // The node to run the CLI with: `node` from Herdr's PATH, else the one the person's interactive
-// login shell finds (a version manager such as nvm puts it on the PATH only there). Found once.
-let NODE = null;
+// login shell finds (a version manager such as nvm puts it on the PATH only there). Found once; a
+// lookup that found nothing is tried again only after NODE_RETRY_MS, not on every call.
+let NODE = null, NODE_MISSED = 0;
+const NODE_RETRY_MS = 300000;
 const LOGIN_NODE = 'exec "${SHELL:-/bin/sh}" -ilc "command -v node" </dev/null';
-const nodePath = () => (NODE ??= (async () => {
-  try {
-    if ((await exec("node", ["--version"], { timeout: 10000 })).code === 0) return "node";
-  } catch {}
-  try {
-    const r = await sh(["-c", LOGIN_NODE], { timeout: 20000 });
-    const found = String(r.stdout ?? "").trim().split("\n").map((l) => l.trim()).reverse().find((l) => /^\/.*node(\.exe)?$/.test(l));
-    if (found) return found;
-  } catch {}
-  NODE = null; // look again next time: it may be installed meanwhile
-  return "node";
-})());
+const nodePath = () => {
+  if (NODE_MISSED && Date.now() - NODE_MISSED < NODE_RETRY_MS) return Promise.resolve("node");
+  return (NODE ??= (async () => {
+    try {
+      if ((await exec("node", ["--version"], { timeout: 10000 })).code === 0) return "node";
+    } catch {}
+    try {
+      const r = await sh(["-c", LOGIN_NODE], { timeout: 20000 });
+      const found = String(r.stdout ?? "").trim().split("\n").map((l) => l.trim()).reverse().find((l) => /^\/.*node(\.exe)?$/.test(l));
+      if (found) return found;
+    } catch {}
+    NODE = null; // look again after a while: it may be installed meanwhile
+    NODE_MISSED = Date.now();
+    return "node";
+  })());
+};
+
+// The merge the confirmation dialog asks about: { id, token, title, detail }. Module scope is shared
+// by the copies of this mod, so the token goes from the panel to its dialog without props, which
+// Herdr can show to others; only the dialog's Merge sends it back, as `hub.merge <token>`.
+let ASKING = null;
 
 export default class Hub extends View {
   init(_props, cx) {
@@ -79,9 +91,14 @@ export default class Hub extends View {
     this.errors = new Map(); // row key -> the red line under it
     this.busy = new Map(); // row key -> the action whose command runs
     this.launched = new Set(); // project, flow and task of each agent started from a check
-    this.pending = new Map(); // merge confirmations: number -> { key, args }
-    this.asked = 0;
+    this.pending = null; // the merge waiting for its confirmation: { token, key, args, at }
+    this.recent = new Map(); // project, flow and task -> when Continue last started it
     this.menu = null; // the project list: { at }
+    // Opened as the merge confirmation dialog (confirmMerge()): only that, nothing of the panel.
+    this.dialog = props()?.confirm ? ASKING : null;
+    if (props()?.confirm && !this.dialog) this.dialog = { id: 0, token: "", gone: true };
+    if (this.dialog) this.handle.focus();
+    if (this.dialog) return;
     try { this.project = localStorage.getItem("hub.project") || ""; } catch { this.project = ""; }
     if (checking()) return;
     this.readStatus(cx);
@@ -100,6 +117,8 @@ export default class Hub extends View {
   async close() {
     this.closed = true;
     this.watcher?.cancel();
+    // The dialog closed without Merge (Cancel, Esc, a click beside it): the panel forgets the merge.
+    if (this.dialog && !this.answered) setShared(`${MOD}.mergeClosed`, { id: this.dialog.id, at: Date.now() });
   }
 
   // ---- reading
@@ -139,11 +158,24 @@ export default class Hub extends View {
   // Status again whenever something under ~/hub changes. Until the folder exists, a look now and then.
   watch(cx) {
     cx.spawn(async (cx) => {
+      const dir = `${home()}/hub`;
+      // The next watch starts before status is read, so a write during the read is not missed.
+      const start = () => {
+        try {
+          const w = watchFolder(dir);
+          w.catch(() => {}); // a rejection is seen where it is awaited
+          return w;
+        } catch {
+          return null;
+        }
+      };
+      let next = null;
       while (!this.closed) {
         let changed = null;
         try {
-          this.watcher = watchFolder(`${home()}/hub`);
-          changed = await this.watcher;
+          this.watcher = next ?? start();
+          next = null;
+          if (this.watcher) changed = await this.watcher;
         } catch {}
         if (this.closed) return;
         if (changed === null) {
@@ -151,6 +183,8 @@ export default class Hub extends View {
           if (!this.status?.projects?.length) await this.refreshStatus();
         } else {
           await cx.sleep(300); // one read for a burst of writes
+          next = start();
+          this.watcher = next;
           await this.refreshStatus();
         }
         cx.notify();
@@ -189,11 +223,17 @@ export default class Hub extends View {
   command(c, cx) {
     if (c === "focus") return this.handle.focus();
     if (c === "refresh") return this.refresh(cx);
-    const m = /^merge (\d+)$/.exec(c ?? "");
-    const merge = m && this.pending.get(m[1]);
-    if (!merge) return;
-    this.pending.delete(m[1]);
-    this.runHub(merge.key, "approve-merge", merge.args, cx);
+    const m = /^merge ([0-9a-f]{16,})$/.exec(c ?? "");
+    const merge = m && takeMerge(this.pending, m[1]);
+    if (!m) return;
+    this.dropMerge(m[1]);
+    if (merge) this.runHub(merge.key, "approve-merge", merge.args, cx);
+  }
+
+  // Forgets the pending merge (all of it when no token is given).
+  dropMerge(token) {
+    if (this.pending && (token == null || this.pending.token === token)) this.pending = null;
+    if (ASKING && (token == null || ASKING.token === token)) ASKING = null;
   }
 
   // ---- buttons
@@ -205,7 +245,7 @@ export default class Hub extends View {
     else if (c.kind === "launch") this.launch(row, c.task, cx, false);
     else if (c.kind === "url") this.openUrl(c.url, key, cx);
     else if (c.kind === "file") this.openFile(c.path, key, cx);
-    else if (action.type === "approve-merge") this.confirmMerge(row, action, c.args);
+    else if (action.type === "approve-merge") this.confirmMerge(row, action, c.args, cx);
     else this.runHub(key, action.type, c.args, cx);
   }
 
@@ -221,19 +261,25 @@ export default class Hub extends View {
     });
   }
 
-  // Herdr's confirm dialog names the pull request and the commit the board saw; its yes comes back
-  // as the command "merge <n>" (command()). The CLI checks all four merge conditions again.
-  confirmMerge(row, action, args) {
-    const n = String(++this.asked);
-    this.pending.set(n, { key: rowKey(row), args });
-    openOverlay({
-      mod: "confirm", kind: "dialog", width: 400, height: 190,
-      props: {
-        title: `Merge PR #${action.pr}?`,
-        detail: `“${row.title}” in ${row.project}, at commit ${shortHead(action.head)}. Hub merges it only if GitHub still has this commit, every check passed and the PR can merge.`,
-        command: { name: `${MOD}.merge ${n}` },
-      },
+  // The confirmation dialog (this mod, opened with `{ confirm: true }`) names the pull request and
+  // the commit the board saw. One merge waits at a time, under a random token, for 2 minutes; its
+  // Merge comes back as the command "merge <token>" (command()), and closing it otherwise forgets it.
+  // The CLI checks all four merge conditions again.
+  confirmMerge(row, action, args, cx) {
+    // `id` names it in shared state (kept across restarts), so it is random too, not a count.
+    const token = newToken(), id = newToken().slice(0, 8);
+    this.pending = { id, token, key: rowKey(row), args, at: Date.now() };
+    ASKING = {
+      id, token,
+      title: `Merge PR #${action.pr}?`,
+      detail: `“${row.title}” in ${row.project}, at commit ${shortHead(action.head)}. Hub merges it only if GitHub still has this commit, every check passed and the PR can merge.`,
+    };
+    cx.timer.after(MERGE_TTL_MS, (cx) => {
+      if (this.pending?.token !== token) return;
+      this.dropMerge(token);
+      cx.notify();
     });
+    openOverlay({ mod: MOD, kind: "dialog", width: 420, height: 200, props: { confirm: true } });
   }
 
   // An agent (Claude Code) with `task` as its first message: in a space on this computer with a
@@ -244,23 +290,32 @@ export default class Hub extends View {
     if (auto) {
       if (this.launched.has(once)) return;
       this.launched.add(once);
+    } else {
+      // Continue: busy until the agent is asked for, and a second press within 10 s does nothing.
+      if (this.busy.has(key) || pressedAgain(this.recent, once)) return;
+      this.busy.set(key, "continue");
     }
     cx.spawn(async (cx) => {
-      try {
-        const project = this.status?.projects?.find((p) => p.name === req.project);
-        const flow = project?.flows?.find((f) => f.id === req.flow);
-        const claude = (await knownAgents()).find((a) => a.key === "claude");
-        if (!claude?.installed) throw new Error("Claude Code isn't installed on this computer");
-        const place = placeFor(project?.repos ?? [], spaces(), panes());
-        if (!place.folder) throw new Error(`${req.project} has no repository folder`);
-        const [name, args] = launchCommand(place, claude.run, task, flow?.title ?? req.flow, !auto);
-        run(name, args);
-        this.errors.delete(key);
-      } catch (e) {
-        this.errors.set(key, `Couldn't start the agent: ${e?.message ?? e}`);
-      }
+      try { await this.start(req, task, auto); } finally { if (!auto) this.busy.delete(key); }
       cx.notify();
     });
+  }
+
+  async start(req, task, auto) {
+    const key = rowKey(req);
+    try {
+      const project = this.status?.projects?.find((p) => p.name === req.project);
+      const flow = project?.flows?.find((f) => f.id === req.flow);
+      const claude = (await knownAgents()).find((a) => a.key === "claude");
+      if (!claude?.installed) throw new Error("Claude Code isn't installed on this computer");
+      const place = placeFor(project?.repos ?? [], spaces(), panes());
+      if (!place.folder) throw new Error(`${req.project} has no repository folder`);
+      const [name, args] = launchCommand(place, claude.run, task, flow?.title ?? req.flow, !auto);
+      run(name, args);
+      this.errors.delete(key);
+    } catch (e) {
+      this.errors.set(key, `Couldn't start the agent: ${e?.message ?? e}`);
+    }
   }
 
   openUrl(url, key, cx) {
@@ -339,6 +394,7 @@ export default class Hub extends View {
   // ---- drawing
 
   render(cx) {
+    if (this.dialog) return this.drawDialog();
     return C.tabbed(this, cx, this.handle, () => this.draw());
   }
 
@@ -361,9 +417,12 @@ export default class Hub extends View {
         .child(div().flex_none().max_w(120).truncate().text_size(11).text_color(t.muted).child(row.project));
     }
     const facts = [row.project, row.phaseLabel, row.partLabel].filter(Boolean).join(" · ");
+    // While its merge waits for the dialog, a row's Approve & merge is disabled.
+    const asking = this.pending?.key === key;
     const buttons = (row.actions ?? []).filter((a) => ACTION_LABELS[a.type]).map((a) =>
       C.button(t, `${a.type}-${key}`, ACTION_LABELS[a.type], (cx) => this.act(row, a, cx),
-        { place: "panel", kind: PRIMARY.has(a.type) ? "primary" : undefined, spin: busy === a.type, still: Boolean(busy) }));
+        { place: "panel", kind: PRIMARY.has(a.type) ? "primary" : undefined, spin: busy === a.type, still: Boolean(busy),
+          off: asking && a.type === "approve-merge", tip: asking && a.type === "approve-merge" ? "Waiting for the merge dialog" : undefined }));
     return v_flex().id(`row-${key}`).flex_none().px(8).py(6).gap(3).rounded(7)
       .child(h_flex().h(20).gap(7).items_center()
         .child(div().flex_1().min_w(0).truncate().child(row.title))
@@ -378,8 +437,37 @@ export default class Hub extends View {
       .when(Boolean(error), (el) => el.child(div().text_size(12).line_height("17px").whitespace_normal().text_color(t.ansi1).child(error)));
   }
 
+  // The merge confirmation, a small dialog: Enter merges, Esc (or Cancel) closes it.
+  drawDialog() {
+    const t = theme(), d = this.dialog, overlay = props()?.overlay;
+    const merge = () => {
+      if (d.gone) return closeOverlay(overlay);
+      this.answered = true;
+      closeOverlay(overlay);
+      run(`${MOD}.merge ${d.token}`);
+    };
+    const cancel = () => closeOverlay(overlay);
+    return v_flex().id("hub-confirm").track_focus(this.handle).size_full().min_h(0).p(18).gap(12).bg(t.popover).text_color(t.foreground)
+      .on_key_down((e, cx) => {
+        if (e.key !== "enter") return;
+        cx.stop_propagation();
+        merge();
+      })
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().min_w(0).text_size(15).font_semibold().child(d.gone ? "This merge is no longer waiting" : d.title))
+        .child(C.esc(t, cancel)))
+      .child(div().flex_1().min_h(0).overflow_y_scrollbar().text_size(13).text_color(t.muted)
+        .child(d.gone ? "Press Approve & merge on the board again." : d.detail))
+      .child(h_flex().justify_end().gap(8)
+        .child(C.button(t, "merge-cancel", "Cancel", cancel))
+        .when(!d.gone, (el) => el.child(C.button(t, "merge-yes", "Merge", merge, { kind: "primary" }))));
+  }
+
   draw() {
     const t = theme(), bare = props()?.bare === true || inSheet(layout()) === true;
+    // The dialog closed without Merge: forget the merge it asked about.
+    const closedId = shared(`${MOD}.mergeClosed`)?.id;
+    if (this.pending && closedId === this.pending.id) this.dropMerge(this.pending.token);
     const names = projectNames(this.status), current = names.includes(this.project) ? this.project : "";
     const all = this.status ? sections(this.status, this.prCheck) : null;
     const shown = all ? filterSections(all, current, names) : null;

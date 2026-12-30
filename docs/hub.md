@@ -12,7 +12,7 @@ Run `node ~/.config/herdr-app/mods/hub/bin/hub.mjs setup` once. It links the `hu
 - **Approve:** the agent stops and the flow waits for you. Read the spec or plan, then press **Approve** on the panel, or run `hub approve <flow>` in a terminal and type `yes`.
 - **Build:** after the plan is approved the agent builds each part on its own branch, has it reviewed, and opens a pull request.
 - **Merge:** merge on GitHub, or, where the project allows it (`hub project set auto_merge true`), press **Approve & merge** on the panel. It merges only the commit the panel showed, only when every check passed and GitHub says the pull request can merge.
-- **Pull request events:** the panel checks the open pull requests every 90 seconds (180 while Herdr's window is hidden). A failed check, a review that asks for changes, a comment from someone you trust, or a merge starts an agent for that flow, in a tab of a space that is in the project's repository, without taking the screen. A comment from someone else waits for you.
+- **Pull request events:** the panel checks the open pull requests every 90 seconds (180 while Herdr's window is hidden). A failed check, a review that asks for changes, a comment from someone you trust, or a merge starts an agent for that flow, in a tab of a space that is in the project's repository, without taking the screen. A comment from someone else puts the flow in NEEDS YOU ("Comment from … needs you") until you press Resume, and no agent starts for it meanwhile.
 
 ## The panel
 
@@ -27,7 +27,7 @@ Open it with **Hub**, after Extensions on the tradaonl tab bar. The same button 
   | Button | What it does |
   |---|---|
   | Approve | Approves the spec or plan the flow waits for |
-  | Approve & merge… | Asks first, naming the pull request and its commit, then merges it |
+  | Approve & merge… | Asks first, naming the pull request and its commit, then merges it. The question stays open for 2 minutes |
   | Continue | Starts an agent on the flow (`/hub continue <flow>`) |
   | Pause, Resume | Pauses the flow, or lets it go on |
   | Open PR | Opens the pull request on GitHub |

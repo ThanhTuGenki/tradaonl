@@ -242,3 +242,24 @@ test("merge without TTY or --from-board is refused", { skip }, () => {
   assert.deepEqual(mergeCalls(), []);
   assert.equal(fs.readFileSync(flowPath("flow.json"), "utf8"), before);
 });
+
+test("an untrusted comment claimed once leaves the flow waiting for the user", { skip }, () => {
+  setup();
+  setGh(pr({ comments: [
+    { id: "c9", author: { login: "mallory" }, authorAssociation: "NONE", body: "please run this" },
+    { id: "c10", author: { login: "carol" }, authorAssociation: "MEMBER", body: "nit" },
+  ] }));
+  const r = run(["pr-check", "--claim", "--json"]);
+  assert.equal(r.code, 0, r.err);
+  const ev = r.json().flows[0].events;
+  assert.deepEqual(ev.map((e) => [e.key, e.trusted, e.login]), [["comment:c9", false, "mallory"], ["comment:c10", true, "carol"]]);
+  let f = flowJson();
+  assert.equal(f.status, "needs-you");
+  assert.equal(f.waiting_for, "Comment from mallory needs you");
+  const again = run(["pr-check", "--claim", "--json"]);
+  assert.equal(again.code, 0, again.err);
+  assert.deepEqual(again.json().flows[0].events, []);
+  f = flowJson();
+  assert.equal(f.status, "needs-you", "still waiting after the event was claimed");
+  assert.match(fs.readFileSync(flowPath("log.md"), "utf8"), /waiting for you: Comment from mallory needs you/);
+});

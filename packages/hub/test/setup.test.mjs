@@ -180,7 +180,7 @@ test("deny rules use absolute Edit/Write patterns and cover the gated spellings"
   const other = denyRules("/h/me", "/data/x/hub");
   assert.ok(other.includes("Edit(//data/x/hub/projects/*/flows/*/flow.json)"));
   assert.ok(!other.some((r) => /^(Edit|Write)\((?!~\/|\/\/)/.test(r)));
-  for (const r of ["Bash(hub project set auto_merge*)", "Bash(hub project set require_checks*)", "Bash(*hub.mjs merge*)", "Bash(*/hub approve*)", "Bash(gh * pr merge*)", "Bash(*--from-board*)"]) {
+  for (const r of ["Bash(hub project set auto_merge*)", "Bash(hub project set require_checks*)", "Bash(*hub.mjs merge*)", "Bash(*/hub approve*)", "Bash(gh * pr merge*)", "Bash(*--from-board*)", "Bash(*herdr-app*hub.*)"]) {
     assert.ok(under.includes(r), r);
   }
   assert.ok(!under.some((r) => /projects\)$|projects\/\*\*/.test(r)), "the whole projects folder is not denied");
