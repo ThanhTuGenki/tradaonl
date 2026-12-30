@@ -187,6 +187,7 @@ test("status --all --json lists flows of every project with their phase and stat
   assert.equal(repoP.merge_method, "squash");
   assert.equal(repoP.base_branch, "main");
   assert.equal(repoP.auto_merge, false);
+  assert.equal(repoP.require_checks, true);
   assert.deepEqual(repoP.repos, [repo]);
   assert.equal(repoP.items.length, 1);
   const one = repoP.flows.find((f) => f.id === "01-one");
