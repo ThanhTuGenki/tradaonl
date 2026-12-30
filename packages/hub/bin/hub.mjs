@@ -14,6 +14,7 @@ import {
   detectProject, initProject, loadProject, setProjectKey, listProjects,
 } from "../mods/hub/lib/project.mjs";
 import { withLock } from "../mods/hub/lib/fsx.mjs";
+import { printable } from "../mods/hub/lib/text.mjs";
 
 const { HubRuleError } = F;
 const BOOLEAN_FLAGS = new Set(["json", "all", "from-board"]);
@@ -59,9 +60,10 @@ function resolveFlow(project, ref) {
 
 // ---- output
 let json = false;
+const safeText = (t) => t.split("\n").map(printable).join("\n");
 const emit = (obj, text) => {
   if (json) process.stdout.write(JSON.stringify(obj) + "\n");
-  else if (text !== undefined) process.stdout.write(text.endsWith("\n") ? text : text + "\n");
+  else if (text !== undefined) process.stdout.write(safeText(text.endsWith("\n") ? text : text + "\n"));
 };
 
 function flowText(flow, dir) {
@@ -80,7 +82,7 @@ function flowText(flow, dir) {
 
 // ---- commands
 async function confirmTty(summary) {
-  process.stdout.write(`${summary}\nType yes to confirm: `);
+  process.stdout.write(`${safeText(summary)}\nType yes to confirm: `);
   const rl = readline.createInterface({ input: process.stdin });
   const answer = await new Promise((res) => rl.once("line", res).once("close", () => res("")));
   rl.close();
@@ -180,8 +182,8 @@ const HANDLERS = {
     const project = currentProject(flags).name;
     const dir = path.join(projectDir(project), "flows");
     const flow = withLock(path.join(dir, ".new"), () => {
-      const id = nextFlowId(project, pos[0]);
-      const f = F.newFlow({ id, title: pos[0], level: flags.level, notion: flags.notion ?? null });
+      const id = nextFlowId(project, printable(pos[0]));
+      const f = F.newFlow({ id, title: printable(pos[0]).trim(), level: flags.level, notion: flags.notion ?? null });
       saveFlow(project, f, `created ${f.level} flow`);
       return f;
     });
@@ -247,7 +249,7 @@ const HANDLERS = {
   async log(pos, flags) {
     need(pos, 2, 'log <flow> "<decision>" --undo "<how>"');
     if (!flags.undo) fail('--undo "<how to undo it>" is required');
-    const clean = (s) => String(s).replace(/\s+/g, " ").trim();
+    const clean = (s) => printable(s).replace(/\s+/g, " ").trim();
     change(pos, flags, "log", (cur) => ({ flow: cur, log: `decision: ${clean(pos[1])} (undo: ${clean(flags.undo)})` }));
   },
   async item(pos, flags) {
@@ -262,16 +264,19 @@ async function main() {
   json = argv.includes("--json");
   try {
     const { pos, flags } = parseArgs(argv);
-    const [cmd, ...rest] = pos;
+    // The first word must be the command, so prefix deny rules like `Bash(hub approve*)` always match.
+    const cmd = argv[0];
     if (!cmd) fail(`usage: hub <${COMMANDS.join("|")}> ...`);
     if (!COMMANDS.includes(cmd)) fail(`unknown command "${cmd}"`);
+    pos.shift();
+    const rest = pos;
     const handler = HANDLERS[cmd];
     if (!handler) fail(`"${cmd}" is not available yet`);
     await handler(rest, flags);
   } catch (e) {
     if (!(e instanceof HubRuleError || e instanceof HubFileError)) throw e;
     if (json) process.stdout.write(JSON.stringify({ error: e.message }) + "\n");
-    else process.stderr.write(`hub: ${e.message}\n`);
+    else process.stderr.write(`hub: ${printable(e.message)}\n`);
     process.exitCode = 1;
   }
 }

@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { hubHome, projectDir, flowDir } from "./paths.mjs";
 import { HubFileError, readJson, writeJsonAtomic, writeTextAtomic, appendLine, withLock } from "./fsx.mjs";
 import { HubRuleError } from "./flow.mjs";
+import { printable } from "./text.mjs";
 
 const dirs = (p) => {
   try {
@@ -38,7 +39,7 @@ export function loadFlow(project, id) {
 function writeFlow(project, flow, logLine) {
   const dir = flowDir(project, flow.id);
   writeJsonAtomic(path.join(dir, "flow.json"), flow);
-  appendLine(path.join(dir, "log.md"), `- ${new Date().toISOString()} ${logLine}`);
+  appendLine(path.join(dir, "log.md"), `- ${new Date().toISOString()} ${printable(logLine)}`);
 }
 
 const lockFile = (project, id) => path.join(flowDir(project, id), "flow.json");

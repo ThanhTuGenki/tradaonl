@@ -117,3 +117,10 @@ test("updateFlow leaves flow.json and log.md alone when the rule throws", () => 
   assert.throws(() => updateFlow("p", "99-missing", (f) => wait(f, "x")), HubFileError);
   assert.ok(!fs.existsSync(flowDir("p", "99-missing")));
 });
+
+test("log lines never contain newlines or control characters", () => {
+  saveFlow("p", mk("01-a"), "one\n- 2026-01-01 forged\r\u001b[2K");
+  const lines = fs.readFileSync(path.join(flowDir("p", "01-a"), "log.md"), "utf8").trim().split("\n");
+  assert.equal(lines.length, 1);
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(lines[0]));
+});

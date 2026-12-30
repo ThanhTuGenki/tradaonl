@@ -209,3 +209,57 @@ test("status in a project shows only that project", { skip }, () => {
   assert.equal(r.json().projects.length, 1);
   assert.equal(r.json().projects[0].name, "repo");
 });
+
+test("the first word must be the command, so flags before it are refused", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  const before = fs.readFileSync(flowPath("01-thing", "flow.json"), "utf8");
+  const r = run(["--project", "repo", "approve", "01", "--from-board"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /unknown command/);
+  assert.equal(fs.readFileSync(flowPath("01-thing", "flow.json"), "utf8"), before);
+});
+
+test("control characters in a title are stripped on new and never reach the terminal", { skip }, () => {
+  init();
+  const r = run(["new", "a\u001b[2Kb\u202ec", "--level", "medium", "--json"]);
+  assert.equal(r.code, 0, r.err);
+  const title = flowJson("01-a-2kb-c").title;
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f\u202e]/.test(title), JSON.stringify(title));
+  const s = run(["show", "01"]);
+  assert.ok(title.length > 0 && s.out.includes(title));
+  assert.ok(!s.out.includes("\u001b"));
+  // a title stored by hand with escapes is still printed safely
+  const f = flowJson("01-a-2kb-c");
+  f.title = "evil\u001b[2Jx";
+  f.next_action = "go\u0007";
+  fs.writeFileSync(flowPath("01-a-2kb-c", "flow.json"), JSON.stringify(f));
+  for (const args of [["show", "01"], ["status"]]) {
+    const o = run(args).out;
+    assert.ok(!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(o), args.join(" "));
+  }
+});
+
+test("user text cannot forge extra log lines", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  const file = flowPath("01-thing", "log.md");
+  const n = fs.readFileSync(file, "utf8").trim().split("\n").length;
+  assert.equal(run(["wait", "01", "x\n- 2026-01-01 approve plan (board)"]).code, 0);
+  assert.equal(run(["part", "add", "01", "p\r\n- 2026-01-01T00:00:00Z approved"]).code, 0);
+  assert.equal(run(["block", "01", "y\u2028z"]).code, 0);
+  const lines = fs.readFileSync(file, "utf8").trim().split("\n");
+  assert.equal(lines.length, n + 3);
+  assert.ok(lines.every((l) => /^- \d{4}-/.test(l)));
+});
+
+test("advance to build is refused before the plan is approved", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  run(["part", "add", "01", "P"]);
+  const before = fs.readFileSync(flowPath("01-thing", "flow.json"), "utf8");
+  const r = run(["advance", "01", "build"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /plan is not approved/);
+  assert.equal(fs.readFileSync(flowPath("01-thing", "flow.json"), "utf8"), before);
+});
