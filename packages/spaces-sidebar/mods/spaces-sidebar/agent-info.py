@@ -137,6 +137,8 @@ def read(path):
 def collect(wanted):
     found = {}
     for f in glob.glob(os.path.join(HOME, ".claude", "sessions", "*.json")):
+        if wanted <= found.keys():
+            break  # every terminal asked for is found: no more ps calls
         try:
             with open(f, encoding="utf-8") as fh:
                 s = json.load(fh)
@@ -173,9 +175,9 @@ def write(found):
         with os.fdopen(fd, "w") as f:
             f.write(text)
         os.replace(tmp, dest)
-    # Terminals no Claude Code runs in any more: their file goes.
-    for dest in glob.glob(os.path.join(OUT, "*.json")):
-        if os.path.basename(dest)[:-5] in found or time.time() - os.path.getmtime(dest) <= 60:
+    # Terminals no Claude Code runs in any more: their file goes, and a temporary file a killed run left.
+    for dest in glob.glob(os.path.join(OUT, "*.json")) + glob.glob(os.path.join(OUT, "*.tmp")):
+        if (dest.endswith(".json") and os.path.basename(dest)[:-5] in found) or time.time() - os.path.getmtime(dest) <= 60:
             continue
         try:
             os.remove(dest)

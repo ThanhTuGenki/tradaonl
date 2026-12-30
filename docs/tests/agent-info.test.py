@@ -119,6 +119,21 @@ class AgentInfo(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(fresh.exists())
 
+    def test_old_temporary_files_go_and_a_found_terminal_stops_the_search(self):
+        self.session([request(), reply({"input_tokens": 1})])
+        out = self.home / ".cache/tradaonl/agents"
+        out.mkdir(parents=True)
+        old, fresh = out / "t5.json.123.tmp", out / "t6.json.124.tmp"
+        old.write_text("{}"), fresh.write_text("{}")
+        os.utime(old, (1, 1))
+        calls = []
+        self.ai.terminal_of = lambda pid: calls.append(pid) or "t9"
+        (self.home / ".claude/sessions/2.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "abc-123", "cwd": "/work/demo"}))
+        self.run_main("t9")
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+        self.assertEqual(len(calls), 1)
+
     def test_model_names(self):
         self.assertEqual(self.ai.model_name("claude-opus-5-5"), "Opus 5.5")
         self.assertEqual(self.ai.model_name("us.anthropic.claude-sonnet-4-5-v1:0"), "Sonnet 4.5")
