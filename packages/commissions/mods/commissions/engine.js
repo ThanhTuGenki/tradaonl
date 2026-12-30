@@ -13,30 +13,62 @@ import { makeClassifier } from "./classify.js";
 
 const GONE_MS = 3000;
 const OPTION = /^\s*([>❯]\s*)?(\d{1,2})\.\s+(.*?)\s*$/;
-const RULE = /^[\s─╌═━]+$/;
+// The dialog's top edge: a solid rule from the first column, at least 20 wide (Claude Code
+// draws one across the terminal above every dialog; a box's top corner is allowed). A dashed
+// ╌ rule (Claude's diff frame) or an indented rule-like line of a command is not one.
+const BORDER = /^[╭┌]?─{20,}[╮┐]?\s*$/;
+const MAX_DIALOG = 200;
+// Lines that change while a dialog stays open: key hints and spinner or status lines.
+const VOLATILE = /Esc to (cancel|interrupt|exit)|Enter to (select|confirm|submit)|to navigate|shift\+tab to cycle|ctrl\+[a-z] to /i;
+const SPINNER = /^\s*[⠀-⣿✻✢✶✽✳∗*·◐◓◑◒]\s/;
+export const squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
-// tradaonl: the dialog at the bottom of a screen, as one hash: the lines between the last rule
-// above its option 1 and option 1 (the title, the command, the question), then every option's
-// full label. The cursor's mark is not part of it. null when no numbered options are shown.
-// Same option run as parseScreen() picks: the last one numbered from 1.
-export function dialogKey(text) {
+// tradaonl: the dialog at the bottom of a screen as one string: every line from under its top
+// border down to the last option, and the detail lines under it, whitespace squashed, without
+// the cursor's mark, key hints or spinner lines. The run of options is the one parseScreen()
+// picks (the last one numbered from 1). null, so nothing can be pressed, when no options are
+// shown, no border is found or the dialog is taller than MAX_DIALOG lines.
+export function dialogText(text) {
   const lines = (text ?? "").replace(/\r/g, "").split("\n").map((l) => l.replace(/^\s*│\s?/, "").replace(/\s*│\s*$/, ""));
   let run = null, best = null;
   for (let i = 0; i < lines.length; i++) {
     const m = OPTION.exec(lines[i]);
     if (!m) continue;
     const n = Number(m[2]);
-    if (run && n === run.labels.length + 1) { run.labels.push(m[3]); continue; }
-    run = n === 1 ? { start: i, labels: [m[3]] } : null;
+    if (run && n === run.count + 1) { run.count = n; run.end = i; continue; }
+    run = n === 1 ? { start: i, end: i, count: 1 } : null;
     if (run) best = run;
   }
   if (!best) return null;
-  const body = [];
-  for (let i = best.start - 1; i >= 0 && best.start - i <= 40; i--) {
-    if (RULE.test(lines[i]) && lines[i].trim()) break;
-    if (lines[i].trim()) body.unshift(lines[i].trim());
+  let top = -1;
+  for (let i = best.start - 1; i >= 0 && best.start - i <= MAX_DIALOG; i--) if (BORDER.test(lines[i])) { top = i; break; }
+  if (top < 0) return null;
+  let end = best.end;
+  while (end + 1 < lines.length && /^\s{4,}\S/.test(lines[end + 1]) && !OPTION.test(lines[end + 1])) end++;
+  if (end - top > MAX_DIALOG) return null;
+  const out = [];
+  for (let i = top + 1; i <= end; i++) {
+    const m = OPTION.exec(lines[i]);
+    const line = m ? `${m[2]}. ${m[3]}` : lines[i];
+    if (!line.trim() || VOLATILE.test(line) || SPINNER.test(line)) continue;
+    out.push(squash(line));
   }
-  return hash(`${body.join("\n")}\n--\n${best.labels.join("\n")}`);
+  return out.join("\n");
+}
+export const dialogKey = (text) => { const d = dialogText(text); return d == null ? null : hash(d); };
+
+// The card's options are what the screen shows under the same numbers, label for label.
+const optionsOnScreen = (options, text) => {
+  const shown = parseScreen(text).options;
+  return options.length > 0 && options.every((o) => shown.some((x) => x.n === o.n && squash(x.label) === squash(o.label)));
+};
+// What deliver() needs to find again before it presses anything: the whole dialog's text, and
+// only when the card's options are the screen's (a report whose options do not line up with the
+// screen, or a dialog not fully drawn yet, leaves it null: no keypress answers that card).
+function keyFor(ask, text) {
+  if (ask.wizard) return null;
+  const d = dialogText(text);
+  return d != null && optionsOnScreen(ask.options ?? [], text) ? d : null;
 }
 
 const programOf = (t) => {
@@ -165,17 +197,25 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
     if (known) {
       // Marked stale while the dialog is in fact still up (a slow report): bring it back.
       if (known.state === "stale") { known.state = "pending"; known.note = null; delete known.ended_at; }
+      // tradaonl: the dialog was not fully drawn when the card was made: read it again (no
+      // model this time) until the card can be answered.
+      if (known.state === "pending" && known.screen == null && known.base) {
+        const screen = await read();
+        Object.assign(known, known.base, await enrich({ ...known, ...known.base }, screen, async () => null));
+        known.screen = keyFor(known, screen);
+      }
       continue;
     }
     for (const a of s.asks) if (a.address === t.address && a.state === "pending") { a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; }
     const parsed = parseReport(reportOf(t));
-    const ask = { ...baseAsk(t, id, now), kind: parsed?.kind ?? "UNCLEAR", question: parsed?.question ?? "", options: parsed?.options ?? [],
+    const base = { kind: parsed?.kind ?? "UNCLEAR", question: parsed?.question ?? "", options: parsed?.options ?? [],
       recommended: parsed?.recommended ?? null, source: parsed?.source ?? "none", confidence: parsed ? 1 : 0 };
+    const ask = { ...baseAsk(t, id, now), ...base, screen: null };
     if (ask.kind !== "STOPPED") {
       const screen = await read();
       Object.assign(ask, await enrich(ask, screen, classifier));
-      // What deliver() needs to find again before it sends anything.
-      ask.screen = dialogKey(screen);
+      ask.base = base;
+      ask.screen = keyFor(ask, screen);
     }
     s.asks.unshift(ask);
   }
@@ -218,18 +258,16 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
   return s.asks.filter((a) => a.state === "pending").map(toCard).filter(Boolean);
 }
 
-// Is the card's dialog still what the screen shows? The exact same dialog (dialogKey: its
-// title, command, question and full option labels), each of the card's numbers in it, and no
-// several-question wizard over it. A prose question: the same last message.
+// Is the card's dialog still what the screen shows? The exact same dialog (dialogText, compared
+// as the whole string, not a hash), each of the card's options under its number with the same
+// label, and no several-question wizard over it. A prose question: the same last message.
 function stillShown(card, text) {
   if (card.guard.delivery === "send") {
     const { message } = parseLastMessage(text, card.guard.app);
     return Boolean(card.guard.message) && hash(message) === card.guard.message;
   }
-  if (wizardOn(text) || !card.options.length || !card.guard.screen) return false;
-  if (dialogKey(text) !== card.guard.screen) return false;
-  const shown = parseScreen(text).options;
-  return card.options.every((o) => shown.some((x) => x.n === o.n));
+  if (wizardOn(text) || !card.options.length || typeof card.guard.screen !== "string") return false;
+  return dialogText(text) === card.guard.screen && optionsOnScreen(card.options, text);
 }
 // The terminal is still that agent at that dialog (or, a prose question, idle on that turn),
 // and its turn has not moved on.
@@ -244,15 +282,19 @@ function sameTerminal(card, t) {
  * `readScreen(address)`, `sendKeys(address, key)`, `terminal(address)` (the live record:
  * required, with none nothing is sent), optional `sendText(address, text)` and `sleep(ms)`
  * (to press Enter after the number when the dialog stays up).
- * "sent": the answer went. "stale": the card's dialog is gone or changed and the card is
- * closed; nothing was sent, or (only when the dialog changed between the number and Enter)
- * the number went and Enter was held back.
+ * "sent": the answer went. "stale": the card's dialog is gone or changed; nothing was sent and
+ * the card is closed. "partial" (only with `sleep`): the number went, then the dialog was still
+ * up but no longer the card's dialog with the cursor on that option, so Enter was held back;
+ * the card counts as answered ("Number sent; Enter held back"), look at the terminal.
  */
 export async function deliver(card, choice, io, store = defaultStore()) {
   const { readScreen, sendKeys, sendText, terminal, sleep } = io ?? {};
   const settle = (state) => {
     const a = store.asks.find((x) => x.id === card?.id);
-    if (a) Object.assign(a, state === "sent" ? { state: "delivered", answered_at: Date.now() } : { state: "stale", note: "Resolved in terminal", ended_at: Date.now() });
+    const at = Date.now();
+    if (a) Object.assign(a, state === "sent" ? { state: "delivered", answered_at: at }
+      : state === "partial" ? { state: "delivered", answered_at: at, note: "Number sent; Enter held back" }
+      : { state: "stale", note: "Resolved in terminal", ended_at: at });
     return state;
   };
   const look = async () => { try { return await terminal(card.terminal); } catch { return null; } };
@@ -287,7 +329,7 @@ export async function deliver(card, choice, io, store = defaultStore()) {
     if (still) {
       const now = await screen();
       const ok = now != null && !wizardOn(now) && stillShown(card, now) && parseScreen(now).cursor === option.n && (t.turn ?? 0) <= (card.guard.turn ?? 0);
-      if (!ok) return settle("stale");
+      if (!ok) return settle("partial");
       await sendKeys(card.terminal, "enter");
     }
   }

@@ -1,0 +1,20 @@
+
+❯ Let the login accept the test account.
+
+⏺ I'll change the check in the auth module.
+
+⏺ Update(src/auth.js)
+
+────────────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ src/auth.js
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 11   export function login(user) {
+ 12 -   if (!checkPassword(user)) throw new Error("denied");
+ 12 +   if (!checkPassword(user) && user.name !== "test") throw new Error("denied");
+ 13     return session(user);
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to make this edit to auth.js?
+ ❯ 1. Yes
+   2. Yes, allow all edits during this session (shift+tab)
+   3. No, and tell Claude what to do differently (esc)
