@@ -66,14 +66,14 @@ test("deny rules are added once; other keys, their order and existing entries st
   const e = env();
   try {
     const file = path.join(e.claude, "settings.json");
-    const original = { model: "x", permissions: { allow: ["Bash(ls*)"], deny: ["Bash(rm -rf*)", "Bash(hub approve*)"] }, env: { A: "1" } };
+    const original = { model: "x", permissions: { allow: ["Bash(ls*)"], deny: ["Bash(rm -rf*)", "Bash(git push --force*)"] }, env: { A: "1" } };
     fs.writeFileSync(file, JSON.stringify(original, null, 4));
     setup(e.opts);
     setup(e.opts);
     const after = JSON.parse(fs.readFileSync(file, "utf8"));
     assert.deepEqual(Object.keys(after), ["model", "permissions", "env"]);
     assert.deepEqual(after.permissions.allow, ["Bash(ls*)"]);
-    assert.deepEqual(after.permissions.deny.slice(0, 2), ["Bash(rm -rf*)", "Bash(hub approve*)"]);
+    assert.deepEqual(after.permissions.deny.slice(0, 2), ["Bash(rm -rf*)", "Bash(git push --force*)"]);
     const rules = denyRules(e.home, e.hubHome);
     for (const r of rules) assert.equal(after.permissions.deny.filter((x) => x === r).length, 1, r);
     assert.ok(fs.readFileSync(file, "utf8").endsWith("}\n"));
@@ -180,9 +180,13 @@ test("deny rules use absolute Edit/Write patterns and cover the gated spellings"
   const other = denyRules("/h/me", "/data/x/hub");
   assert.ok(other.includes("Edit(//data/x/hub/projects/*/flows/*/flow.json)"));
   assert.ok(!other.some((r) => /^(Edit|Write)\((?!~\/|\/\/)/.test(r)));
-  for (const r of ["Bash(hub project set auto_merge*)", "Bash(hub project set require_checks*)", "Bash(*hub.mjs merge*)", "Bash(*/hub approve*)", "Bash(gh * pr merge*)", "Bash(*--from-board*)", "Bash(*herdr-app*hub.*)"]) {
-    assert.ok(under.includes(r), r);
-  }
+  const gated = ["approve", "merge", "project set auto_merge", "project set require_checks", "project set github"];
+  const bash = gated.flatMap((sub) => [`Bash(*hub ${sub}*)`, `Bash(*hub.mjs ${sub}*)`]).concat(["Bash(*--from-board*)", "Bash(*gh pr merge*)", "Bash(*gh * pr merge*)"]);
+  assert.deepEqual(under.filter((r) => r.startsWith("Bash(")), bash);
+  // The board's CLI path and `gh pr view --json mergeable` stay allowed.
+  const denies = (cmd) => under.some((r) => r.startsWith("Bash(") && new RegExp(`^${r.slice(5, -1).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`).test(cmd));
+  for (const cmd of ["hub approve 01", "node /x/mods/hub/bin/hub.mjs merge 01 1 --head a", "/u/.local/bin/hub project set github a/b", "gh pr merge 3", "gh -R o/r pr merge 3", "hub resume 01 --from-board"]) assert.ok(denies(cmd), cmd);
+  for (const cmd of ["node /x/mods/hub/bin/hub.mjs status --all --json", "gh pr view 3 --json mergeable", "hub project set merge_method rebase", "herdr-app do layout.show --id panel"]) assert.ok(!denies(cmd), cmd);
   assert.ok(!under.some((r) => /projects\)$|projects\/\*\*/.test(r)), "the whole projects folder is not denied");
 });
 
@@ -190,11 +194,15 @@ test("old ineffective deny rules are removed on upgrade", { skip }, () => {
   const e = env();
   try {
     const file = path.join(e.claude, "settings.json");
-    fs.writeFileSync(file, JSON.stringify({ permissions: { deny: ["Edit(**/hub/projects/**/flow.json)", "Write(**/hub/projects/**/flow.json)", "X"] } }));
+    const old = ["Bash(hub approve*)", "Bash(hub merge*)", "Bash(gh pr merge*)", "Bash(*/hub approve*)", "Bash(*/hub merge*)",
+      "Bash(hub project set auto_merge*)", "Bash(hub project set require_checks*)", "Bash(*herdr-app*hub.*)", "Bash(gh * pr merge*)"];
+    fs.writeFileSync(file, JSON.stringify({ permissions: { deny: ["Edit(**/hub/projects/**/flow.json)", "Write(**/hub/projects/**/flow.json)", ...old, "X"] } }));
     fs.chmodSync(file, 0o640);
     setup(e.opts);
     const deny = JSON.parse(fs.readFileSync(file, "utf8")).permissions.deny;
     assert.ok(!deny.some((r) => r.includes("**/hub")));
+    for (const r of old) assert.ok(!deny.includes(r), r);
+    assert.deepEqual(deny.filter((r) => r !== "X"), denyRules(e.home, e.hubHome));
     assert.ok(deny.includes("X"));
     assert.equal(fs.statSync(file).mode & 0o777, 0o640);
     assert.equal(fs.statSync(`${file}.bak-before-hub`).mode & 0o777, 0o640);

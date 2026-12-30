@@ -99,7 +99,10 @@ def main():
             if args.dry_run:
                 cmd.append("--dry-run")
             if Path(cmd[1]).exists():
-                subprocess.run(cmd)
+                print("hub setup: adds deny rules and a block to ~/.claude/CLAUDE.md; skip with --no-hub-setup")
+                code = subprocess.run(cmd).returncode
+                if code != 0:
+                    print(f"hub setup: failed with exit code {code}")
             else:
                 print("hub: not installed in the home yet, skipped setup (run without --dry-run first)")
         else:

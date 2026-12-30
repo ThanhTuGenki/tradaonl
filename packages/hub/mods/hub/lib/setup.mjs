@@ -2,25 +2,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeTextAtomic } from "./fsx.mjs";
 
+// What only the user does. The CLI takes the command as its first word, so `*hub <sub>*` matches
+// `hub <sub>` from any path, and `*hub.mjs <sub>*` the mod's own copy run with node. Reading
+// commands (`hub.mjs status`, `gh pr view --json mergeable`) stay allowed.
+const USER_ONLY = ["approve", "merge", "project set auto_merge", "project set require_checks", "project set github"];
 const GATED = [
-  "Bash(hub approve*)",
-  "Bash(hub merge*)",
-  "Bash(gh pr merge*)",
+  ...USER_ONLY.flatMap((sub) => [`Bash(*hub ${sub}*)`, `Bash(*hub.mjs ${sub}*)`]),
   "Bash(*--from-board*)",
-  // The board's merge confirmation comes back as the mod command `hub.merge <token>`; an agent
-  // must not deliver it with `herdr-app do`.
-  "Bash(*herdr-app*hub.*)",
-  "Bash(hub project set auto_merge*)",
-  "Bash(hub project set require_checks*)",
-  "Bash(*hub.mjs approve*)",
-  "Bash(*hub.mjs merge*)",
-  "Bash(*/hub approve*)",
-  "Bash(*/hub merge*)",
-  "Bash(gh * pr merge*)",
+  "Bash(*gh pr merge*)",
+  "Bash(*gh * pr merge*)",
 ];
 
-// The two ineffective rules an earlier setup wrote: relative to the cwd, so they guarded nothing.
-export const LEGACY_RULES = ["Edit(**/hub/projects/**/flow.json)", "Write(**/hub/projects/**/flow.json)"];
+// Rules an earlier setup wrote and this one replaces: two Edit/Write rules relative to the cwd (they
+// guarded nothing), and Bash rules that matched only some spellings or blocked the board's own CLI.
+export const LEGACY_RULES = [
+  "Edit(**/hub/projects/**/flow.json)", "Write(**/hub/projects/**/flow.json)",
+  "Bash(hub approve*)", "Bash(hub merge*)", "Bash(gh pr merge*)", "Bash(*/hub approve*)", "Bash(*/hub merge*)",
+  "Bash(hub project set auto_merge*)", "Bash(hub project set require_checks*)", "Bash(*herdr-app*hub.*)", "Bash(gh * pr merge*)",
+];
 
 // Edit/Write patterns are relative to the cwd unless they start with `~/` or `//`.
 export function denyRules(home, hubHome) {
