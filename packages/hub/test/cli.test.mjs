@@ -1,0 +1,211 @@
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { hub, mkRepo, tmp, rm } from "./helpers.mjs";
+
+const skip = process.platform === "win32";
+let base, home, repo;
+beforeEach(() => {
+  base = tmp();
+  home = path.join(base, "home");
+  repo = mkRepo(base);
+});
+afterEach(() => rm(base));
+
+const run = (args, o = {}) => hub(args, { cwd: repo, home, ...o });
+const init = () => assert.equal(run(["project", "init"]).code, 0);
+const flowPath = (id, f) => path.join(home, "projects", "repo", "flows", id, f);
+const flowJson = (id) => JSON.parse(fs.readFileSync(flowPath(id, "flow.json"), "utf8"));
+
+test("outside a git repo, flow commands explain how to start", { skip }, () => {
+  const r = hub(["status"], { cwd: base, home });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /not inside a git repository/);
+  assert.match(r.err, /hub project init/);
+  const j = hub(["status", "--json"], { cwd: base, home });
+  assert.equal(j.code, 1);
+  assert.match(j.json().error, /not inside a git repository/);
+});
+
+test("a repo without a project asks for project init", { skip }, () => {
+  const r = run(["status"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /hub project init/);
+});
+
+test("unknown commands fail clearly", { skip }, () => {
+  const r = run(["frobnicate"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /unknown command/);
+});
+
+test("new creates numbered flows; flow args take NN or NN-slug", { skip }, () => {
+  init();
+  const a = run(["new", "Export PDF", "--level", "medium", "--notion", "https://notion.example/x", "--json"]);
+  assert.equal(a.code, 0, a.err);
+  assert.equal(a.json().flow.id, "01-export-pdf");
+  assert.equal(a.json().flow.notion, "https://notion.example/x");
+  assert.equal(run(["new", "Second", "--level", "large"]).code, 0);
+  assert.equal(run(["new", "Tiny", "--level", "small"]).code, 1);
+  assert.equal(run(["new", "No level"]).code, 1);
+  for (const ref of ["01", "1", "01-export-pdf"]) {
+    const s = run(["show", ref, "--json"]);
+    assert.equal(s.code, 0, s.err);
+    assert.equal(s.json().flow.id, "01-export-pdf");
+    assert.equal(s.json().dir, path.join(home, "projects", "repo", "flows", "01-export-pdf"));
+  }
+  const miss = run(["show", "09"]);
+  assert.equal(miss.code, 1);
+  assert.match(miss.err, /no flow/);
+  assert.match(run(["show", "01"]).out, /Export PDF/);
+});
+
+test("--project overrides the cwd project", { skip }, () => {
+  init();
+  run(["new", "A thing", "--level", "medium"]);
+  const r = hub(["show", "01", "--project", "repo", "--json"], { cwd: base, home });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.json().flow.id, "01-a-thing");
+});
+
+test("approve without a TTY or --from-board is refused", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  const before = fs.readFileSync(flowPath("01-thing", "flow.json"), "utf8");
+  const r = run(["approve", "01"], { input: "yes\n" });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /only the user can approve/);
+  assert.equal(fs.readFileSync(flowPath("01-thing", "flow.json"), "utf8"), before);
+});
+
+test("approve --from-board records the gate and logs it", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  const r = run(["approve", "01", "--from-board"]);
+  assert.equal(r.code, 0, r.err);
+  assert.ok(flowJson("01-thing").approvals.plan);
+  const lines = fs.readFileSync(flowPath("01-thing", "log.md"), "utf8").trim().split("\n");
+  assert.match(lines.at(-1), /approve plan/);
+});
+
+test("large flows approve spec first, then plan", { skip }, () => {
+  init();
+  run(["new", "Big", "--level", "large"]);
+  run(["approve", "01", "--from-board"]);
+  assert.ok(flowJson("01-big").approvals.spec);
+  assert.equal(flowJson("01-big").approvals.plan, null);
+  run(["approve", "01", "--from-board"]);
+  assert.ok(flowJson("01-big").approvals.plan);
+});
+
+test("the full part lifecycle through the CLI", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  assert.equal(run(["part", "add", "01", "First part"]).code, 0);
+  assert.equal(run(["part", "start", "01", "1"]).code, 1, "plan not approved yet");
+  run(["approve", "01", "--from-board"]);
+  assert.equal(run(["advance", "01", "build"]).code, 0);
+  assert.equal(run(["part", "start", "01", "1"]).code, 0);
+  assert.equal(run(["part", "review", "01", "1"]).code, 0);
+  const report = path.join(base, "r.md");
+  fs.writeFileSync(report, "# Review\nlooks good\n");
+  const bad = run(["review", "01", "1", "--status", "MAYBE", "--file", report]);
+  assert.equal(bad.code, 1);
+  const rv = run(["review", "01", "1", "--status", "APPROVED", "--file", report]);
+  assert.equal(rv.code, 0, rv.err);
+  assert.equal(fs.readFileSync(flowPath("01-thing", "reviews/review_01.md"), "utf8"), "# Review\nlooks good\n");
+  assert.equal(flowJson("01-thing").parts[0].state, "done", "project has no github key");
+  assert.match(fs.readFileSync(flowPath("01-thing", "log.md"), "utf8"), /review of part 1: APPROVED/);
+});
+
+test("with a github project, review leads to pr and merged", { skip }, () => {
+  init();
+  run(["project", "set", "github", "octo/repo"]);
+  run(["new", "Thing", "--level", "medium"]);
+  run(["part", "add", "01", "P"]);
+  run(["approve", "01", "--from-board"]);
+  run(["part", "start", "01", "1"]);
+  run(["part", "review", "01", "1"]);
+  const report = path.join(base, "r.md");
+  fs.writeFileSync(report, "ok");
+  assert.equal(run(["review", "01", "1", "--status", "APPROVED_WITH_NOTES", "--file", report]).code, 0);
+  assert.equal(flowJson("01-thing").parts[0].state, "pr");
+  assert.equal(run(["pr", "01", "1", "42"]).code, 0);
+  assert.equal(flowJson("01-thing").parts[0].pr, 42);
+  assert.equal(run(["merged", "01", "1"]).code, 0);
+  assert.equal(flowJson("01-thing").status, "done");
+});
+
+test("wait, block, pause, resume and log", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  run(["wait", "01", "pick a colour"]);
+  assert.equal(flowJson("01-thing").status, "needs-you");
+  assert.equal(flowJson("01-thing").waiting_for, "pick a colour");
+  run(["block", "01", "no network"]);
+  assert.equal(flowJson("01-thing").status, "blocked");
+  run(["pause", "01"]);
+  assert.equal(flowJson("01-thing").status, "paused");
+  run(["resume", "01"]);
+  assert.equal(flowJson("01-thing").status, "active");
+  assert.equal(run(["log", "01", "use sqlite", "--undo", "revert commit abc"]).code, 0);
+  const last = fs.readFileSync(flowPath("01-thing", "log.md"), "utf8").trim().split("\n").at(-1);
+  assert.match(last, /use sqlite/);
+  assert.match(last, /undo: revert commit abc/);
+  assert.equal(run(["log", "01", "use sqlite"]).code, 1, "--undo is required");
+});
+
+test("items", { skip }, () => {
+  init();
+  const a = run(["item", "add", "fix typo", "--from", "agent", "--json"]);
+  assert.equal(a.code, 0, a.err);
+  const id = a.json().id;
+  assert.equal(run(["item", "list", "--json"]).json().items[0].from, "agent");
+  run(["item", "done", id]);
+  assert.equal(run(["item", "list", "--json"]).json().items[0].done, true);
+  run(["item", "rm", id]);
+  assert.deepEqual(run(["item", "list", "--json"]).json().items, []);
+  assert.equal(run(["item", "rm", "zzzzzz"]).code, 1);
+});
+
+test("status --all --json lists flows of every project with their phase and status", { skip }, () => {
+  init();
+  run(["new", "One", "--level", "medium"]);
+  run(["new", "Two", "--level", "large"]);
+  run(["item", "add", "todo later"]);
+  const other = mkRepo(base, "other");
+  hub(["project", "init"], { cwd: other, home });
+  hub(["new", "Three", "--level", "medium"], { cwd: other, home });
+  fs.writeFileSync(flowPath("02-two", "flow.json"), '{"id":');
+
+  const r = hub(["status", "--all", "--json"], { cwd: base, home });
+  assert.equal(r.code, 0, r.err);
+  const { projects } = r.json();
+  assert.deepEqual(projects.map((p) => p.name), ["other", "repo"]);
+  const repoP = projects.find((p) => p.name === "repo");
+  assert.equal(repoP.merge_method, "squash");
+  assert.equal(repoP.base_branch, "main");
+  assert.equal(repoP.auto_merge, false);
+  assert.deepEqual(repoP.repos, [repo]);
+  assert.equal(repoP.items.length, 1);
+  const one = repoP.flows.find((f) => f.id === "01-one");
+  assert.equal(one.phase, "plan");
+  assert.equal(one.status, "active");
+  assert.equal(one.dir, path.join(home, "projects", "repo", "flows", "01-one"));
+  const bad = repoP.flows.find((f) => f.id === "02-two");
+  assert.ok(bad.error.includes("flow.json"));
+  assert.equal(projects.find((p) => p.name === "other").flows[0].phase, "plan");
+
+  const text = hub(["status", "--all"], { cwd: base, home });
+  assert.equal(text.code, 0);
+  assert.match(text.out, /01-one/);
+});
+
+test("status in a project shows only that project", { skip }, () => {
+  init();
+  run(["new", "One", "--level", "medium"]);
+  const r = run(["status", "--json"]);
+  assert.equal(r.json().projects.length, 1);
+  assert.equal(r.json().projects[0].name, "repo");
+});
