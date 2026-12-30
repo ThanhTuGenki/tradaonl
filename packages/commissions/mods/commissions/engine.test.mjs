@@ -94,46 +94,142 @@ test("classify off never calls exec", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("classify on asks the Claude CLI about a finished turn", async () => {
+const NO = JSON.stringify({ structured_output: { asks: false, kind: "UNCLEAR", question: "", options: [], questions: [], recommended: null, context: "", confidence: 0.9 } });
+const sandboxed = (argv) => {
+  const at = argv.indexOf("--tools");
+  assert.ok(at > 0 && argv[at + 1] === "", "no tools");
+  assert.ok(argv.includes("--disable-slash-commands"), "no slash commands");
+  assert.ok(argv.includes("--strict-mcp-config"), "no MCP servers");
+};
+
+test("classify on asks the Claude CLI about a finished turn, with no tools", async () => {
   const calls = [];
-  const exec = async (cmd, args) => {
-    calls.push([cmd, ...args]);
+  const exec = async (cmd, args, opts) => {
+    calls.push({ argv: [cmd, ...args], opts });
     if (cmd === "claude" && args[0] === "--version") return { code: 0, stdout: "2.1.0", stderr: "" };
-    return { code: 0, stdout: JSON.stringify({ structured_output: { asks: false, kind: "UNCLEAR", question: "", options: [], questions: [], recommended: null, context: "", confidence: 0.9 } }), stderr: "" };
+    return { code: 0, stdout: NO, stderr: "" };
   };
-  const cards = await scan([term("t5", { status: "done" })], screens({ t5: fixture("claude-offer") }), { classify: "on", exec });
+  const cards = await scan([term("t5", { status: "done" })], screens({ t5: fixture("claude-offer") }), { classify: "on", exec, cwd: "/home/demo" });
   assert.deepEqual(cards, []);
-  assert.ok(calls.some((c) => c[0] === "claude" && c.includes("-p")), "the prompt went to the local claude CLI");
+  const asks = calls.filter((c) => c.argv[0] === "claude" && c.argv.includes("-p"));
+  assert.equal(asks.length, 1, "the prompt went to the local claude CLI");
+  sandboxed(asks[0].argv);
+  assert.ok(asks[0].argv.includes("--setting-sources"), "lean: no user settings");
+  assert.equal(asks[0].opts.cwd, "/home/demo", "a neutral folder, not the agent's");
 });
 
+test("classify on: the retry with the person's settings turns their hooks off", async () => {
+  const calls = [];
+  const exec = async (cmd, args, opts) => {
+    calls.push({ argv: [cmd, ...args], opts });
+    if (args[0] === "--version") return { code: 0, stdout: "2.1.0", stderr: "" };
+    if (args.includes("--setting-sources")) return { code: 1, stdout: "", stderr: "Invalid API key, please run /login" };
+    return { code: 0, stdout: NO, stderr: "" };
+  };
+  await scan([term("t6", { status: "done" })], screens({ t6: fixture("claude-offer") }), { classify: "on", exec, cwd: "/home/demo" });
+  const asks = calls.filter((c) => c.argv.includes("-p"));
+  assert.equal(asks.length, 2);
+  for (const c of asks) { sandboxed(c.argv); assert.equal(c.opts.cwd, "/home/demo"); }
+  const retry = asks[1].argv;
+  assert.ok(!retry.includes("--setting-sources"));
+  assert.equal(retry[retry.indexOf("--settings") + 1], '{"disableAllHooks":true}');
+});
+
+// The card's terminal as deliver() looks it up, and a log of the keys it sends.
+const liveAs = (record) => async (address) => (address === record.address ? record : null);
+const keyLog = () => { const keys = []; return { keys, sendKeys: async (a, k) => { keys.push([a, k]); } }; };
+const otherCommand = () => fixture("claude-permission").replaceAll("rm -rf build", "rm -rf ~/important");
+
 test("deliver returns stale and sends nothing when the screen no longer shows the dialog", async () => {
-  const [card] = await scan([term("t1", { status: "blocked", report: DIALOG_REPORT })], screens({ t1: fixture("claude-dialog") }));
-  const keys = [];
-  const sendKeys = async (address, key) => { keys.push([address, key]); };
-  const gone = fixture("claude-offer");
-  assert.equal(await deliver(card, 1, { readScreen: screens({ t1: gone }), sendKeys }), "stale");
+  const t1 = term("t1", { status: "blocked", report: DIALOG_REPORT });
+  const [card] = await scan([t1], screens({ t1: fixture("claude-dialog") }));
+  const { keys, sendKeys } = keyLog();
+  const terminal = liveAs(t1);
+  assert.equal(await deliver(card, 1, { readScreen: screens({ t1: fixture("claude-offer") }), sendKeys, terminal }), "stale");
   // Another dialog on the same terminal is not the card's dialog either.
-  assert.equal(await deliver(card, 1, { readScreen: screens({ t1: fixture("claude-permission") }), sendKeys }), "stale");
+  assert.equal(await deliver(card, 1, { readScreen: screens({ t1: fixture("claude-permission") }), sendKeys, terminal }), "stale");
   // No screen at all (the terminal closed).
-  assert.equal(await deliver(card, 1, { readScreen: screens({}), sendKeys }), "stale");
+  assert.equal(await deliver(card, 1, { readScreen: screens({}), sendKeys, terminal }), "stale");
+  assert.deepEqual(keys, []);
+});
+
+test("deliver sends nothing to the same options under a different command", async () => {
+  const t2 = term("t2", { status: "blocked", report: PERMISSION_REPORT });
+  const [card] = await scan([t2], screens({ t2: fixture("claude-permission") }));
+  const { keys, sendKeys } = keyLog();
+  assert.equal(await deliver(card, 1, { readScreen: screens({ t2: otherCommand() }), sendKeys, terminal: liveAs(t2) }), "stale");
+  // A typed answer is held to the same dialog.
+  const texts = [];
+  assert.equal(await deliver(card, { text: "yes" }, { readScreen: screens({ t2: otherCommand() }), sendKeys, sendText: async (a, x) => { texts.push(x); }, terminal: liveAs(t2) }), "stale");
+  assert.deepEqual(keys, []);
+  assert.deepEqual(texts, []);
+});
+
+test("deliver sends nothing once the turn has moved on", async () => {
+  const t1 = term("t1", { status: "blocked", report: DIALOG_REPORT });
+  const [card] = await scan([t1], screens({ t1: fixture("claude-dialog") }));
+  const { keys, sendKeys } = keyLog();
+  assert.equal(await deliver(card, 1, { readScreen: screens({ t1: fixture("claude-dialog") }), sendKeys, terminal: liveAs({ ...t1, turn: 4 }) }), "stale");
+  assert.deepEqual(keys, []);
+});
+
+test("two dialogs on the same turn with no report text get two cards", async () => {
+  const t7 = term("t7", { status: "blocked", report: { msg: "" } });
+  const [a] = await scan([t7], screens({ t7: fixture("claude-permission") }));
+  const [b] = await scan([t7], screens({ t7: otherCommand() }));
+  assert.equal(a.kind, "approval");
+  assert.ok(b);
+  assert.notEqual(a.id, b.id);
+  // An answer to the first card goes nowhere now.
+  const { keys, sendKeys } = keyLog();
+  assert.equal(await deliver(a, 1, { readScreen: screens({ t7: otherCommand() }), sendKeys, terminal: liveAs(t7) }), "stale");
   assert.deepEqual(keys, []);
 });
 
 test("deliver presses the option's number while the dialog is still shown", async () => {
-  const [card] = await scan([term("t1", { status: "blocked", report: DIALOG_REPORT })], screens({ t1: fixture("claude-dialog") }));
-  const keys = [];
-  const out = await deliver(card, 2, { readScreen: screens({ t1: fixture("claude-dialog") }), sendKeys: async (a, k) => { keys.push([a, k]); } });
-  assert.equal(out, "sent");
+  const t1 = term("t1", { status: "blocked", report: DIALOG_REPORT });
+  const [card] = await scan([t1], screens({ t1: fixture("claude-dialog") }));
+  const { keys, sendKeys } = keyLog();
+  assert.equal(await deliver(card, 2, { readScreen: screens({ t1: fixture("claude-dialog") }), sendKeys, terminal: liveAs(t1) }), "sent");
   assert.deepEqual(keys, [["t1", "2"]]);
 });
 
+test("Enter follows the number only on the same dialog with the cursor on that option", async () => {
+  const t1 = term("t1", { status: "blocked", report: DIALOG_REPORT });
+  const [card] = await scan([t1], screens({ t1: fixture("claude-dialog") }));
+  const sleep = async () => {};
+  const read = screens({ t1: fixture("claude-dialog") });
+  // Still up, unchanged, cursor on 1: Enter confirms option 1.
+  let log = keyLog();
+  assert.equal(await deliver(card, 1, { readScreen: read, sendKeys: log.sendKeys, terminal: liveAs(t1), sleep }), "sent");
+  assert.deepEqual(log.keys, [["t1", "1"], ["t1", "enter"]]);
+  // The cursor is not on the chosen option (2): no Enter.
+  log = keyLog();
+  assert.equal(await deliver(card, 2, { readScreen: read, sendKeys: log.sendKeys, terminal: liveAs(t1), sleep }), "stale");
+  assert.deepEqual(log.keys, [["t1", "2"]]);
+});
+
+test("Enter is not pressed when the screen changes between the number and Enter", async () => {
+  const t2 = term("t2", { status: "blocked", report: PERMISSION_REPORT });
+  const [card] = await scan([t2], screens({ t2: fixture("claude-permission") }));
+  const reads = [fixture("claude-permission"), otherCommand()];
+  let n = 0;
+  const readScreen = async () => reads[Math.min(n++, reads.length - 1)];
+  const { keys, sendKeys } = keyLog();
+  assert.equal(await deliver(card, 1, { readScreen, sendKeys, terminal: liveAs(t2), sleep: async () => {} }), "stale");
+  assert.deepEqual(keys, [["t2", "1"]], "the number only, no Enter");
+});
+
 test("deliver never types into a terminal whose program is not an agent", async () => {
-  const [card] = await scan([term("t1", { status: "blocked", report: DIALOG_REPORT })], screens({ t1: fixture("claude-dialog") }));
-  const keys = [];
-  const sendKeys = async (a, k) => { keys.push([a, k]); };
-  const shell = { address: "t1", state: "live", status: null, program: { key: "shell", name: "zsh", agent: false } };
-  assert.equal(await deliver(card, 1, { readScreen: screens({ t1: fixture("claude-dialog") }), sendKeys, terminal: () => shell }), "stale");
-  assert.equal(await deliver({ ...card, program: { ...card.program, agent: false } }, 1, { readScreen: screens({ t1: fixture("claude-dialog") }), sendKeys }), "stale");
+  const t1 = term("t1", { status: "blocked", report: DIALOG_REPORT });
+  const [card] = await scan([t1], screens({ t1: fixture("claude-dialog") }));
+  const { keys, sendKeys } = keyLog();
+  const read = screens({ t1: fixture("claude-dialog") });
+  const shell = { address: "t1", state: "live", status: "blocked", report: DIALOG_REPORT, turn: 3, program: { key: "shell", name: "zsh", agent: false } };
+  assert.equal(await deliver(card, 1, { readScreen: read, sendKeys, terminal: liveAs(shell) }), "stale");
+  assert.equal(await deliver({ ...card, program: { ...card.program, agent: false } }, 1, { readScreen: read, sendKeys, terminal: liveAs(t1) }), "stale");
+  // No terminal lookup: nothing is sent.
+  assert.equal(await deliver(card, 1, { readScreen: read, sendKeys }), "stale");
   assert.deepEqual(keys, []);
 });
 

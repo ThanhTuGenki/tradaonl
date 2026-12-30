@@ -12,6 +12,32 @@ import { defaultStore, trim, hash, statusOf, reportOf, msgOf, agentName, wizardO
 import { makeClassifier } from "./classify.js";
 
 const GONE_MS = 3000;
+const OPTION = /^\s*([>❯]\s*)?(\d{1,2})\.\s+(.*?)\s*$/;
+const RULE = /^[\s─╌═━]+$/;
+
+// tradaonl: the dialog at the bottom of a screen, as one hash: the lines between the last rule
+// above its option 1 and option 1 (the title, the command, the question), then every option's
+// full label. The cursor's mark is not part of it. null when no numbered options are shown.
+// Same option run as parseScreen() picks: the last one numbered from 1.
+export function dialogKey(text) {
+  const lines = (text ?? "").replace(/\r/g, "").split("\n").map((l) => l.replace(/^\s*│\s?/, "").replace(/\s*│\s*$/, ""));
+  let run = null, best = null;
+  for (let i = 0; i < lines.length; i++) {
+    const m = OPTION.exec(lines[i]);
+    if (!m) continue;
+    const n = Number(m[2]);
+    if (run && n === run.labels.length + 1) { run.labels.push(m[3]); continue; }
+    run = n === 1 ? { start: i, labels: [m[3]] } : null;
+    if (run) best = run;
+  }
+  if (!best) return null;
+  const body = [];
+  for (let i = best.start - 1; i >= 0 && best.start - i <= 40; i--) {
+    if (RULE.test(lines[i]) && lines[i].trim()) break;
+    if (lines[i].trim()) body.unshift(lines[i].trim());
+  }
+  return hash(`${body.join("\n")}\n--\n${best.labels.join("\n")}`);
+}
 
 const programOf = (t) => {
   const p = t.agent?.program ?? t.program;
@@ -110,7 +136,7 @@ export function toCard(ask) {
     options: (ask.options ?? []).map((o, i) => ({ n: o.n, label: o.label, recommended: i === ask.recommended || /\(recommended\)/i.test(o.label) })),
     since: ask.detected_at,
     // For deliver(): what must still be on the terminal for an answer to go there.
-    guard: { delivery: ask.delivery ?? "dialog", msg: ask.msg, turn: ask.turn, app: ask.app, message: ask.message_hash ?? null, wizard: Boolean(ask.wizard) },
+    guard: { delivery: ask.delivery ?? "dialog", msg: ask.msg, turn: ask.turn, app: ask.app, message: ask.message_hash ?? null, screen: ask.screen ?? null, wizard: Boolean(ask.wizard) },
   };
 }
 
@@ -120,17 +146,21 @@ export function toCard(ask) {
  * terminal's text or null. Options: `now`, `classify` ("on" or anything else = off), `exec`
  * (for the classifier), `store` (tests). Returns the pending cards, newest first.
  */
-export async function scan(agents, readScreen, { now = Date.now(), classify = "off", exec = null, store = defaultStore() } = {}) {
+export async function scan(agents, readScreen, { now = Date.now(), classify = "off", exec = null, cwd, store = defaultStore() } = {}) {
   const on = classify === "on";
-  const classifier = makeClassifier({ setting: on ? "on" : "off", exec });
+  const classifier = makeClassifier({ setting: on ? "on" : "off", exec, cwd });
   const live = (agents ?? []).filter(isAgent);
   const byAddress = new Map(live.map((t) => [t.address, t]));
   const s = store;
 
-  // Blocked agents: one card per (terminal, turn, report).
+  // Blocked agents: one card per (terminal, turn, report). tradaonl: with no report text
+  // (Codex, an agent without a hook), the dialog on screen tells two dialogs of a turn apart.
   for (const t of live) {
     if (statusOf(t) !== "blocked") continue;
-    const id = `${t.address}:${t.turn ?? 0}:${hash(msgOf(t))}`;
+    let text = null;
+    const read = async () => { if (text === null) { try { text = (await readScreen(t.address)) ?? ""; } catch { text = ""; } } return text; };
+    const msg = msgOf(t);
+    const id = msg ? `${t.address}:${t.turn ?? 0}:${hash(msg)}` : `${t.address}:${t.turn ?? 0}:s${dialogKey(await read()) ?? "none"}`;
     const known = s.asks.find((a) => a.id === id);
     if (known) {
       // Marked stale while the dialog is in fact still up (a slow report): bring it back.
@@ -142,9 +172,10 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
     const ask = { ...baseAsk(t, id, now), kind: parsed?.kind ?? "UNCLEAR", question: parsed?.question ?? "", options: parsed?.options ?? [],
       recommended: parsed?.recommended ?? null, source: parsed?.source ?? "none", confidence: parsed ? 1 : 0 };
     if (ask.kind !== "STOPPED") {
-      let text = "";
-      try { text = (await readScreen(t.address)) ?? ""; } catch {}
-      Object.assign(ask, await enrich(ask, text, classifier));
+      const screen = await read();
+      Object.assign(ask, await enrich(ask, screen, classifier));
+      // What deliver() needs to find again before it sends anything.
+      ask.screen = dialogKey(screen);
     }
     s.asks.unshift(ask);
   }
@@ -187,46 +218,51 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
   return s.asks.filter((a) => a.state === "pending").map(toCard).filter(Boolean);
 }
 
-// Is the card's dialog still what the screen shows? Same numbered options, in place, and no
-// several-question wizard over it. A prose question: the same last message on the same turn.
+// Is the card's dialog still what the screen shows? The exact same dialog (dialogKey: its
+// title, command, question and full option labels), each of the card's numbers in it, and no
+// several-question wizard over it. A prose question: the same last message.
 function stillShown(card, text) {
   if (card.guard.delivery === "send") {
     const { message } = parseLastMessage(text, card.guard.app);
     return Boolean(card.guard.message) && hash(message) === card.guard.message;
   }
-  if (wizardOn(text) || !card.options.length) return false;
+  if (wizardOn(text) || !card.options.length || !card.guard.screen) return false;
+  if (dialogKey(text) !== card.guard.screen) return false;
   const shown = parseScreen(text).options;
-  return shown.length >= card.options.length && card.options.every((o) => {
-    const s = shown.find((x) => x.n === o.n);
-    return Boolean(s) && s.label.startsWith(o.label.slice(0, 12));
-  });
+  return card.options.every((o) => shown.some((x) => x.n === o.n));
+}
+// The terminal is still that agent at that dialog (or, a prose question, idle on that turn),
+// and its turn has not moved on.
+function sameTerminal(card, t) {
+  const ask = { msg: card.guard.msg, turn: card.guard.turn };
+  const here = card.guard.delivery === "send" ? stillIdle(ask, t) : stillAsking(ask, t);
+  return here && (t.turn ?? 0) <= (card.guard.turn ?? 0);
 }
 
 /**
  * Answer a card. `choice`: an option number, or `{ text }` for a typed answer. `io`:
- * `readScreen(address)`, `sendKeys(address, key)`, optional `sendText(address, text)`,
- * optional `terminal(address)` (the live record, to check it is still that agent at that
- * dialog) and `sleep(ms)` (to press Enter after the number when the dialog stays up).
- * Re-reads the screen first: "stale" and nothing sent when the dialog is gone.
+ * `readScreen(address)`, `sendKeys(address, key)`, `terminal(address)` (the live record:
+ * required, with none nothing is sent), optional `sendText(address, text)` and `sleep(ms)`
+ * (to press Enter after the number when the dialog stays up).
+ * "sent": the answer went. "stale": the card's dialog is gone or changed and the card is
+ * closed; nothing was sent, or (only when the dialog changed between the number and Enter)
+ * the number went and Enter was held back.
  */
 export async function deliver(card, choice, io, store = defaultStore()) {
   const { readScreen, sendKeys, sendText, terminal, sleep } = io ?? {};
   const settle = (state) => {
-    const a = store.asks.find((x) => x.id === card.id);
+    const a = store.asks.find((x) => x.id === card?.id);
     if (a) Object.assign(a, state === "sent" ? { state: "delivered", answered_at: Date.now() } : { state: "stale", note: "Resolved in terminal", ended_at: Date.now() });
     return state;
   };
-  if (!card || card.program?.agent === false) return settle("stale");
-  const ask = { msg: card.guard.msg, turn: card.guard.turn };
-  const prose = card.guard.delivery === "send";
-  if (terminal) {
-    const t = await terminal(card.terminal);
-    if (!(prose ? stillIdle(ask, t) : stillAsking(ask, t))) return settle("stale");
-  }
-  let text = null;
-  try { text = await readScreen(card.terminal); } catch {}
+  const look = async () => { try { return await terminal(card.terminal); } catch { return null; } };
+  const screen = async () => { try { return await readScreen(card.terminal); } catch { return null; } };
+  if (!card?.guard || card.program?.agent === false || typeof terminal !== "function") return settle("stale");
+  if (!sameTerminal(card, await look())) return settle("stale");
+  const text = await screen();
   if (text == null || !stillShown(card, text)) return settle("stale");
 
+  const prose = card.guard.delivery === "send";
   const option = typeof choice === "number" ? card.options.find((o) => o.n === choice) : null;
   if (typeof choice === "number" && !option) throw new Error(`No option ${choice} on this card`);
   if (prose || typeof choice === "object") {
@@ -237,15 +273,23 @@ export async function deliver(card, choice, io, store = defaultStore()) {
     return settle("sent");
   }
   await sendKeys(card.terminal, String(option.n));
-  // Claude Code selects on the number alone; another dialog may want Enter. Press it only when
-  // the same dialog is still up after a moment, and only with a terminal to ask.
-  if (sleep && terminal) {
-    let still = true;
+  // Claude Code selects on the number alone; another dialog may want Enter. Upstream pressed it
+  // when the status report was unchanged after a moment. tradaonl also reads the screen again
+  // and presses Enter only on the same dialog, with the cursor on the chosen option and the
+  // turn not moved on; otherwise Enter could confirm a different dialog.
+  if (sleep) {
+    let t = null, still = true;
     for (let waited = 0; waited < 1500 && still; waited += 400) {
       await sleep(400);
-      still = stillAsking(ask, await terminal(card.terminal));
+      t = await look();
+      still = stillAsking({ msg: card.guard.msg }, t);
     }
-    if (still) await sendKeys(card.terminal, "enter");
+    if (still) {
+      const now = await screen();
+      const ok = now != null && !wizardOn(now) && stillShown(card, now) && parseScreen(now).cursor === option.n && (t.turn ?? 0) <= (card.guard.turn ?? 0);
+      if (!ok) return settle("stale");
+      await sendKeys(card.terminal, "enter");
+    }
   }
   return settle("sent");
 }

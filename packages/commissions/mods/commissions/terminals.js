@@ -2,7 +2,7 @@
 // and text are sent, all through herdr-core (`hc read`, `hc keys`, `hc send`), as Agent Ask
 // (sachin-philip/herdr-agent-ask@ec8fe1a9ab16, MIT) does it in mods/tabs-asks/engine.js and
 // mods/asks/main.js. Not a port of upstream's terminals.js, which is a tab bar.
-import { terminals, agents, hc, exec, shared } from "herdr";
+import { terminals, agents, hc, exec, shared, home } from "herdr";
 import { scan, deliver } from "./engine.js";
 import { isAgent } from "./state.js";
 
@@ -42,7 +42,7 @@ export async function sendText(address, text, { force = false } = {}) {
 }
 
 export function scanLive(options = {}) {
-  return scan(listAgents(), readScreen, { classify: classifySetting(), exec, ...options });
+  return scan(listAgents(), readScreen, { classify: classifySetting(), exec, cwd: home(), ...options });
 }
 
 // `sleep`: the caller's `(ms) => cx.sleep(ms)`, so a press of Enter can follow the number.

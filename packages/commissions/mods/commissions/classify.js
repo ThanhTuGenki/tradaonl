@@ -14,7 +14,7 @@ import { SCHEMA } from "./parse.js";
 
 export const classifyOn = (setting) => setting === "on";
 
-export function makeClassifier({ setting, exec, model = "haiku" } = {}) {
+export function makeClassifier({ setting, exec, model = "haiku", cwd } = {}) {
   const on = classifyOn(setting) && typeof exec === "function";
   let backend; // undefined: not looked up yet; null: no claude CLI
   let needsSettings = false;
@@ -22,7 +22,7 @@ export function makeClassifier({ setting, exec, model = "haiku" } = {}) {
   async function findBackend() {
     if (backend !== undefined) return backend;
     try {
-      const r = await exec("claude", ["--version"]);
+      const r = await exec("claude", ["--version"], { cwd });
       backend = r.code === 0 ? "claude" : null;
     } catch { backend = null; }
     return backend;
@@ -32,14 +32,17 @@ export function makeClassifier({ setting, exec, model = "haiku" } = {}) {
     // Skipping the person's MCP servers and settings cuts the CLI's start from ~4 s to ~1 s;
     // the classifier needs neither (it runs no tools). A login that lives in settings
     // (apiKeyHelper, env) needs them though: on an auth error the call is made once more with
-    // settings on, and that is remembered.
-    const base = ["-p", "--no-session-persistence", "--model", model, "--output-format", "json", "--json-schema", SCHEMA, "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'];
+    // settings on, and that is remembered. tradaonl: as git-panel's writer-claude.js, no tools,
+    // no slash commands, no hooks (on the retry, whose settings would start them) and the home
+    // folder as cwd, so screen text in the prompt can't make the CLI act on anything.
+    const base = ["-p", "--no-session-persistence", "--model", model, "--output-format", "json", "--json-schema", SCHEMA, "--tools", "", "--disable-slash-commands", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'];
     const lean = !needsSettings;
-    let r = await exec("claude", [...base, ...(lean ? ["--setting-sources", ""] : []), prompt], { timeout: 60000 });
+    const opts = { timeout: 60000, cwd };
+    let r = await exec("claude", [...base, ...(lean ? ["--setting-sources", ""] : ["--settings", '{"disableAllHooks":true}']), prompt], opts);
     const text = `${r.stderr} ${r.stdout}`;
     if (lean && (r.code !== 0 || /"is_error":\s*true/.test(r.stdout)) && /log ?in|auth|api key|credential|unauthori[sz]ed|401/i.test(text)) {
       needsSettings = true;
-      r = await exec("claude", [...base, prompt], { timeout: 60000 });
+      r = await exec("claude", [...base, "--settings", '{"disableAllHooks":true}', prompt], opts);
     }
     if (r.code !== 0) return null;
     const out = JSON.parse(r.stdout);
