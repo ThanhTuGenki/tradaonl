@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { panelTools, toolbarLabels, countPorcelain, statusArgs } from "./panels.js";
 import { formatShortcut } from "./shortcut.js";
@@ -129,4 +130,11 @@ test("a git answer for a folder that is no longer the current one is dropped", a
   release();
   assert.equal(await pending, false);
   assert.equal(counts.changes, 7, "the stale result did not overwrite the count");
+});
+
+test("a unitless line_height is a multiple of the font size, so the count badge gives px as a string", () => {
+  // `.line_height(15)` on 10 px text is 150 px tall: the badge became a bar across the whole tab row.
+  const source = readFileSync(new URL("./main.js", import.meta.url), "utf8");
+  for (const [, value] of source.matchAll(/\.line_height\(\s*([0-9.]+)\s*\)/g)) assert.ok(Number(value) <= 3, `line_height(${value}) is ${value} times the text size`);
+  assert.match(source, /cnt = [^\n]*\n?[^\n]*line_height\("15px"\)/);
 });

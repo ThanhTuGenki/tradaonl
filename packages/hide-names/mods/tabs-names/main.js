@@ -558,7 +558,7 @@ export default class Tabs extends View {
       .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label))
       .when(panelLabels && count > 0, el => el.child(cnt(id, count)));
     // names: the count badge: 10 px; `blocked` for Commissions, `accent` at 20% for Changes.
-    const cnt = (id, n) => div().px(6).rounded(8).flex_none().text_size(10).font_semibold().line_height(15)
+    const cnt = (id, n) => div().px(6).rounded(8).flex_none().text_size(10).font_semibold().line_height("15px")
       .bg(id === "panel-commissions" ? t.blocked : t.accent + "33").text_color(id === "panel-commissions" ? t.background : t.accent).child(String(n));
     const bindings = panelIcons ? keys() : [];
     const panelButton = button => {
