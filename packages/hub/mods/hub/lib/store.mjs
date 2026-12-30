@@ -13,16 +13,48 @@ const dirs = (p) => {
   }
 };
 
-export function loadFlow(project, id) {
-  return readJson(path.join(flowDir(project, id), "flow.json"));
+const LEVELS = ["small", "medium", "large"];
+const PHASES = ["spec", "plan", "build", "review", "pr", "done"];
+const STATUSES = ["active", "needs-you", "blocked", "paused", "done"];
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+function checkShape(file, id, f) {
+  const bad = (why) => { throw new HubFileError(file, `not a valid flow (${why})`); };
+  if (!isObj(f)) bad("expected an object");
+  if (f.id !== id) bad(`id is ${JSON.stringify(f.id)}, folder is ${JSON.stringify(id)}`);
+  if (!LEVELS.includes(f.level)) bad(`level ${JSON.stringify(f.level)}`);
+  if (!PHASES.includes(f.phase)) bad(`phase ${JSON.stringify(f.phase)}`);
+  if (!STATUSES.includes(f.status)) bad(`status ${JSON.stringify(f.status)}`);
+  if (!isObj(f.approvals)) bad("approvals must be an object");
+  if (!Array.isArray(f.parts) || !f.parts.every(isObj)) bad("parts must be an array of objects");
+  return f;
 }
 
-export function saveFlow(project, flow, logLine) {
+export function loadFlow(project, id) {
+  const file = path.join(flowDir(project, id), "flow.json");
+  return checkShape(file, id, readJson(file));
+}
+
+function writeFlow(project, flow, logLine) {
   const dir = flowDir(project, flow.id);
-  const file = path.join(dir, "flow.json");
-  withLock(file, () => {
-    writeJsonAtomic(file, flow);
-    appendLine(path.join(dir, "log.md"), `- ${new Date().toISOString()} ${logLine}`);
+  writeJsonAtomic(path.join(dir, "flow.json"), flow);
+  appendLine(path.join(dir, "log.md"), `- ${new Date().toISOString()} ${logLine}`);
+}
+
+const lockFile = (project, id) => path.join(flowDir(project, id), "flow.json");
+
+export function saveFlow(project, flow, logLine) {
+  withLock(lockFile(project, flow.id), () => writeFlow(project, flow, logLine));
+}
+
+// Load, apply a pure flow.mjs function and save, all under one lock.
+// If fn throws, nothing is written.
+export function updateFlow(project, id, fn) {
+  if (!fs.existsSync(lockFile(project, id))) loadFlow(project, id); // throws; creates no folder
+  return withLock(lockFile(project, id), () => {
+    const result = fn(loadFlow(project, id));
+    writeFlow(project, result.flow, result.log);
+    return result;
   });
 }
 

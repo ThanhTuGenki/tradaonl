@@ -50,14 +50,22 @@ test("a third REJECTED review stops the flow", () => {
   let f = approve(medium(), "plan").flow;
   f = addPart(f, "p").flow;
   f = advance(f, "build").flow;
+  f = startPart(f, 1).flow;
+  f = partToReview(f, 1).flow;
   f = recordReview(f, 1, "REJECTED", true).flow;
+  f = partToReview(startPart(f, 1).flow, 1).flow;
   f = recordReview(f, 1, "REJECTED", true).flow;
   assert.equal(f.phase, "build");
   assert.equal(f.status, "active");
   assert.equal(f.parts[0].review_rounds, 2);
+  f = partToReview(startPart(f, 1).flow, 1).flow;
   f = recordReview(f, 1, "REJECTED", true).flow;
   assert.equal(f.status, "needs-you");
   assert.match(f.waiting_for, /rejected 3 times/);
+  assert.throws(() => partToReview(startPart(f, 1).flow, 1), /resume the flow first/);
+  f = resume(f).flow;
+  f = partToReview(startPart(f, 1).flow, 1).flow;
+  assert.equal(f.parts[0].state, "review");
 });
 
 function ready(parts = 1) {
@@ -128,4 +136,61 @@ test("rules reject bad input", () => {
   assert.throws(() => approve(large(), "plan"), /spec is not approved/);
   assert.throws(() => startPart(medium(), 9), /no part 9/);
   assert.throws(() => recordReview(ready(), 1, "MAYBE", true), HubRuleError);
+});
+
+test("a repeated merge event is refused and changes nothing", () => {
+  let f = recordReview(ready(2), 1, "APPROVED", true).flow;
+  f = recordPr(f, 1, 14).flow;
+  f = partMerged(f, 1).flow;
+  f = wait(f, "question").flow;
+  const before = structuredClone(f);
+  assert.throws(() => partMerged(f, 1), (e) => e instanceof HubRuleError && /already merged/.test(e.message));
+  assert.deepEqual(f, before);
+  assert.throws(() => partMerged(f, 2), /no open PR/);
+});
+
+test("merging needs a PR number", () => {
+  const f = recordReview(ready(), 1, "APPROVED", true).flow;
+  assert.throws(() => partMerged(f, 1), /no open PR/);
+});
+
+test("finishing a later part never ends the flow while an earlier one is open", () => {
+  let f = approve(medium(), "plan").flow;
+  f = addPart(addPart(f, "a").flow, "b").flow;
+  f = startPart(f, 2).flow;
+  f = partToReview(f, 2).flow;
+  f = recordReview(f, 2, "APPROVED", false).flow;
+  assert.equal(f.status, "active");
+  assert.equal(f.phase, "build");
+  assert.equal(f.current_part, 1);
+  assert.throws(() => advance(f, "done"), /not every part/);
+});
+
+test("partClosed needs an open PR", () => {
+  let f = recordReview(ready(), 1, "APPROVED", true).flow;
+  assert.throws(() => partClosed(f, 1), /no open PR/);
+  f = recordPr(f, 1, 14).flow;
+  f = partMerged(f, 1).flow;
+  assert.throws(() => partClosed(f, 1), /no open PR/);
+});
+
+test("recordPr only works on a part waiting for its PR", () => {
+  let f = recordReview(ready(2), 1, "APPROVED", true).flow;
+  assert.throws(() => recordPr(f, 2, 20), /not waiting for a PR/);
+  f = recordPr(f, 1, 14).flow;
+  assert.equal(recordPr(f, 1, 14).flow.parts[0].pr, 14);
+  assert.throws(() => recordPr(f, 1, 15), /already has PR #14/);
+  f = partMerged(f, 1).flow;
+  assert.throws(() => recordPr(f, 1, 14), /not waiting for a PR/);
+});
+
+test("a review needs a part in review", () => {
+  let f = approve(medium(), "plan").flow;
+  f = addPart(f, "p").flow;
+  assert.throws(() => recordReview(f, 1, "APPROVED", true), /not in review/);
+  f = startPart(f, 1).flow;
+  assert.throws(() => recordReview(f, 1, "APPROVED_WITH_NOTES", false), /not in review/);
+  f = recordReview(partToReview(f, 1).flow, 1, "APPROVED", true).flow;
+  assert.throws(() => recordReview(f, 1, "APPROVED", true), /not in review/);
+  assert.throws(() => recordReview(newFlow({ id: "1-a", title: "t", level: "medium" }), 1, "APPROVED", true), /no part 1/);
 });

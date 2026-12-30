@@ -22,19 +22,29 @@ function edit(flow, fn) {
   return { flow: f, log };
 }
 
+function stopped(f, p) {
+  if (f.status === "needs-you" && p.review_rounds >= MAX_REJECTIONS) {
+    fail(`part ${p.n} was rejected ${MAX_REJECTIONS} times; resume the flow first`);
+  }
+}
+
 function part(f, n) {
   return f.parts.find((p) => p.n === n) ?? fail(`no part ${n}`);
 }
 
-// After a part is finished: start the next unfinished one, or finish the flow.
+// After a part is finished: go to the lowest unfinished other part, or finish
+// the flow when every part is merged/done.
+const finished = (p) => p.state === "merged" || p.state === "done";
+const PART_PHASE = { todo: "build", doing: "build", review: "review", pr: "pr" };
+
 function moveOn(f, n) {
-  const next = f.parts.find((p) => p.n > n && p.state !== "merged" && p.state !== "done");
+  const next = f.parts.filter((p) => p.n !== n && !finished(p)).sort((a, b) => a.n - b.n)[0];
   if (next) {
     f.current_part = next.n;
-    f.phase = "build";
+    f.phase = PART_PHASE[next.state];
     f.status = "active";
     f.waiting_for = null;
-    f.next_action = `Start part ${next.n}: ${next.title}`;
+    f.next_action = `Continue with part ${next.n}: ${next.title}`;
   } else {
     f.phase = "done";
     f.status = "done";
@@ -96,7 +106,7 @@ export function advance(flow, phase) {
       if (!f.approvals.plan) fail("plan is not approved");
       if (f.parts.length === 0) fail("the plan has no parts yet (add one with addPart)");
     }
-    if (phase === "done" && f.parts.some((p) => p.state !== "merged" && p.state !== "done")) {
+    if (phase === "done" && !f.parts.every(finished)) {
       fail("not every part is finished");
     }
     const from = f.phase;
@@ -130,6 +140,7 @@ export function partToReview(flow, n) {
   return edit(flow, (f) => {
     const p = part(f, n);
     if (p.state !== "doing") fail(`part ${n} is ${p.state}, not doing`);
+    stopped(f, p);
     p.state = "review";
     f.phase = "review";
     f.next_action = `Review part ${n}`;
@@ -141,7 +152,9 @@ export function recordReview(flow, n, result, hasGithub) {
   if (!RESULTS.includes(result)) fail(`unknown review result "${result}"`);
   return edit(flow, (f) => {
     const p = part(f, n);
-    if (p.state === "merged" || p.state === "done") fail(`part ${n} is already ${p.state}`);
+    if (!f.approvals.plan) fail("plan is not approved");
+    if (p.state !== "review") fail(`part ${n} is ${p.state}, not in review`);
+    stopped(f, p);
     if (result === "REJECTED") {
       p.review_rounds += 1;
       p.state = "doing";
@@ -169,8 +182,10 @@ export function recordPr(flow, n, number) {
   if (!Number.isInteger(number) || number < 1) fail(`bad PR number "${number}"`);
   return edit(flow, (f) => {
     const p = part(f, n);
+    if (!f.approvals.plan) fail("plan is not approved");
+    if (p.state !== "pr") fail(`part ${n} is ${p.state}, not waiting for a PR`);
+    if (p.pr !== null && p.pr !== number) fail(`part ${n} already has PR #${p.pr}`);
     p.pr = number;
-    p.state = "pr";
     f.phase = "pr";
     f.next_action = `Wait for PR #${number} to be merged`;
     return `part ${n} PR #${number}`;
@@ -180,6 +195,8 @@ export function recordPr(flow, n, number) {
 export function partMerged(flow, n) {
   return edit(flow, (f) => {
     const p = part(f, n);
+    if (p.state === "merged") fail(`part ${n} is already merged`);
+    if (p.state !== "pr" || p.pr === null) fail(`part ${n} has no open PR to merge`);
     p.state = "merged";
     moveOn(f, n);
     return `part ${n} merged`;
@@ -189,6 +206,7 @@ export function partMerged(flow, n) {
 export function partClosed(flow, n) {
   return edit(flow, (f) => {
     const p = part(f, n);
+    if (p.state !== "pr" || p.pr === null) fail(`part ${n} has no open PR`);
     f.status = "needs-you";
     f.waiting_for = `PR #${p.pr} was closed without merging; decide what to do with part ${n}`;
     f.next_action = "Wait for your decision";

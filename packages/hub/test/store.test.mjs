@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { newFlow } from "../mods/hub/lib/flow.mjs";
+import { newFlow, wait, approve } from "../mods/hub/lib/flow.mjs";
 import { flowDir } from "../mods/hub/lib/paths.mjs";
 import { HubFileError, withLock } from "../mods/hub/lib/fsx.mjs";
 import {
-  listFlows, loadFlow, saveFlow, nextFlowId, addItem, doneItem, rmItem, listItems,
+  listFlows, loadFlow, saveFlow, updateFlow, nextFlowId, addItem, doneItem, rmItem, listItems,
 } from "../mods/hub/lib/store.mjs";
 
 let home;
@@ -77,4 +77,43 @@ test("withLock excludes, releases and breaks stale locks", () => {
   assert.equal(withLock(target, () => 7), 7);
   assert.throws(() => withLock(target, () => { throw new Error("boom"); }), /boom/);
   assert.ok(!fs.existsSync(target + ".lock"));
+});
+
+test("a flow.json with the wrong shape is listed with an error", () => {
+  saveFlow("p", mk("01-good"), "x");
+  const cases = { "02-empty": "{}", "03-array": "[]", "04-id": JSON.stringify({ ...mk("zzz") }),
+    "05-parts": JSON.stringify({ ...mk("05-parts"), parts: null }),
+    "06-appr": JSON.stringify({ ...mk("06-appr"), approvals: undefined }),
+    "07-phase": JSON.stringify({ ...mk("07-phase"), phase: "bogus" }) };
+  for (const [id, text] of Object.entries(cases)) {
+    fs.mkdirSync(flowDir("p", id), { recursive: true });
+    fs.writeFileSync(path.join(flowDir("p", id), "flow.json"), text);
+  }
+  const all = listFlows("p");
+  assert.equal(all.length, 7);
+  assert.equal(all.filter((e) => e.flow).length, 1);
+  for (const e of all.filter((x) => x.error)) assert.ok(e.error.includes(path.join(flowDir("p", e.id), "flow.json")), e.id);
+  assert.throws(() => loadFlow("p", "04-id"), HubFileError);
+});
+
+test("updateFlow loads, applies and saves under one lock", () => {
+  saveFlow("p", mk("01-a"), "created");
+  const r = updateFlow("p", "01-a", (f) => approve(f, "plan"));
+  assert.match(r.log, /approved plan/);
+  assert.ok(loadFlow("p", "01-a").approvals.plan);
+  assert.ok(!fs.existsSync(path.join(flowDir("p", "01-a"), "flow.json.lock")));
+  const log = fs.readFileSync(path.join(flowDir("p", "01-a"), "log.md"), "utf8");
+  assert.match(log, /approved plan\n$/);
+});
+
+test("updateFlow leaves flow.json and log.md alone when the rule throws", () => {
+  saveFlow("p", mk("01-a"), "created");
+  const dir = flowDir("p", "01-a");
+  const read = () => [fs.readFileSync(path.join(dir, "flow.json"), "utf8"), fs.readFileSync(path.join(dir, "log.md"), "utf8")];
+  const before = read();
+  assert.throws(() => updateFlow("p", "01-a", () => { return approve(mk("x"), "spec"); }), /no separate spec gate/);
+  assert.deepEqual(read(), before);
+  assert.ok(!fs.existsSync(path.join(dir, "flow.json.lock")));
+  assert.throws(() => updateFlow("p", "99-missing", (f) => wait(f, "x")), HubFileError);
+  assert.ok(!fs.existsSync(flowDir("p", "99-missing")));
 });
