@@ -108,16 +108,16 @@ export default class Tabs extends View {
     });
   }
 
-  // names: the Changes count: uncommitted files of the focused pane's repository (its folder when a
-  // mod pane has the keyboard). A failed read (no repository, a machine away) hides the badge.
-  // Resolves true when the count changed.
-  // The folder and machine the count is for: the focused pane's, else the space's.
+  // names: the folder and machine the Changes count is for: the focused pane's, else the space's.
   changesTarget() {
     const space = spaces().find(p => p.active);
     const cwd = focused()?.cwd ?? space?.folder;
     return space && cwd ? { cwd, on: space.machine ?? null, key: `${space.machine ?? ""}|${cwd}` } : null;
   }
 
+  // names: the Changes count: uncommitted files of the focused pane's repository (its folder when a
+  // mod pane has the keyboard). A failed read (no repository, a machine away) hides the badge.
+  // Resolves true when the count changed.
   async readChanges() {
     const target = this.changesTarget();
     let next = null;

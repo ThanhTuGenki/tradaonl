@@ -11,7 +11,8 @@ const TIMEOUT = 20000;
 // Git's read flags, before the command: no index write, no fsmonitor daemon, no bare repo surprises.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "safe.bareRepository=explicit"];
 
-// `gh pr list --json number,reviewDecision,reviewRequests`, as a string or already parsed.
+// `gh pr list --limit 100 --json number,reviewDecision,reviewRequests`, as a string or already parsed.
+// gh lists 30 by default; 100 covers a busy repo, and "PR 100" then means at least that many.
 export function parsePulls(json) {
   let list = json;
   if (typeof json === "string") {
@@ -64,7 +65,7 @@ export class PullCache {
   async read(dir) {
     const remote = await this.run("git", [...READ, "remote", "get-url", "origin"], { cwd: dir, timeout: TIMEOUT });
     if (remote.code !== 0 || !isGithub(remote.stdout)) return null;
-    const r = await this.run("gh", ["pr", "list", "--state", "open", "--json", "number,reviewDecision,reviewRequests"], { cwd: dir, timeout: TIMEOUT });
+    const r = await this.run("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,reviewDecision,reviewRequests"], { cwd: dir, timeout: TIMEOUT });
     if (r.code !== 0) return null;
     try {
       if (!Array.isArray(JSON.parse(r.stdout))) return null;

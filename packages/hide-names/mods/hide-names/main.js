@@ -166,7 +166,7 @@ export default class WorkspaceStatus extends View {
     const quota = quotaParts(shared("agent-usage.limits"));
     const right = [
       machinePart(localStats(shared("machine-stats"), space?.machine || "")),
-      portsPart(this.ports),
+      portsPart(this.ports, space?.machine),
     ].filter(Boolean);
     const done = commissionsPart(shared("commissions")?.doneToday);
     // names: no top border, which would cut straight under the sheet's rounded corners.

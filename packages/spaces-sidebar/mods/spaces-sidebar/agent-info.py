@@ -2,8 +2,8 @@
 # Adapted from Over9k (herunan/herdr-over9k, commit 617c8cbb6515, MIT, LICENSES/MIT-herdr-over9k.txt):
 # over9k-sidebar/mods/over9k-chat/claude-info.py. Changes: macOS and Linux only (Windows prints
 # nothing); takes the Herdr terminals to look at as arguments; keeps only model, effort and context;
-# writes to ~/.cache/tradaonl/agents (mode 0700); reads the conversation's tail in chunks, only as
-# far back as the last reply and request.
+# writes no file (only prints); reads the conversation's tail in chunks, only as far back as the
+# last reply and request.
 #
 # What the sidebar shows under each Claude Code agent, from Claude Code's own files:
 #   ~/.claude/sessions/<pid>.json   each running Claude Code: its session and folder
@@ -13,14 +13,13 @@
 #                                   rest is dropped in memory, never stored, printed or logged.
 #   ~/.claude/projects/<folder>/<session>.jsonl   its conversation: model, effort (the last API
 #                                   request) and context (the last reply's token usage)
-# Writes ~/.cache/tradaonl/agents/<terminal>.json = {"model","effort","context"} for each terminal
-# asked for (only when it changed) and prints them all as one JSON object keyed by terminal. No
-# prompt, transcript text, path or session id is kept. Python 3, standard library.
+# Prints {"model","effort","context"} for each terminal asked for, as one JSON object keyed by
+# terminal, and writes nothing: the sidebar keeps the answer in memory. No prompt, transcript text,
+# path or session id is kept. Python 3, standard library.
 #   usage: agent-info.py <terminal>...
-import glob, json, os, re, subprocess, sys, time
+import glob, json, os, re, subprocess, sys
 
 HOME = os.path.expanduser("~")
-OUT = os.environ.get("TRADAONL_AGENTS_CACHE") or os.path.join(HOME, ".cache", "tradaonl", "agents")
 CHUNK = 256 * 1024  # read the conversation from its end, this much at a time
 LIMIT = 4 * 1024 * 1024  # and never further back than this
 TERMINAL = re.compile(r"[A-Za-z0-9_.-]+")
@@ -165,43 +164,12 @@ def collect(wanted):
     return found
 
 
-def write(found):
-    os.makedirs(OUT, mode=0o700, exist_ok=True)
-    os.chmod(OUT, 0o700)
-    for term, info in found.items():
-        dest = os.path.join(OUT, f"{term}.json")
-        text = json.dumps(info, separators=(",", ":"))
-        try:
-            with open(dest) as f:
-                if f.read() == text:
-                    continue
-        except OSError:
-            pass
-        tmp = f"{dest}.{os.getpid()}.tmp"
-        try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                f.write(text)
-            os.replace(tmp, dest)
-        except OSError:
-            pass
-    # Terminals no Claude Code runs in any more: their file goes, and a temporary file a killed run left.
-    for dest in glob.glob(os.path.join(glob.escape(OUT), "*.json")) + glob.glob(os.path.join(glob.escape(OUT), "*.tmp")):
-        try:
-            if (dest.endswith(".json") and os.path.basename(dest)[:-5] in found) or time.time() - os.path.getmtime(dest) <= 60:
-                continue
-            os.remove(dest)
-        except OSError:
-            pass
-
-
 def main(argv):
     if os.name == "nt":
         json.dump({}, sys.stdout)
         return
     wanted = {a for a in argv if TERMINAL.fullmatch(a)}
     found = collect(wanted) if wanted else {}
-    write(found)
     json.dump(found, sys.stdout, separators=(",", ":"))
 
 

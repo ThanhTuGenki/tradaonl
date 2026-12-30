@@ -86,6 +86,10 @@ test("portsPart", () => {
   assert.equal(portsPart(2), "2 ports");
   assert.equal(portsPart(1), "1 port");
   for (const v of [0, null, undefined, NaN, -1]) assert.equal(portsPart(v), null);
+  // A space on another machine: lsof counted this computer's ports, so none show.
+  assert.equal(portsPart(2, "vps"), null);
+  assert.equal(portsPart(2, null), "2 ports");
+  assert.equal(portsPart(2, ""), "2 ports");
 });
 
 test("commissionsPart: done today, hidden without a figure", () => {

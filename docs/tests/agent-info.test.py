@@ -3,7 +3,6 @@ from importlib import util
 from pathlib import Path
 import json
 import os
-import stat
 import sys
 import tempfile
 import unittest
@@ -15,7 +14,6 @@ sys.dont_write_bytecode = True
 
 def load(home):
     os.environ["HOME"] = str(home)
-    os.environ.pop("TRADAONL_AGENTS_CACHE", None)
     spec = util.spec_from_file_location("agent_info", SCRIPT)
     mod = util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -65,16 +63,15 @@ class AgentInfo(unittest.TestCase):
         got = self.run_main("t9")
         self.assertEqual(got, {"t9": {"model": "Opus 5.5", "effort": "max", "context": 9}})  # 90010 of 1M
 
-    def test_cache_file_holds_only_the_three_fields_in_a_private_folder(self):
+    def test_output_holds_only_the_three_fields_and_nothing_is_written(self):
         self.session([request(), reply({"input_tokens": 500000})])
-        self.run_main("t9")
-        out = self.home / ".cache/tradaonl/agents"
-        self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o700)
-        text = (out / "t9.json").read_text()
-        self.assertEqual(set(json.loads(text)), {"model", "effort", "context"})
+        got = self.run_main("t9")
+        self.assertEqual(set(got["t9"]), {"model", "effort", "context"})
+        text = json.dumps(got)
         for secret in ("SECRET", "abc-123", "/work", str(self.home)):
             self.assertNotIn(secret, text)
-        self.assertEqual([p.name for p in out.iterdir()], ["t9.json"])  # no temporary file left
+        # No cache: nothing read ~/.cache/tradaonl/agents, so the script writes no file at all.
+        self.assertFalse((self.home / ".cache").exists())
 
     def test_window_is_200k_before_the_5_family_and_1m_for_1m_ids(self):
         self.assertEqual(self.ai.context_pct({"input_tokens": 100000}, "claude-sonnet-4-5"), 50)
@@ -108,28 +105,6 @@ class AgentInfo(unittest.TestCase):
         self.session([request(effort="medium"), reply({"input_tokens": 100000})] + filler)
         self.assertEqual(self.run_main("t9")["t9"]["effort"], "medium")
 
-    def test_stale_files_go_after_a_minute(self):
-        self.session([request(), reply({"input_tokens": 1})])
-        out = self.home / ".cache/tradaonl/agents"
-        out.mkdir(parents=True)
-        old, fresh = out / "t5.json", out / "t6.json"
-        old.write_text("{}"), fresh.write_text("{}")
-        os.utime(old, (1, 1))
-        self.run_main("t9")
-        self.assertFalse(old.exists())
-        self.assertTrue(fresh.exists())
-
-    def test_old_temporary_files_go(self):
-        self.session([request(), reply({"input_tokens": 1})])
-        out = self.home / ".cache/tradaonl/agents"
-        out.mkdir(parents=True)
-        old, fresh = out / "t5.json.123.tmp", out / "t6.json.124.tmp"
-        old.write_text("{}"), fresh.write_text("{}")
-        os.utime(old, (1, 1))
-        self.run_main("t9")
-        self.assertFalse(old.exists())
-        self.assertTrue(fresh.exists())
-
     def two_sessions(self, newer):
         # Two live sessions (this process and its parent) in terminal t9; `newer` is the one whose transcript is newer.
         sessions = self.home / ".claude/sessions"
@@ -155,21 +130,6 @@ class AgentInfo(unittest.TestCase):
                     self.assertEqual(self.run_main("t9")["t9"]["effort"], effort)
                 finally:
                     self.ai.glob.glob = real
-
-    def test_a_cache_folder_with_glob_characters_only_cleans_itself(self):
-        out = self.home / "cache[x]"
-        sibling = self.home / "cachex"
-        sibling.mkdir()
-        out.mkdir()
-        for d in (out, sibling):
-            (d / "t5.json").write_text("{}")
-            os.utime(d / "t5.json", (1, 1))
-        self.session([request(), reply({"input_tokens": 1})])
-        self.ai.OUT = str(out)
-        self.run_main("t9")
-        self.assertFalse((out / "t5.json").exists())
-        self.assertTrue((sibling / "t5.json").exists())
-        self.assertTrue((out / "t9.json").exists())
 
     def test_model_names(self):
         self.assertEqual(self.ai.model_name("claude-opus-5-5"), "Opus 5.5")

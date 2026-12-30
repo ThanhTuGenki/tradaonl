@@ -64,7 +64,10 @@ export function devPorts(out) {
   return ports.size;
 }
 
-export const portsPart = (n) => (Number.isInteger(n) && n > 0 ? `${n} ${n === 1 ? "port" : "ports"}` : null);
+// The ports are this computer's (lsof runs here), so they show only while the shown space is local:
+// a space on another machine (`space.machine` set) has none to show.
+export const portsPart = (n, machine = null) =>
+  (!machine && Number.isInteger(n) && n > 0 ? `${n} ${n === 1 ? "port" : "ports"}` : null);
 
 /** "✦ 12 today": commissions done today (shared `commissions.doneToday`). */
 export const commissionsPart = (n) => (Number.isFinite(n) && n > 0 ? `✦ ${n} today` : null);

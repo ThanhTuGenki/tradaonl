@@ -46,7 +46,7 @@ test("the pull request read is cached for five minutes per repo", async () => {
   assert.deepEqual(cache.get("r"), { open: 4, review: 2 });
   const gh = () => calls.filter(c => c[0] === "gh");
   assert.equal(gh().length, 1);
-  assert.deepEqual(gh()[0][1], ["pr", "list", "--state", "open", "--json", "number,reviewDecision,reviewRequests"]);
+  assert.deepEqual(gh()[0][1], ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,reviewDecision,reviewRequests"]);
   assert.equal(gh()[0][2].cwd, "/repo");
   assert.equal(cache.due("r"), false);
   wait(PULLS_TTL - 1);

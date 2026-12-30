@@ -1,7 +1,7 @@
 // What a Claude Code agent's row says besides its time: model, effort and how full its context is.
 // agent-info.py (adapted from Over9k, MIT: see NOTICE) reads them from Claude Code's own files for
 // every live Claude terminal on this computer in ONE `python3` run, every 20 s, only while the
-// window is visible; it also keeps ~/.cache/tradaonl/agents/<terminal>.json = {model, effort, context}.
+// window is visible; it writes no file, only prints {model, effort, context} for each terminal.
 // This file starts that run, keeps the answer in memory and offers it to the drawing code.
 //
 // - `readDetails(terminal)` -> { model, effort, context } | null: the details of the terminal the
