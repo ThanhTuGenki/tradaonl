@@ -13,45 +13,47 @@ import { makeClassifier } from "./classify.js";
 
 const GONE_MS = 3000;
 const OPTION = /^\s*([>❯]\s*)?(\d{1,2})\.\s+(.*?)\s*$/;
-// The dialog's top edge: a solid rule from the first column, at least 20 wide (Claude Code
-// draws one across the terminal above every dialog; a box's top corner is allowed). A dashed
-// ╌ rule (Claude's diff frame) or an indented rule-like line of a command is not one.
+// The dialog's top edge, tested on the raw screen line: a bare solid rule from the first column,
+// at least 20 wide, as Claude Code draws across the terminal above every dialog (a box's top
+// corner is allowed). A dashed ╌ rule (the frame around a diff or a command), an indented rule
+// and a ` │ ───` line inside a command are content, never the edge.
 const BORDER = /^[╭┌]?─{20,}[╮┐]?\s*$/;
 const MAX_DIALOG = 200;
-// Lines that change while a dialog stays open: key hints and spinner or status lines.
-const VOLATILE = /Esc to (cancel|interrupt|exit)|Enter to (select|confirm|submit)|to navigate|shift\+tab to cycle|ctrl\+[a-z] to /i;
-const SPINNER = /^\s*[⠀-⣿✻✢✶✽✳∗*·◐◓◑◒]\s/;
 export const squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
-// tradaonl: the dialog at the bottom of a screen as one string: every line from under its top
-// border down to the last option, and the detail lines under it, whitespace squashed, without
-// the cursor's mark, key hints or spinner lines. The run of options is the one parseScreen()
-// picks (the last one numbered from 1). null, so nothing can be pressed, when no options are
-// shown, no border is found or the dialog is taller than MAX_DIALOG lines.
+// tradaonl: the dialog at the bottom of a screen as one string: every raw line from under its
+// top edge down to the last option and the indented lines under it (a wrapped label),
+// whitespace squashed and blank lines left out. Nothing in that range is filtered: the title,
+// the command or diff with its ` │ ` and ╌ lines, the question and the options all count, so
+// two dialogs that differ anywhere are two strings. Only the cursor's mark on the options is
+// dropped. The key-hint line under the options is outside the range. The run of options is
+// the one parseScreen() picks (the last one numbered from 1, after `│` borders come off).
+// null, so nothing can be pressed, when no options are shown, no raw top edge is found or the
+// dialog is taller than MAX_DIALOG lines.
 export function dialogText(text) {
-  const lines = (text ?? "").replace(/\r/g, "").split("\n").map((l) => l.replace(/^\s*│\s?/, "").replace(/\s*│\s*$/, ""));
+  const raw = (text ?? "").replace(/\r/g, "").split("\n");
+  const lines = raw.map((l) => l.replace(/^\s*│\s?/, "").replace(/\s*│\s*$/, ""));
   let run = null, best = null;
   for (let i = 0; i < lines.length; i++) {
     const m = OPTION.exec(lines[i]);
     if (!m) continue;
     const n = Number(m[2]);
-    if (run && n === run.count + 1) { run.count = n; run.end = i; continue; }
-    run = n === 1 ? { start: i, end: i, count: 1 } : null;
+    if (run && n === run.count + 1) { run.count = n; run.end = i; run.at.set(i, m); continue; }
+    run = n === 1 ? { start: i, end: i, count: 1, at: new Map([[i, m]]) } : null;
     if (run) best = run;
   }
   if (!best) return null;
   let top = -1;
-  for (let i = best.start - 1; i >= 0 && best.start - i <= MAX_DIALOG; i--) if (BORDER.test(lines[i])) { top = i; break; }
+  for (let i = best.start - 1; i >= 0 && best.start - i <= MAX_DIALOG; i--) if (BORDER.test(raw[i])) { top = i; break; }
   if (top < 0) return null;
   let end = best.end;
-  while (end + 1 < lines.length && /^\s{4,}\S/.test(lines[end + 1]) && !OPTION.test(lines[end + 1])) end++;
+  while (end + 1 < lines.length && /^\s{4,}\S/.test(raw[end + 1]) && !OPTION.test(lines[end + 1])) end++;
   if (end - top > MAX_DIALOG) return null;
   const out = [];
   for (let i = top + 1; i <= end; i++) {
-    const m = OPTION.exec(lines[i]);
-    const line = m ? `${m[2]}. ${m[3]}` : lines[i];
-    if (!line.trim() || VOLATILE.test(line) || SPINNER.test(line)) continue;
-    out.push(squash(line));
+    const m = best.at.get(i);
+    const line = squash(m ? `${m[2]}. ${m[3]}` : raw[i]);
+    if (line) out.push(line);
   }
   return out.join("\n");
 }

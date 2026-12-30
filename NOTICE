@@ -54,5 +54,14 @@ license texts are kept unchanged in LICENSES/.
    more work; the answer re-reads the screen and sends nothing when the dialog
    is gone.
 
+6. herdr-mods (Claude Code screen captures)
+   Copyright (c) 2026 Douglas Cunha
+   MIT License (LICENSES/MIT-herdr-mods.txt)
+   Source: https://github.com/dougcunha/herdr-mods, commit
+   615d576afbe51076ec9fd184c75893c0fd69699c.
+   Files: packages/commissions/mods/commissions/fixtures/claude-edit.txt and
+   claude-bash.txt (from agent-wall-app/tests/screens/).
+   Changes in tradaonl: none; used as test fixtures.
+
 Herdr (https://herdr.dev) is licensed under the Apache License, Version 2.0;
 files derived from it are listed in LICENSES/NOTICE-herdr-powertools.txt.

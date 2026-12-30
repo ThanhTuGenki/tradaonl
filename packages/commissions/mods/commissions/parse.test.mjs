@@ -18,12 +18,18 @@ test("Claude Code: an AskUserQuestion dialog on screen", () => {
   assert.equal(d.cursor, 1);
 });
 
-test("Claude Code: a permission prompt on screen", () => {
-  const d = parseScreen(fixture("claude-permission"));
-  assert.equal(d.question, "Do you want to proceed?");
-  assert.deepEqual(d.options.map((o) => o.n), [1, 2, 3]);
-  assert.match(d.options[0].label, /^Yes$/);
-  assert.match(d.options[2].label, /^No\b/);
+test("Claude Code: permission prompts on screen (real captures)", () => {
+  const e = parseScreen(fixture("claude-edit"));
+  assert.equal(e.question, "Do you want to make this edit to note.txt?");
+  assert.deepEqual(e.options.map((o) => o.n), [1, 2, 3]);
+  assert.equal(e.options[0].label, "Yes");
+  assert.equal(e.options[2].label, "No");
+  assert.equal(e.cursor, 1);
+  // The command's own "1. Yes / 2. No" lines are not the dialog's options.
+  const b = parseScreen(fixture("claude-bash"));
+  assert.deepEqual(b.options.map((o) => o.n), [1, 2, 3, 4]);
+  assert.match(b.options[1].label, /^Yes, and always allow access/);
+  assert.equal(b.options[3].label, "No");
 });
 
 test("Claude Code: the status report carries the dialog", () => {
