@@ -135,10 +135,8 @@ def read(path):
 
 
 def collect(wanted):
-    found = {}
-    for f in glob.glob(os.path.join(HOME, ".claude", "sessions", "*.json")):
-        if wanted <= found.keys():
-            break  # every terminal asked for is found: no more ps calls
+    found, newest = {}, {}
+    for f in glob.glob(os.path.join(glob.escape(HOME), ".claude", "sessions", "*.json")):
         try:
             with open(f, encoding="utf-8") as fh:
                 s = json.load(fh)
@@ -151,8 +149,17 @@ def collect(wanted):
         if not term or not TERMINAL.fullmatch(term) or term not in wanted:
             continue
         path = transcript_of(s.get("sessionId"), s.get("cwd"))
+        # Two live sessions in one terminal (a nested `claude -p` inherits HC_TERMINAL_ID): the one
+        # whose transcript was written last is the agent the terminal shows.
+        try:
+            at = os.path.getmtime(path) if path else 0
+        except OSError:
+            at = 0
+        if term in newest and newest[term] >= at:
+            continue
         try:
             found[term] = read(path) if path else {"model": None, "effort": None, "context": None}
+            newest[term] = at
         except Exception:
             continue
     return found
@@ -171,15 +178,18 @@ def write(found):
         except OSError:
             pass
         tmp = f"{dest}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.replace(tmp, dest)
-    # Terminals no Claude Code runs in any more: their file goes, and a temporary file a killed run left.
-    for dest in glob.glob(os.path.join(OUT, "*.json")) + glob.glob(os.path.join(OUT, "*.tmp")):
-        if (dest.endswith(".json") and os.path.basename(dest)[:-5] in found) or time.time() - os.path.getmtime(dest) <= 60:
-            continue
         try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            os.replace(tmp, dest)
+        except OSError:
+            pass
+    # Terminals no Claude Code runs in any more: their file goes, and a temporary file a killed run left.
+    for dest in glob.glob(os.path.join(glob.escape(OUT), "*.json")) + glob.glob(os.path.join(glob.escape(OUT), "*.tmp")):
+        try:
+            if (dest.endswith(".json") and os.path.basename(dest)[:-5] in found) or time.time() - os.path.getmtime(dest) <= 60:
+                continue
             os.remove(dest)
         except OSError:
             pass

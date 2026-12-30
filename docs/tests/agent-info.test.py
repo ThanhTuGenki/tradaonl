@@ -119,20 +119,57 @@ class AgentInfo(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(fresh.exists())
 
-    def test_old_temporary_files_go_and_a_found_terminal_stops_the_search(self):
+    def test_old_temporary_files_go(self):
         self.session([request(), reply({"input_tokens": 1})])
         out = self.home / ".cache/tradaonl/agents"
         out.mkdir(parents=True)
         old, fresh = out / "t5.json.123.tmp", out / "t6.json.124.tmp"
         old.write_text("{}"), fresh.write_text("{}")
         os.utime(old, (1, 1))
-        calls = []
-        self.ai.terminal_of = lambda pid: calls.append(pid) or "t9"
-        (self.home / ".claude/sessions/2.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "abc-123", "cwd": "/work/demo"}))
         self.run_main("t9")
         self.assertFalse(old.exists())
         self.assertTrue(fresh.exists())
-        self.assertEqual(len(calls), 1)
+
+    def two_sessions(self, newer):
+        # Two live sessions (this process and its parent) in terminal t9; `newer` is the one whose transcript is newer.
+        sessions = self.home / ".claude/sessions"
+        sessions.mkdir(parents=True, exist_ok=True)
+        folder = self.home / ".claude/projects/-work-demo"
+        folder.mkdir(parents=True, exist_ok=True)
+        pids = {"a": os.getpid(), "b": os.getppid()}
+        for name, effort in (("a", "low"), ("b", "max")):
+            (sessions / f"{name}.json").write_text(json.dumps({"pid": pids[name], "sessionId": f"s-{name}", "cwd": "/work/demo"}))
+            p = folder / f"s-{name}.jsonl"
+            p.write_text(request(effort=effort) + "\n" + reply({"input_tokens": 1}) + "\n")
+            os.utime(p, (1000 if name != newer else 2000,) * 2)
+        self.ai.terminal_of = lambda pid: "t9"
+        return sessions
+
+    def test_the_newest_transcript_wins_whatever_the_glob_order(self):
+        for newer, effort in (("a", "low"), ("b", "max")):
+            for order in (sorted, lambda x: sorted(x, reverse=True)):
+                sessions = self.two_sessions(newer)
+                real = self.ai.glob.glob
+                self.ai.glob.glob = lambda pat, real=real, order=order: order(real(pat))
+                try:
+                    self.assertEqual(self.run_main("t9")["t9"]["effort"], effort)
+                finally:
+                    self.ai.glob.glob = real
+
+    def test_a_cache_folder_with_glob_characters_only_cleans_itself(self):
+        out = self.home / "cache[x]"
+        sibling = self.home / "cachex"
+        sibling.mkdir()
+        out.mkdir()
+        for d in (out, sibling):
+            (d / "t5.json").write_text("{}")
+            os.utime(d / "t5.json", (1, 1))
+        self.session([request(), reply({"input_tokens": 1})])
+        self.ai.OUT = str(out)
+        self.run_main("t9")
+        self.assertFalse((out / "t5.json").exists())
+        self.assertTrue((sibling / "t5.json").exists())
+        self.assertTrue((out / "t9.json").exists())
 
     def test_model_names(self):
         self.assertEqual(self.ai.model_name("claude-opus-5-5"), "Opus 5.5")
