@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMANDS, SUBCOMMANDS } from "../mods/hub/lib/commands.mjs";
 
-const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skill");
+const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "mods", "hub", "skill");
 const STAGES = ["triage", "small", "spec", "plan", "build", "review", "pr", "done"].map((s) => `${s}.md`);
 const read = (f) => fs.readFileSync(path.join(DIR, f), "utf8");
 const lines = (t) => t.replace(/\n$/, "").split("\n");

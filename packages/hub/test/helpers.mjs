@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "hub.mjs");
+export const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "mods", "hub", "bin", "hub.mjs");
 
 export function cleanEnv(extra = {}) {
   const env = { ...process.env };

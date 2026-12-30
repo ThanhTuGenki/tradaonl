@@ -2,20 +2,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { COMMANDS, SUBCOMMANDS } from "../mods/hub/lib/commands.mjs";
-import { HubFileError } from "../mods/hub/lib/fsx.mjs";
-import * as F from "../mods/hub/lib/flow.mjs";
-import { projectDir, flowDir } from "../mods/hub/lib/paths.mjs";
+import { COMMANDS, SUBCOMMANDS } from "../lib/commands.mjs";
+import { HubFileError } from "../lib/fsx.mjs";
+import * as F from "../lib/flow.mjs";
+import { projectDir, flowDir } from "../lib/paths.mjs";
 import {
   loadFlow, updateFlow, saveFlow, listFlows, nextFlowId,
   listItems, addItem, doneItem, rmItem,
-} from "../mods/hub/lib/store.mjs";
+} from "../lib/store.mjs";
 import {
   detectProject, initProject, loadProject, setProjectKey, listProjects,
-} from "../mods/hub/lib/project.mjs";
-import { withLock } from "../mods/hub/lib/fsx.mjs";
-import { prCheck, prepareMerge, executeMerge } from "../mods/hub/lib/github.mjs";
-import { printable } from "../mods/hub/lib/text.mjs";
+} from "../lib/project.mjs";
+import { withLock } from "../lib/fsx.mjs";
+import { prCheck, prepareMerge, executeMerge } from "../lib/github.mjs";
+import { printable } from "../lib/text.mjs";
 
 const { HubRuleError } = F;
 const BOOLEAN_FLAGS = new Set(["json", "all", "from-board", "claim"]);
