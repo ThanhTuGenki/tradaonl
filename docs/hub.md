@@ -4,15 +4,30 @@ One place for the work you hand to agents, across every project. You decide what
 
 ## Set it up
 
-Run `node ~/.config/herdr-app/mods/hub/bin/hub.mjs setup` once. It links the `hub` command into `~/.local/bin`, installs the `/hub` skill for Claude Code, and adds deny rules so that no agent can run `hub approve`, `hub merge` or `gh pr merge`. Then, in each repository you want to track, run `hub project init`. Pull requests and merging need [`gh`](https://cli.github.com), signed in.
+Run `node ~/.config/herdr-app/mods/hub/bin/hub.mjs setup` once. It links the `hub` command into `~/.local/bin`, installs the `/hub` skill for Claude Code, adds a short Hub block to `~/.claude/CLAUDE.md`, and adds deny rules to `~/.claude/settings.json` so that no agent runs `hub approve`, `hub merge`, `hub project set auto_merge|require_checks|github` (as `hub …` or `node …/hub.mjs …`), anything with `--from-board`, or `gh pr merge`, nor edits a `flow.json` or `project.md`. `tools/install.py` runs it for you unless you pass `--no-hub-setup`. Then, in each repository you want to track, run `hub project init`. A second repository whose folder has the same name joins that project only when it has the same GitHub repository; otherwise `hub project init --name <other>`. Pull requests and merging need [`gh`](https://cli.github.com), signed in.
 
 ## Work with it
 
 - **Start:** type `/hub` in an agent, or `/hub new <what to do>`. The agent proposes a size: small work is done at once; medium work gets one short spec and plan to approve; large work gets a spec, then a plan in parts.
 - **Approve:** the agent stops and the flow waits for you. Read the spec or plan, then press **Approve** on the panel, or run `hub approve <flow>` in a terminal and type `yes`.
-- **Build:** after the plan is approved the agent builds each part on its own branch, has it reviewed, and opens a pull request.
-- **Merge:** merge on GitHub, or, where the project allows it (`hub project set auto_merge true`), press **Approve & merge** on the panel. It merges only the commit the panel showed, only when every check passed and GitHub says the pull request can merge.
-- **Pull request events:** the panel checks the open pull requests every 90 seconds (180 while Herdr's window is hidden). A failed check, a review that asks for changes, a comment from someone you trust, or a merge starts an agent for that flow, in a tab of a space that is in the project's repository, without taking the screen. A comment from someone else puts the flow in NEEDS YOU ("Comment from … needs you") until you press Resume, and no agent starts for it meanwhile.
+- **Build:** after the plan is approved the agent builds each part on its own branch, in a git worktree of its own under `~/.herdr/worktrees/<repo>/hub-<flow>-<n>`, so your checkout is never switched; it has the part reviewed and opens a pull request. When the flow is done it offers to remove the worktrees (`git worktree remove`).
+- **Merge:** merge on GitHub, or, where the project allows it (`auto_merge`, below), press **Approve & merge** on the panel. It merges only the commit the panel showed, only when every check passed and GitHub says the pull request can merge. When a part is still to do, the panel then starts an agent on it.
+- **Pull request events:** the panel checks the open pull requests every 90 seconds (180 while Herdr's window is hidden). A failed check, a review that asks for changes, a review comment or comment from someone you trust (CodeRabbit counts), or a merge starts an agent for that flow, in a tab of a space that is in the project's repository, without taking the screen. A comment or review from someone else puts the flow in NEEDS YOU ("Comment from … needs you") until you press Resume; its text is never handed to an agent, and no agent starts for that flow meanwhile: the other events wait and come back once you resume. While a flow is paused or needs you, a merged part is recorded but the flow stays as it was. **Continue** on a flow whose part waits on its pull request passes the events handed out but not yet handled (`hub show <flow> --json`, `unhandled`), so none is lost.
+
+## Project settings
+
+Each project's settings are in `~/hub/projects/<project>/project.md`. `hub project show` lists them.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `auto_merge` | Whether the panel offers **Approve & merge** for this project | `true` when the repository's owner is the account `gh` is signed in as, else `false` |
+| `require_checks` | Whether **Approve & merge** needs at least one reported check. A repository without CI reports none; the row then says "No checks reported — if this repo has no CI, run …" | `true` |
+| `github` | The GitHub repository the pull requests are in, `owner/repo` | from the `origin` remote |
+| `base_branch` | The branch each part starts from and its pull request targets | the remote's default branch, else `main` |
+| `merge_method` | `squash`, `merge` or `rebase` | `squash` |
+| `repos` | The checkouts of the project (`hub project set repos <folder>` adds one) | the repository `hub project init` ran in |
+
+`auto_merge`, `require_checks` and `github` decide what Approve & merge merges and where, so only you change them: `hub project set <key> <value>` in a terminal, typing `yes`. The panel has no button for them, and the deny rules keep agents from running it.
 
 ## The panel
 
@@ -35,6 +50,10 @@ Open it with **Hub**, after Extensions on the tradaonl tab bar. The same button 
 
   A button that fails says why in red under its row.
 - **Empty:** "No tracked work. Type /hub in an agent to start."
+
+## What the guards do, and do not
+
+Approving and merging are kept for you by three things: the CLI refuses `approve`, `merge` and those three settings unless it runs in a terminal where you type `yes`, or the panel's own button runs it; Claude Code's deny rules keep an agent from running those commands, `--from-board` or `gh pr merge`; and the merge dialog answers the panel through Herdr's shared state, which an agent cannot write. Deny rules are pattern matching, though, and an agent determined to fake a terminal "yes" (or to spell a command some way no rule matches) can get past them. The guards stop an agent approving or merging by accident; they are not a defense against a hostile agent. Comment and review text from people you do not trust is held for you, never handed to an agent.
 
 ## Where things are
 
