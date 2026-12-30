@@ -77,6 +77,6 @@ Each machine is read on its own, so a slow one holds no other row back. A read t
 
 ## In your own layout
 
-Give the collector a block, 0 px tall, anywhere that is always in the layout: `{ "mod": "machine-stats", "props": { "headless": true } }`. `spaces-sidebar` then draws the rows. In a layout without `spaces-sidebar`, give the block a real size and leave out `headless`: it draws every machine itself. Its `interval` prop sets the seconds between reads when you have no saved **Stats refresh** choice.
+Give the collector a block, 0 px tall, anywhere that is always in the layout: `{ "mod": "machine-stats", "props": { "headless": true } }`. The tradaonl status row then shows this computer's figures (`spaces-sidebar` no longer draws the rows). In a layout without `spaces-sidebar`, give the block a real size and leave out `headless`: it draws every machine itself. Its `interval` prop sets the seconds between reads when you have no saved **Stats refresh** choice.
 
 [Back to the tour](../README.md#machine-stats)

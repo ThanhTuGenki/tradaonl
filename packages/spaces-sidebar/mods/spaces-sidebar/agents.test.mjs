@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
+import { splitIdle, idleLine, IdleFold } from "./idle.js";
+import { groups as byStatus, RIBBON } from "./by-status.js";
 
 const source = (name) => new URL(name, import.meta.url);
-const rows = functionsFrom(source("./agent-row.js"), {}, ["tree", "kidStatus", "RANK", "twoLined", "TWO_LINE"]);
+// With the idle fold (idle.js) and the Agents filter (by-status.js), which agents.js imports.
+const rows = { ...functionsFrom(source("./agent-row.js"), {}, ["tree", "kidStatus", "RANK", "twoLined", "TWO_LINE", "duration"]), splitIdle, idleLine, IdleFold, byStatus, RIBBON };
 // Task lists (tasks.js) are tested in mark-agents-unread; here a stand-in says what each agent has.
 const taskLists = new Map();
 const started = [];
@@ -114,7 +117,7 @@ test("a nested helper error outranks unread marks through a folded subfolder, ev
     ...functionsFrom(source("./marks.js"), { svg: element }, ["EMOJI", "folderMark"]),
     ...functionsFrom(source("./agent-row.js"), { h_flex: element, div: element, svg: element }, ["status"]),
     model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
-    names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue",
+    names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue", window: () => null,
   });
   panel.activity = activity;
   panel.shown = new Set(["a"]);
@@ -169,7 +172,7 @@ function sidebarForRows(letters = false, host = {}) {
   return view(source("./main.js"), {
     ...elements, ...functionsFrom(source("./marks.js"), elements, ["EMOJI", "folderMark", "spaceTile", "letterMark"]),
     model: {}, RANK: rows.RANK, names: { space: s => s }, shared: () => ({}),
-    lettersOn: () => letters, markFill: () => "#336699", ...host,
+    lettersOn: () => letters, markFill: () => "#336699", window: () => null, ...host,
   });
 }
 
@@ -223,6 +226,21 @@ test("folders, dots, letters and custom icons share a center and label column at
       }
     }
   }
+});
+
+test("a project's name is in the serif at 13.5 in its space's color; a worktree's branch keeps the row's font", () => {
+  const panel = sidebarForRows(false, { markFill: () => "teal" });
+  panel.activity = new Map();
+  panel.stackMap = {};
+  const w = { id: "s", name: "App", status: "idle" };
+  const label = (tree) => panel.row({ w, tree }, { muted: "grey", foreground: "white" }, {}).children.at(-1).children[1];
+  const project = label(null);
+  assert.equal(project.props.font_family, "Iowan Old Style");
+  assert.equal(project.props.text_size, 13.5);
+  assert.equal(project.props.text_color, "teal");
+  const branch = label("└─");
+  assert.equal(branch.props.font_family, undefined);
+  assert.equal(branch.props.text_color, "grey");
 });
 
 test("container buttons reserve the fold arrow's width even without agents, only in unified mode", () => {
@@ -320,7 +338,8 @@ test("the rail ends with the expand row only while the agents are under their sp
   };
   const idle = { enabled: () => false, waiting: () => false };
   const panel = view(source("./main.js"), {
-    h_flex: element, v_flex: element, div: element, svg: element, C: { icon: element, chrome: (name) => name },
+    h_flex: element, v_flex: element, div: element, svg: element, C: { icon: element, chrome: (name) => name, segmented: element },
+    FILTER: "spaces-sidebar.filter", filterOf: (v, u) => (u && v === "agents" ? "agents" : "all"), focused: () => null, readDetails: () => null,
     model: {}, stacks: idle, opening: idle, checking: () => true, theme: () => ({}),
     layout: () => ({ cloned_from: { name: "main" }, children: [{ id: "sidebar", size: { px: width } }] }),
     shared: (key) => state[key], run: (...args) => ran.push(args),
@@ -343,6 +362,60 @@ test("the rail ends with the expand row only while the agents are under their sp
   unified = true;
   width = 268;
   assert.equal(rows(), 0);
+});
+
+test("the ornament always, the filter only with the agents under their spaces; Agents lists by status", () => {
+  let unified = true, filter = "all";
+  const ids = [], segs = [], ran = [];
+  const element = () => {
+    const el = new Proxy({}, { get: (_, key) => (a, b) => {
+      if (key === "when" && a) b(el);
+      if (key === "id") ids.push(a);
+      return el;
+    } });
+    return el;
+  };
+  const idle = { enabled: () => false, waiting: () => false };
+  const raw = [{ address: "t1", status: "blocked" }, { address: "t2", status: "idle" }, { address: "t3", status: "blocked" }];
+  const panel = view(source("./main.js"), {
+    h_flex: element, v_flex: element, div: element, svg: element,
+    C: { icon: element, chrome: (name) => name, segmented: (_t, id, items, current, pick) => { segs.push({ id, items, current, pick }); return element(); } },
+    FILTER: "spaces-sidebar.filter", filterOf: (v, u) => (u && v === "agents" ? "agents" : "all"), focused: () => null, readDetails: () => null,
+    model: {}, stacks: idle, opening: idle, checking: () => true, theme: () => ({}),
+    layout: () => ({ children: [{ id: "sidebar", size: { px: 268 } }] }),
+    shared: (key) => (key === "spaces-sidebar.filter" ? filter : undefined), setShared: (...args) => ran.push(args),
+    spaces: () => [], agents: () => raw, terminals: () => [], marks: () => ({}),
+    agentSnapshot, agentOrder, setAgentOrder() {}, under: () => unified,
+  });
+  panel.assignColors = () => {};
+  let grouped = 0, arranged = 0;
+  panel.grouped = () => { grouped++; return { list: [], at: -1, position: -1 }; };
+  panel.arrange = () => { arranged++; return []; };
+  panel.statsScroll = { groups: [] };
+  const statusRows = [];
+  panel.agentsUnder = { tasks: new TaskReader(), prepare() {}, groups: new Map(), statusRows: () => { statusRows.push(1); return []; } };
+  const draw = () => { ids.length = 0; segs.length = 0; panel.render({}); return ids; };
+  assert.ok(draw().includes("ornament"));
+  assert.ok(ids.includes("agent-filter"));
+  assert.equal(segs.length, 1);
+  assert.equal(segs[0].current, "all");
+  // "Agents 3 ● 2", and a label that says it.
+  assert.equal(segs[0].items[1][2].name, "Agents, 3, 2 need you");
+  segs[0].pick("agents");
+  assert.deepEqual(ran, [["spaces-sidebar.filter", "agents"]]);
+  // The Agents filter draws the agents by status, and still arranges the spaces.
+  filter = "agents";
+  draw();
+  assert.equal(segs[0].current, "agents");
+  assert.equal(statusRows.length, 1);
+  assert.equal(arranged, 1);
+  assert.equal(grouped, 1);
+  // The list mode: the agents list groups them itself, so no filter and the spaces as always.
+  unified = false;
+  assert.ok(draw().includes("ornament"));
+  assert.ok(!ids.includes("agent-filter"));
+  assert.equal(segs.length, 0);
+  assert.equal(grouped, 2);
 });
 
 test("hidden names alias the agent name; the details and the handoff go to the row as they are", () => {
@@ -412,7 +485,7 @@ test("under a two-line row, tasks line up with the name and the helpers' tree st
   const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
   const u = new UnderSpaces();
   u.row = (_t, a) => `row ${a.address}`;
-  const list = [agent("t1", "a"), agent("t2", "a"), agent("t4", "a")];
+  const list = [agent("t1", "a", { status: "working" }), agent("t2", "a"), agent("t4", "a", { status: "working" })];
   u.all = [live("t2", "t1", "working"), live("t3", "t1", "working")];
   u.groups = bySpace(list, u.all);
   u.byAddress = new Map(list.map((a) => [a.address, a]));
@@ -434,4 +507,91 @@ test("under a two-line row, tasks line up with the name and the helpers' tree st
     "tasks of t4 at 30",
   ]);
   taskLists.clear();
+});
+
+// An element that keeps what was set on it, for the idle line and the ribbons.
+function keeper() {
+  const el = new Proxy({ children: [], props: {} }, { get: (target, key) => {
+    if (key in target) return target[key];
+    return (a, b) => {
+      if (key === "when" && a) b(el);
+      else if (key === "child") target.children.push(a);
+      else target.props[key] = a;
+      return el;
+    };
+  } });
+  return el;
+}
+const text = (el) => (typeof el === "string" ? el : el.children.map(text).join(""));
+
+test("two or more idle agents fold behind one line after the others; a click opens it, kept per space", () => {
+  const store = new Map();
+  const host = {
+    ...rows, TaskReader, TaskView, div: keeper, h_flex: keeper, svg: keeper,
+    helpersOf: () => ({ folded: false, forced: false }),
+    readDetails: () => null,
+    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+  };
+  const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
+  const u = new UnderSpaces();
+  u.row = (_t, a) => `row ${a.address}`;
+  const day = 86_400_000;
+  const list = [
+    agent("t1", "a", { since: 1 * day }),
+    agent("t2", "a", { status: "blocked", since: 0 }),
+    agent("t3", "a", { since: 7 * day }),
+    agent("t4", "a", { pinned: true }),
+    agent("t5", "b"),
+  ];
+  u.all = [];
+  u.groups = bySpace(list, u.all);
+  u.byAddress = new Map(list.map((a) => [a.address, a]));
+  u.listed = new Map();
+  u.width = 268;
+  u.now = 10 * day;
+  taskLists.clear();
+  const drawn = () => [...u.rows({}, "a", 30)].map((r) => (typeof r === "string" ? r : text(r)));
+  // Pinned first (bySpace), the one that needs you stays; the line says how many and the oldest.
+  assert.deepEqual(drawn(), ["row t4", "row t2", "☾ 2 idle · oldest 9d"]);
+  const line = u.rows({}, "a", 30).at(-1);
+  assert.equal(line.props.h, 22);
+  assert.equal(line.props.tooltip, "Show idle agents");
+  line.props.on_click({}, { stop_propagation() {}, notify() {} });
+  assert.deepEqual(JSON.parse(store.get("agents.idleOpen")), ["a"]);
+  assert.deepEqual(drawn(), ["row t4", "row t2", "☾ 2 idle · oldest 9d", "row t1", "row t3"]);
+  // A lone idle agent keeps its row, with no line.
+  assert.deepEqual([...u.rows({}, "b", 30)], ["row t5"]);
+  // Another copy reads the fold back.
+  assert.equal(new UnderSpaces().idle.isOpen("a"), true);
+});
+
+test("the Agents filter lists every agent by status under a heading, with its space after its name", () => {
+  const seen = [];
+  const host = {
+    ...rows, TaskReader, TaskView, div: keeper, h_flex: keeper, svg: keeper,
+    helpersOf: () => ({ folded: false, forced: false }),
+    readDetails: () => null,
+    spaceName: (n) => `space ${n}`,
+  };
+  const { UnderSpaces } = functionsFrom(source("./agents.js"), host, ["UnderSpaces"]);
+  const u = new UnderSpaces();
+  u.row = (_t, a, pl, _s, _h, _d, extra) => { seen.push([a.address, pl, extra.more]); return `row ${a.address}`; };
+  const list = [agent("t1", "a"), agent("t2", "b", { status: "blocked" }), agent("t3", "a", { status: "working" }), agent("t4", "b", { status: "blocked" })];
+  u.all = [];
+  u.groups = bySpace(list, u.all);
+  u.byAddress = new Map(list.map((a) => [a.address, a]));
+  u.listed = new Map();
+  u.width = 268;
+  const t = { blocked: "rose", working: "gold", done: "sky", muted: "grey", dim: "dim" };
+  const out = u.statusRows(t, [{ id: "a", name: "App" }, { id: "b", name: "Docs" }]);
+  const drawn = [...out].map((r) => (typeof r === "string" ? r : `${text(r.children[0])} ${text(r.children[1])}`));
+  // Groups follow the spaces' order (a, then b) inside each status.
+  assert.deepEqual(drawn, ["Needs you 2", "row t2", "row t4", "Working 1", "row t3", "Idle 1", "row t1"]);
+  // The words in the status's color, the count apart in dim.
+  assert.equal(out[0].children[0].props.text_color, "rose");
+  assert.equal(out[0].children[1].props.text_color, "dim");
+  assert.deepEqual([...seen[0]], ["t2", 8, "space Docs"]);
+  // None: says so.
+  u.groups = new Map();
+  assert.equal(text(u.statusRows(t, [])[0]), "No agents");
 });

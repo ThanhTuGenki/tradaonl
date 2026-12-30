@@ -8,7 +8,16 @@ See each space’s branch, agents and containers, open local project tools, and 
 
 Each machine has folders of its own, drawn under its header, and a folder holds only that machine's spaces.
 
-With [Machine Stats](machine-stats.md) on, the machine at the top keeps its name and readings in view as you scroll. The next machine pushes them up as it reaches the top. The bars fade out to leave more room for spaces. Click the numbers to see the details.
+The sidebar opens with its title, **Herdr · Party**, a search button (Go To) and the sidebar button, and ends with **Settings…**, the machine button and how many agents there are and how many need you. A project's name is in a serif face, in its space's color. The machine the focused agent runs on shows its model in a small chip (Claude Code on this computer). A machine that is offline is dimmed and folded: click it to look inside.
+
+With **Agents: Under their spaces** (Settings → Look), the sidebar is one list of spaces and their agents:
+
+- **All | Agents** under the title: **Agents** lists every agent by status, Needs you first, then Working, Done and Idle, each with its space after its name. The count after it is the agents, and after the dot those that need you.
+- Two or more idle agents in a space fold into one line, "☾ 3 idle · oldest 9d". Click it to show them, with their menus and pins as always; each space remembers it. An agent that needs you, a pinned one and the one you're on never fold.
+
+With the separate Agents list, the list groups its agents itself, so neither of these is in the sidebar.
+
+Machine Stats are no longer drawn in the sidebar: the status row under the window shows this computer's figures.
 
 - **Add a folder:** the folder button next to `+` in the Spaces header, or right-click the header or the empty area under the list: the folder goes on the machine of the space shown. Right-click a machine's header for a folder on that machine. For a folder inside another, right-click that folder: **New subfolder…**.
 - **Move a space:** drag it onto a folder to put it in, onto a row to place it before or after that row, or under the list to take it out of every folder. Or right-click it and open **Move to** with a click, Enter or Right: it lists the other folders, **Out of folder** and **New folder…**. Left closes it.

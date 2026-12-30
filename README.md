@@ -19,7 +19,7 @@ and review an agent's plan as diagrams before it writes code.
 | `database-explorer` | SQLite, MySQL, MariaDB, PostgreSQL browser and SQL editor (helper built with Go) |
 | `agent-usage` | Quotas and cost of Claude, Codex, Copilot and others, with a forecast |
 | `spaces-sidebar`, `mark-agents-unread` | Spaces in folders, agents grouped by state, mark unread |
-| `machine-stats` | CPU, GPU, RAM, disk, power under each machine (macmon for Mac power and temperature) |
+| `machine-stats` | CPU, GPU, RAM, disk, power of each machine, for the status row (macmon for Mac power and temperature) |
 | `hide-names` | Swap real names for made-up ones before you share your screen |
 | `back-and-forward`, `quick-actions`, `pane-menu` | Go back to where you were, saved project commands, equalize panes |
 | `tradaonl-settings` | One dialog to turn features on and off |

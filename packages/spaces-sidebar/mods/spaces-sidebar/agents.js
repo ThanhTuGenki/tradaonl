@@ -13,15 +13,23 @@
 // and its helpers, and a kept helper's under the helper, as in the list. The hidden list reads no
 // tasks while the agents are here; this view reads them instead (`start()`), unless the Agent tasks
 // switch is off.
+//
+// A space's idle agents fold behind one line (idle.js), its fold kept in localStorage
+// `agents.idleOpen`; with the sidebar's Agents filter, statusRows() lists every agent by status
+// (by-status.js) in place of the spaces.
 
+import { div, svg } from "gpui-kit";
+import { h_flex } from "gpui-base";
 import { panes, spaces, focused, layoutOptions, machines, exec, appHome, window, agents, shared, setShared } from "herdr";
-import { labelsOf, nameUnder, helperChoices, helpersOf, kidStatus, agentRow, subRow, RANK, twoLined, TWO_LINE } from "./agent-row.js";
+import { labelsOf, nameUnder, helperChoices, helpersOf, kidStatus, agentRow, subRow, RANK, twoLined, TWO_LINE, duration } from "./agent-row.js";
 import { openAgentMenu } from "./agent-menu.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
-import { hidden as namesHidden } from "./names.js";
+import { hidden as namesHidden, space as spaceName } from "./names.js";
 import { TaskReader, TaskView } from "./tasks.js";
 import { startDetails, readDetails } from "./agent-details.js";
+import { splitIdle, idleLine, IdleFold } from "./idle.js";
+import { groups as byStatus, RIBBON } from "./by-status.js";
 
 const MOD = "spaces-sidebar";
 const FOLDED = "agents.folded";
@@ -113,6 +121,8 @@ export class UnderSpaces {
     this.tasks = new TaskReader();
     this.taskView = new TaskView();
     try { this.folded = new Set(JSON.parse(localStorage.getItem(FOLDED) ?? "[]")); } catch { this.folded = new Set(); }
+    // Which spaces have their idle agents open (idle.js): closed by default.
+    this.idle = new IdleFold(typeof localStorage === "undefined" ? undefined : localStorage);
   }
 
   // From the sidebar's `init`, outside a check: reads tasks only while the agents are drawn here.
@@ -165,49 +175,99 @@ export class UnderSpaces {
   // Folds of spaces that are gone, once every machine's layout is readable (a space may only be
   // unlisted while its layout loads).
   prune(sp) {
-    if (!this.folded.size || !machines().every((m) => m.layout === "ready")) return;
+    if ((!this.folded.size && !this.idle.open.size) || !machines().every((m) => m.layout === "ready")) return;
     const ids = new Set(sp.map((s) => s.id));
+    this.idle.prune(ids);
     const kept = [...this.folded].filter((id) => ids.has(id));
     if (kept.length === this.folded.size) return;
     this.folded = new Set(kept);
     localStorage.setItem(FOLDED, JSON.stringify(kept));
   }
 
-  // The rows under space `id`, `pl` in: lined up with the space's name.
+  // The rows under space `id`, `pl` in: lined up with the space's name. Its idle agents, two or more,
+  // go behind one line after the others (idle.js); a click on it shows them, after it.
   rows(t, id, pl) {
     if (this.folded.has(id)) return [];
-    return (this.groups?.get(id) ?? []).flatMap((a) => {
-      const subs = treeHere(this.all, a, this.byAddress);
-      const helpers = helpersOf(a, subs, this.listed, this.choices);
-      // Model, effort and context (agent-details.js): with them the row has two lines and a 30 px
-      // portrait, and what goes under it lines up with that (twoLined()).
-      const details = readDetails(a.address);
-      const two = twoLined(details, this.sinceOf(a));
-      const r = this.row(t, a, pl, subs, helpers, details);
-      // Its tasks between the row and its helpers, lined up with its icon (tasks.js).
-      const tasks = this.taskView.rows(t, a, this.tasks.get(a.address), { indent: pl, hidden: this.hidden, ...(two ? TWO_LINE : {}) });
-      if (helpers.folded) return [r, ...tasks];
-      // The helpers' tree starts under the icon: the middle of the portrait on a two-line row.
-      const subPl = two ? pl + TWO_LINE.icon / 2 : pl + 4;
-      return [r, ...tasks, ...subs.flatMap((s) => {
-        // A kept helper's tasks under it, lined up with its icon (13 px a tree line).
-        const agent = this.byAddress.get(s.t.address);
-        const own = agent ? this.tasks.get(s.t.address) : null;
-        return [subRow(t, s, {
-          unified: true, listed: this.listed, shown: this.shown, hidden: this.hidden, pl: subPl,
-          compact: this.width - pl - 13 * s.lines.length < 205,
-          chip: agent ? this.taskView.chip(t, agent, own) : null,
-        }), ...(agent ? this.taskView.rows(t, agent, own, { indent: subPl + 13 * s.lines.length, hidden: this.hidden }) : [])];
-      })];
-    });
+    const { live, idle, oldest } = splitIdle(this.groups?.get(id) ?? [], this.now ?? Date.now());
+    if (!idle.length) return live.flatMap((a) => this.agentRows(t, a, pl));
+    const open = this.idle.isOpen(id);
+    return [
+      ...live.flatMap((a) => this.agentRows(t, a, pl)),
+      this.idleRow(t, id, pl, idleLine(idle.length, oldest, duration), open),
+      ...(open ? idle.flatMap((a) => this.agentRows(t, a, pl)) : []),
+    ];
+  }
+
+  // "☾ 3 idle · oldest 9d", 22 px as a helper row, 11 px `t.dim`, with the fold's chevron.
+  idleRow(t, id, pl, text, open) {
+    return h_flex().id(`idle-${id}`).h(22).flex_none().pl(pl).pr(8).gap(6).items_center().rounded(7)
+      .text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(open ? "Hide idle agents" : "Show idle agents")
+      // Its own press: a press under a space's row may begin a drag of that space.
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.idle.toggle(id);
+        cx.notify();
+      })
+      .child(div().min_w(0).truncate().child(text))
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none());
+  }
+
+  // The Agents filter (by-status.js): every agent by status, needs you first, under a heading per
+  // status, each row saying its space after its name. `sp`: spaces().
+  statusRows(t, sp) {
+    const names = new Map(sp.map((s) => [s.id, s.name]));
+    const list = [...(this.groups?.values() ?? [])].flat();
+    if (!list.length) return [div().p(8).text_size(12).text_color(t.dim).child("No agents")];
+    return byStatus(list).flatMap(({ key, rows }) => [
+      this.ribbon(t, key, rows.length),
+      ...rows.flatMap((a) => this.agentRows(t, a, 8, names.has(a.space) ? { full: true, more: spaceName(names.get(a.space)) } : {})),
+    ]);
+  }
+
+  // A status heading: the sidebar heading's 11.5 px `font_medium`, the words in the status's color
+  // and the count apart in `t.dim`.
+  ribbon(t, key, n) {
+    const tone = { blocked: t.blocked, working: t.working, done: t.done }[key] ?? t.muted;
+    return h_flex().id(`ribbon-${key}`).h(26).flex_none().px(8).gap(6).items_center().text_size(11.5).font_medium()
+      .child(div().text_color(tone).child(RIBBON[key]))
+      .child(div().text_color(t.dim).child(String(n)));
+  }
+
+  // One agent's rows: its own, its tasks, its helpers and theirs. `extra`: more for agentRow() (the
+  // space after the name, in the Agents filter).
+  agentRows(t, a, pl, extra = {}) {
+    const subs = treeHere(this.all, a, this.byAddress);
+    const helpers = helpersOf(a, subs, this.listed, this.choices);
+    // Model, effort and context (agent-details.js): with them the row has two lines and a 30 px
+    // portrait, and what goes under it lines up with that (twoLined()).
+    const details = readDetails(a.address);
+    const two = twoLined(details, this.sinceOf(a));
+    const r = this.row(t, a, pl, subs, helpers, details, extra);
+    // Its tasks between the row and its helpers, lined up with its icon (tasks.js).
+    const tasks = this.taskView.rows(t, a, this.tasks.get(a.address), { indent: pl, hidden: this.hidden, ...(two ? TWO_LINE : {}) });
+    if (helpers.folded) return [r, ...tasks];
+    // The helpers' tree starts under the icon: the middle of the portrait on a two-line row.
+    const subPl = two ? pl + TWO_LINE.icon / 2 : pl + 4;
+    return [r, ...tasks, ...subs.flatMap((s) => {
+      // A kept helper's tasks under it, lined up with its icon (13 px a tree line).
+      const agent = this.byAddress.get(s.t.address);
+      const own = agent ? this.tasks.get(s.t.address) : null;
+      return [subRow(t, s, {
+        unified: true, listed: this.listed, shown: this.shown, hidden: this.hidden, pl: subPl,
+        compact: this.width - pl - 13 * s.lines.length < 205,
+        chip: agent ? this.taskView.chip(t, agent, own) : null,
+      }), ...(agent ? this.taskView.rows(t, agent, own, { indent: subPl + 13 * s.lines.length, hidden: this.hidden }) : [])];
+    })];
   }
 
   sinceOf(a) {
     return typeof a.since === "number" ? Math.min(a.since, this.now) : 0;
   }
 
-  // `details`: readDetails(a.address), read by rows().
-  row(t, a, pl, subs, helpers, details = readDetails(a.address)) {
+  // `details`: readDetails(a.address), read by agentRows(). `extra`: more options for agentRow().
+  row(t, a, pl, subs, helpers, details = readDetails(a.address), extra = {}) {
     const { label, more } = this.labelOf(a);
     const name = nameUnder({ label, more }, a) || a.program?.name || "Agent";
     // Use the short warning and drop the age before squeezing out the name.
@@ -238,6 +298,7 @@ export class UnderSpaces {
       listed: this.listed,
       chip: this.taskView.chip(t, a, this.tasks.get(a.address)),
       pl,
+      ...extra,
     });
   }
 }

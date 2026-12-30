@@ -22,7 +22,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, props, home, nextCommand, notify, checking } from "herdr";
+import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, props, home, nextCommand, notify, checking, focused } from "herdr";
 import * as C from "./controls.js";
 import * as model from "./model.js";
 import { needsGit, sh } from "./sh.js";
@@ -42,6 +42,8 @@ import { UnderSpaces, under, agentSnapshot, agentOrder } from "./agents.js";
 import AgentMenu from "./agent-menu.js";
 import { marks } from "./unread.js";
 import { RANK, status } from "./agent-row.js";
+import { readDetails } from "./agent-details.js";
+import { FILTER, filterOf } from "./by-status.js";
 
 const MOD = "spaces-sidebar";
 const machineOf = model.machineOf;
@@ -57,6 +59,10 @@ const WORKTREE_INSET = 17;
 // Every mark at one depth shares both its center and the start of its label.
 const markSlot = () => h_flex().relative().size(MARK_SIZE).flex_none().items_center().justify_center();
 const BEFORE_ZONE = 8;
+// The guide's serif chain is Iowan Old Style, Palatino, Georgia; font_family() takes one family, so
+// the first one the system has: all three ship with macOS, and Windows has Georgia (its Palatino is
+// "Palatino Linotype"). Elsewhere Georgia is the likeliest; a missing family falls back to the default.
+const serif = () => (!window() || window().platform === "macos" ? "Iowan Old Style" : "Georgia");
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -312,6 +318,8 @@ export default class Spaces extends View {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    // Offline machines start folded; the ones opened in this run (grouped()).
+    this.openOffline = new Set();
     this.resetStacks();
     this.hotFolder = null; // the folder whose header the pointer is on: its + shows
     this.agentsUnder = new UnderSpaces(); // the agents under their spaces (agents.js), when the layout says so
@@ -1078,7 +1086,9 @@ export default class Spaces extends View {
     // Machine Stats: a row under each machine header, from what the machine-stats package publishes.
     // None in the rail, with the Machine Stats switch off, or before a machine's first read
     // (so without the package, nothing shows).
-    const showStats = !collapsed && (shared("tradaonl.features") ?? layoutOptions()).machine_stats !== false;
+    // Not drawn in the sidebar any more (Fantasy Glass): the status row shows this computer's figures.
+    // The collector (machine-stats) and stats-row.js stay, and `sidebarStats` true draws them again.
+    const showStats = this.sidebarStats === true && !collapsed && (shared("tradaonl.features") ?? layoutOptions()).machine_stats !== false;
     // Not an old sample (stats-row.js, currentStats).
     const sample = m => (showStats ? currentStats(shared(STATS_KEY), m) : null);
     const drawStats = (s, machine, hideBars) => statsRow(s, t, {
@@ -1088,14 +1098,17 @@ export default class Spaces extends View {
     const side = s => statsSide(s, t, { mod: MOD, wrap: narrow });
     // Keep the name and controls legible when the readings need their own line.
     const extra = figures => h_flex().flex_none().px(8).items_center().child(figures);
-    // With only this computer, power and temperature stand on the Spaces heading.
+    // With only this computer, power and temperature (or the model chip) stand on the Spaces heading.
     this.headSide = null;
+    const focusedOn = this.focusedModel();
+    const chip = m => (collapsed || !focusedOn || focusedOn.machine !== m ? null : this.modelChip(t, focusedOn.model));
     if (!remote.length) {
       const rows = this.section(top, t, collapsed);
       if (loading(null) && !rows.length) rows.push({ el: loadingRow(null) });
       const stats = sample(null);
       const figures = side(stats);
       if (!narrow) this.headSide = figures;
+      if (!this.headSide) this.headSide = chip(null);
       const header = figures && narrow ? [extra(figures)] : [];
       return this.statsScroll.layout([{ machine: null, header, stats, rows }], drawStats);
     }
@@ -1109,7 +1122,10 @@ export default class Spaces extends View {
       // Hide names: what is drawn of the machine (the Copy button still copies the real command).
       const shownM = names.machine(m);
       const shownLogin = login && `hc machine login ${shownM}`;
-      const folded = this.folded.has(m);
+      // Offline (asleep, away; not one waiting for a login or a reconnect, which say what to do): drawn
+      // at half opacity and folded, until a click opens it for this run.
+      const offline = !connected && !rebuilt && !login;
+      const folded = offline ? !this.openOffline.has(m) : this.folded.has(m);
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
       const stats = connected && !rebuilt && !login ? sample(m) : null;
@@ -1117,8 +1133,14 @@ export default class Spaces extends View {
       const head = h_flex().id(`machine-${m ?? "local"}`).on_mouse_down("right", () => this.menu("root", { machine: m })).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${shownM} needs a login: run ${shownLogin}. Click for Copy.` : m ? `${shownM} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
+        .when(offline, el => el.opacity(0.5))
         .on_click((_e, cx) => {
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
+          if (offline) {
+            this.openOffline.has(m) ? this.openOffline.delete(m) : this.openOffline.add(m);
+            cx.notify();
+            return;
+          }
           folded ? this.folded.delete(m) : this.folded.add(m);
           localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
           cx.notify();
@@ -1138,6 +1160,7 @@ export default class Spaces extends View {
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(Boolean(figures) && !narrow, el => el.child(figures))
+          .children([chip(m)].filter(Boolean))
           .when(connected, el => el.child(h_flex().id(`machine-add-${m ?? "local"}`).w(14).h(18).flex_none().items_center().justify_center().rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).tooltip(`New space on ${shownM ?? "this computer"}`).child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none())))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
@@ -1164,6 +1187,24 @@ export default class Spaces extends View {
       return { machine: m, header: figures && narrow ? [head, extra(figures)] : [cell(head)], stats, rows };
     });
     return this.statsScroll.layout(sections, drawStats);
+  }
+
+  // The focused agent's model and machine, from agent-details.js (Claude Code on this computer only):
+  // null without one, or with no model read yet.
+  focusedModel() {
+    const a = agents().find((x) => x.focused) ?? null;
+    const address = a?.address ?? focused()?.agent ?? null;
+    const model = address ? readDetails(address)?.model : null;
+    if (typeof model !== "string" || !model) return null;
+    return { model, machine: address.includes("/") ? address.split("/")[0] : null };
+  }
+
+  // The model chip on a machine header (on the Spaces heading with only this computer): 10.5 px
+  // `t.accent` in a `t.accent` border, as a pill with a word.
+  modelChip(t, model) {
+    return h_flex().id("model-chip").flex_none().h(16).px(7).rounded(8).items_center().border_1().border_color(t.accent + "55")
+      .text_size(10.5).text_color(t.accent).font_normal().tooltip(`Model of the focused agent: ${model}`)
+      .child(div().max_w(110).truncate().child(model));
   }
 
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
@@ -1496,7 +1537,11 @@ export default class Spaces extends View {
             .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))
             .when(sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && !letters && !icon, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
-          .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(text))
+          // A project's name (not a worktree's branch) in the serif at 13.5, in its space's color.
+          .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate()
+            .when(Boolean(tree), (el) => el.text_color(on ? t.foreground : t.muted))
+            .when(!tree, (el) => el.font_family(serif()).text_size(13.5).text_color(fill))
+            .child(text))
           .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact, this.extras(w, g, tree)) : div().flex_1())
           // A dev container's stacks have a button of their own, after the project's.
           .when(own.some((s) => !s.dev), el => el.child(this.stackButton(w, own.filter((s) => !s.dev), t, "stack")))
@@ -1714,6 +1759,28 @@ export default class Spaces extends View {
     if (changed) setShared("space.colors", colors);
   }
 
+  // The ornament under the sidebar's title: a hairline in `t.accent` on each side of a small square.
+  ornament(t) {
+    const rule = () => div().flex_1().h(1).bg(t.accent + "44");
+    return h_flex().id("ornament").h(12).flex_none().mx(16).gap(6).items_center()
+      .child(rule()).child(div().size(5).flex_none().rounded(1).border_1().border_color(t.accent)).child(rule());
+  }
+
+  // "All | Agents 14 ● 2": the segmented control of a side panel, shared `spaces-sidebar.filter`. The
+  // second count, after a `t.blocked` dot, is the agents that need you (blocked), said in its label.
+  filterPills(t, raw, filter) {
+    const n = raw.length;
+    const k = raw.filter((a) => a.status === "blocked").length;
+    const need = `${k} ${k === 1 ? "needs" : "need"} you`;
+    const label = h_flex().gap(5).items_center().child("Agents").child(String(n))
+      .when(k > 0, (el) => el.child(div().size(6).flex_none().rounded(3).bg(t.blocked)).child(div().text_color(t.blocked).child(String(k))));
+    return h_flex().id("agent-filter").flex_none().px(16).pt(2).pb(4)
+      .child(C.segmented(t, "agent-filter-pills", [
+        ["all", "All"],
+        ["agents", label, { name: `Agents, ${n}${k ? `, ${need}` : ""}`, tip: k ? `${n} ${n === 1 ? "agent" : "agents"} · ${need}` : undefined }],
+      ], filter, (value) => setShared(FILTER, value), { place: "panel" }));
+  }
+
   close() {
     return this.other?.close?.();
   }
@@ -1778,7 +1845,17 @@ export default class Spaces extends View {
         this.agentsUnder.wake(cx);
       }
     }
-    const { list, fixed, at, position, follow } = this.grouped(t, collapsed);
+    // The Agents filter (by-status.js): with the agents under their spaces, every agent by status in
+    // place of the spaces. arrange() still runs, for the order and the placing it keeps.
+    const filter = collapsed ? "all" : filterOf(shared(FILTER), this.showAgents);
+    let drawn;
+    if (filter === "agents") {
+      this.arrange();
+      const focusedOn = this.focusedModel();
+      this.headSide = focusedOn ? this.modelChip(t, focusedOn.model) : null;
+      drawn = { list: this.agentsUnder.statusRows(t, sp), fixed: null, at: -1, position: -1, follow: false };
+    } else drawn = this.grouped(t, collapsed);
+    const { list, fixed, at, position, follow } = drawn;
     this.activeAt = at;
     const tracker = this.statsScroll;
     if (this.showAgents) setAgentOrder(agentOrder(this.agentsUnder.groups, this.drawnOrder ?? sp.map((s) => s.id)));
@@ -1789,14 +1866,18 @@ export default class Spaces extends View {
       this.revealedAt = position;
       if (at >= 0) tracker.reveal(at, cx);
     }
-    // Sheet-side's heading: "Spaces", then this mod's New folder, then New space.
+    // Sheet-side's heading: "Spaces", then this mod's New folder, then New space. Above it the
+    // ornament under the sidebar's title (side-names) and, with the agents under their spaces, the
+    // filter: in the list mode the agents list draws its own grouping.
     return v_flex().size_full().min_h(0).text_size(13)
+      .when(!collapsed, (el) => el.child(this.ornament(t)))
+      .when(!collapsed && this.showAgents, (el) => el.child(this.filterPills(t, raw, filter)))
       .child(h_flex().id("spaces-head").h(30).flex_none().mt(1).mx(collapsed ? 0 : 8).px(collapsed ? 0 : 8).items_center().justify_between()
         .text_size(11.5).font_medium().text_color(t.dim)
         .on_mouse_down("right", () => this.menu("root"))
         .when(collapsed, el => el.justify_center())
         // Too narrow for all: the title gives way first, then the figures. The buttons stay.
-        .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child("Spaces"))
+        .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child(filter === "agents" ? "Agents" : "Spaces"))
           .children(this.headSide ? [h_flex().min_w(0).overflow_hidden().mr(2).font_normal().child(this.headSide)] : [])
           .child(C.icon(t, "folder-new", C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: here() }), { place: "sidebar" })))
         .child(C.icon(t, "space-new", C.chrome("plus"), "New space", () => run("space.new"), { place: "sidebar" })))
