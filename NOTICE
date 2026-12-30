@@ -36,5 +36,23 @@ license texts are kept unchanged in LICENSES/.
    (Lucide's "forward" icon, the handoff badge of an agent row).
    Changes in tradaonl: formatting only (class attributes dropped).
 
+5. Agent Ask (Commissions engine)
+   Copyright (c) 2026 sachin-philip
+   MIT License (LICENSES/herdr-agent-ask.txt)
+   Source: https://github.com/sachin-philip/herdr-agent-ask, commit
+   ec8fe1a9ab165ce56761cae6c45698c088491958.
+   Files: packages/commissions/mods/commissions/ parse.js, state.js, engine.js
+   and classify.js (from mods/tabs-asks/ parse.js, state.js and engine.js, and
+   the delivery path of mods/asks/main.js), and the fixtures claude-dialog.txt
+   and codex-question.txt (from tests/fixtures/).
+   Changes in tradaonl: renamed (mod commissions); OpenCode support removed;
+   the engine is a scan() and a deliver() over records and functions handed in,
+   with no timers, toasts, error cards, decisions log or config file; its state
+   is kept in memory; the model classifier is off unless the commissions.classify
+   setting is "on", and only the local Claude Code CLI runs it; without it a
+   finished turn's question becomes a card with no options unless it only offers
+   more work; the answer re-reads the screen and sends nothing when the dialog
+   is gone.
+
 Herdr (https://herdr.dev) is licensed under the Apache License, Version 2.0;
 files derived from it are listed in LICENSES/NOTICE-herdr-powertools.txt.

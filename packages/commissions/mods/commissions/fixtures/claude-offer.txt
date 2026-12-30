@@ -1,0 +1,15 @@
+
+❯ Add an Install section to the README.
+
+⏺ Update(README.md)
+  ⎿  Updated README.md with 6 additions
+
+⏺ I added an Install section to the README with the two setup commands. Want me to add a
+  configuration section too? Let me know.
+
+✻ Baked for 4s · done 3:12 PM
+
+────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
