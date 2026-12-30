@@ -338,6 +338,10 @@ async function main() {
     const cmd = argv[0];
     if (!cmd) fail(`usage: hub <${COMMANDS.join("|")}> ...`);
     if (!COMMANDS.includes(cmd)) fail(`unknown command "${cmd}"`);
+    // The words of a gated command come right after it, so `*hub project set auto_merge*` and
+    // `*hub merge*` match: a flag between them (`hub project --json set …`) would dodge the rules.
+    const words = cmd === "approve" ? 1 : cmd === "merge" ? 2 : cmd === "project" ? (argv[1] === "set" ? 2 : 1) : 0;
+    if (argv.slice(1, 1 + words).some((a) => a.startsWith("--"))) fail(`flags go after the arguments: hub ${cmd} ${cmd === "project" ? "<init|show|set <key>>" : cmd === "merge" ? "<flow> <n>" : "<flow>"} [--flags]`);
     pos.shift();
     const rest = pos;
     const handler = HANDLERS[cmd];

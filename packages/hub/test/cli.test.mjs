@@ -294,3 +294,23 @@ test("a line break stored in a field cannot forge a line of human output", { ski
     assert.ok(!out.split("\n").some((l) => /^\s*(level forged|approvals: forged|part 9)/.test(l)), `${args.join(" ")}: ${out}`);
   }
 });
+
+test("gated commands take no flag between their words, so the deny rules match", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  const file = path.join(home, "projects", "repo", "project.md");
+  const before = fs.readFileSync(file, "utf8");
+  for (const args of [
+    ["project", "--json", "set", "auto_merge", "true"],
+    ["project", "set", "--project", "repo", "github", "a/b"],
+    ["approve", "--from-board", "01"],
+    ["merge", "01", "--from-board", "1", "--head", "a"],
+  ]) {
+    const r = run(args);
+    assert.equal(r.code, 1, args.join(" "));
+    assert.match(r.err + r.out, /flags go after the arguments/, args.join(" "));
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  assert.equal(flowJson("01-thing").approvals.plan, null);
+  assert.equal(run(["project", "show", "--json"]).code, 0, "flags after the words still work");
+});
