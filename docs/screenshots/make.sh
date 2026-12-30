@@ -10,6 +10,7 @@ if [ "$#" -eq 0 ]; then
   set --
   for picture in "${pictures[@]}"; do
     if [ "$picture" = editor-guides ] && [ ! -f "$DEMO/patched-guides" ]; then continue; fi
+    if [ "$picture" = spotify-mini ] && ! compgen -G "$REPO/packages/*/mods/spotify-mini/mod.json" >/dev/null; then continue; fi
     set -- "$@" "$picture"
   done
 fi

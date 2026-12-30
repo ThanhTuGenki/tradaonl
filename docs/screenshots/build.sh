@@ -41,7 +41,8 @@ real herdr-core >/dev/null && link herdr-core
 for p in claude codex code open osascript textedit trash; do
   printf '#!/bin/sh\nprintf "%%s\\n" "$0 $*" >>%s/stub.log\nexit 1\n' "$DEMO" > "$DEMO/bin/$p"
 done
-cp "$SHOTS/spotify-osascript.sh" "$DEMO/bin/osascript"
+# Spotify Mini may not be shipped: then the stub above stands and the Spotify step is left out.
+if compgen -G "$REPO/packages/*/mods/spotify-mini/mod.json" >/dev/null; then cp "$SHOTS/spotify-osascript.sh" "$DEMO/bin/osascript"; fi
 # Machine stats reads this Mac through macmon when it's on the PATH: the stub answers with the
 # figures of the picture (RAM over 70%, for the second load color). The disk figure stays real.
 cat > "$DEMO/bin/macmon" <<'X'

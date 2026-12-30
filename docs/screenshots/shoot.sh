@@ -504,7 +504,13 @@ PY
   h layout.show '{"id":"sidebar"}'; h layout.select '{"stack":"panel-body","child":"files"}'
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers)
+steps=("$@")
+if [ ${#steps[@]} -eq 0 ]; then
+  steps=(diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools)
+  # The Spotify step only when Spotify Mini is shipped.
+  if compgen -G "$REPO/packages/*/mods/spotify-mini/mod.json" >/dev/null; then steps+=(spotify); fi
+  steps+=(settings panes database providers)
+fi
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"
