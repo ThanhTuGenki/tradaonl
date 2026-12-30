@@ -278,6 +278,16 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
 
   // Blocked agents: one card per (terminal, turn, report). tradaonl: with no report text
   // (Codex, an agent without a hook), the dialog on screen tells two dialogs of a turn apart.
+  // A terminal shows one dialog at a time, so it has at most one pending dialog card: the one this
+  // scan found. Its other pending dialog cards go stale (never delivered). A redraw at another zoom
+  // or width rewraps the dialog and gives it a new id; going back revives the first card (below),
+  // and before Task 15 the second one stayed pending beside it, so the waiting count grew.
+  const staleOthers = (address, id) => {
+    for (const a of s.asks) {
+      if (a.address !== address || a.id === id || a.state !== "pending" || a.delivery === "send") continue;
+      a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; delete a.gone_since;
+    }
+  };
   for (const t of live) {
     if (statusOf(t) !== "blocked") continue;
     let text = null;
@@ -288,6 +298,7 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
     if (known) {
       // Marked stale while the dialog is in fact still up (a slow report): bring it back.
       if (known.state === "stale") { known.state = "pending"; known.note = null; delete known.ended_at; }
+      if (known.state === "pending") { known.seen_at = now; staleOthers(t.address, id); }
       // tradaonl: words that turn up among the options under none of them make the card blind at
       // once, before anyone presses it.
       if (known.state === "pending" && known.delivery !== "send" && !known.wizard) known.loose = dialogParts(await read()).loose;
@@ -301,11 +312,11 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
       }
       continue;
     }
-    for (const a of s.asks) if (a.address === t.address && a.state === "pending") { a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; }
+    for (const a of s.asks) if (a.address === t.address && a.state === "pending") { a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; delete a.gone_since; }
     const parsed = parseReport(reportOf(t));
     const base = { kind: parsed?.kind ?? "UNCLEAR", question: parsed?.question ?? "", options: parsed?.options ?? [],
       recommended: parsed?.recommended ?? null, source: parsed?.source ?? "none", confidence: parsed ? 1 : 0 };
-    const ask = { ...baseAsk(t, id, now), ...base, screen: null };
+    const ask = { ...baseAsk(t, id, now), ...base, screen: null, seen_at: now };
     if (ask.kind !== "STOPPED") {
       const screen = await read();
       Object.assign(ask, await enrich(ask, screen, classifier));
@@ -351,7 +362,20 @@ export async function scan(agents, readScreen, { now = Date.now(), classify = "o
   }
   s.started = true;
   trim(s, now);
-  return s.asks.filter((a) => a.state === "pending").map(toCard).filter(Boolean);
+  return onePerTerminal(s.asks.filter((a) => a.state === "pending")).map(toCard).filter(Boolean);
+}
+
+// The pending list with at most one dialog card per terminal: the one seen last (a prose card,
+// delivery "send", is kept as it is). The loop above already keeps it so; this holds the waiting
+// count to it whatever the store holds.
+function onePerTerminal(asks) {
+  const last = new Map();
+  for (const a of asks) {
+    if (a.delivery === "send") continue;
+    const b = last.get(a.address);
+    if (!b || (a.seen_at ?? a.detected_at ?? 0) > (b.seen_at ?? b.detected_at ?? 0)) last.set(a.address, a);
+  }
+  return asks.filter((a) => a.delivery === "send" || last.get(a.address) === a);
 }
 
 // Is the card's dialog still what the screen shows? The exact same dialog (dialogText, compared

@@ -43,7 +43,7 @@ No card is picked until you pick one, and when the picked card goes (answered, d
 
 Just before it sends anything, Commissions reads the agent's screen again. The agent must still be at the same dialog, with the same options under the same numbers. If it isn't, nothing is sent, the card goes, and the panel says "Resolved in terminal". Otherwise it presses the option's number, and Enter only after the dialog has stayed the same for a moment and a fresh read shows it with your option selected. If that last read differs, Enter is held back and the panel says "Number sent; check the terminal", with **Open terminal**.
 
-A card goes by itself a few seconds after its dialog is answered in the terminal.
+A card goes by itself a few seconds after its dialog is answered in the terminal. An agent has one card per dialog on screen: when the window's zoom or width changes and the terminal redraws the dialog, the card may be replaced by a new one (the pick clears), and a card picked before the redraw answers "Resolved in terminal" and sends nothing.
 
 ## Hub cards
 

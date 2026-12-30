@@ -4,7 +4,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { scan, deliver, dialogText } from "./engine.js";
-import { resetState } from "./state.js";
+import { resetState, createStore } from "./state.js";
 import { makeClassifier } from "./classify.js";
 
 const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), "utf8");
@@ -471,4 +471,55 @@ test("a failure after the number went closes the card as partial, so it is never
   const t2 = term("t2", { status: "blocked", report: DIALOG_REPORT });
   const [again] = await scan([t2], screens({ t2: fixture("claude-dialog") }));
   assert.equal(await deliver(again, 1, { readScreen: screens({ t2: fixture("claude-dialog") }), sendKeys: async () => {}, terminal: liveAs(t2), sleep: async () => { throw new Error("stopped"); } }), "partial");
+});
+
+// M2 (Task 15): a redraw at another zoom or width rewraps the dialog, so its text, and the id of a
+// card with no report text, change. A terminal shows one dialog at a time: one pending card.
+const rewrapped = () => fixture("claude-bash").replace(
+  "   2. Yes, and always allow access to /home/you/project from this\n      project",
+  "   2. Yes, and always allow access to /home/you/project from this project");
+
+test("the same dialog rewrapped at two widths gives exactly one pending card", async () => {
+  const t7 = term("t7", { status: "blocked", report: { msg: "" } });
+  const wide = screens({ t7: rewrapped() }), narrow = screens({ t7: fixture("claude-bash") });
+  assert.notEqual(dialogText(rewrapped()), dialogText(fixture("claude-bash")));
+  const store = createStore();
+  const a = await scan([t7], narrow, { now: 1000, store });
+  assert.equal(a.length, 1);
+  const b = await scan([t7], wide, { now: 3000, store });
+  assert.equal(b.length, 1);
+  assert.notEqual(b[0].id, a[0].id);
+  // Back to the first width: the first card comes back, the second goes, never both.
+  const c = await scan([t7], narrow, { now: 5000, store });
+  assert.equal(c.length, 1);
+  assert.equal(c[0].id, a[0].id);
+  // Several zoom changes later, still one, and the stale one is not delivered.
+  for (let i = 0; i < 6; i++) assert.equal((await scan([t7], i % 2 ? narrow : wide, { now: 7000 + i * 2000, store })).length, 1);
+  assert.equal(store.asks.filter((x) => x.address === t7.address && x.state === "pending").length, 1);
+  assert.ok(store.asks.every((x) => x.state !== "delivered"));
+  // A card made before the rewrap goes stale on click: the guard compares the exact screen.
+  const { keys, sendKeys } = keyLog();
+  assert.equal(await deliver(a[0], 1, { readScreen: wide, sendKeys, terminal: liveAs(t7) }, store), "stale");
+  assert.deepEqual(keys, []);
+});
+
+test("dialog cards of two terminals do not stale each other", async () => {
+  const t7 = term("t7", { status: "blocked", report: { msg: "" } });
+  const t8 = term("t8", { status: "blocked", report: { msg: "" } });
+  const store = createStore();
+  await scan([t7, t8], screens({ t7: fixture("claude-bash"), t8: fixture("claude-bash") }), { now: 1000, store });
+  const cards = await scan([t7, t8], screens({ t7: rewrapped(), t8: fixture("claude-bash") }), { now: 3000, store });
+  assert.deepEqual(cards.map((c) => c.terminal).sort(), ["t7", "t8"]);
+});
+
+test("the pending list holds one dialog card per terminal whatever the store holds", async () => {
+  const t7 = term("t7", { status: "blocked", report: { msg: "" } });
+  const store = createStore();
+  await scan([t7], screens({ t7: fixture("claude-bash") }), { now: 1000, store });
+  // Two pending dialog cards for one terminal (as an older build could leave them), while the
+  // agent is working and both linger for their 3 s: the waiting count still sees one.
+  store.asks.push({ ...store.asks[0], id: "t7:3:sold", seen_at: 500, detected_at: 500 });
+  const cards = await scan([{ ...t7, status: "working", report: { app: "claude-code", state: "working" } }], screens({}), { now: 1500, store });
+  assert.equal(cards.length, 1);
+  assert.notEqual(cards[0].id, "t7:3:sold");
 });
