@@ -311,6 +311,15 @@ The other names without a folder are in `mods/workspace-chrome/`. "Open in the e
 
 These characters are text, and stay: `↑ ↓` and `+ −` before a number, `↑ ↓` in the footer line, `+` and `−` in a stepper around a value (core), `→` between two things, `·` between two facts, the signs of keys (`⌘ ⇧ ⌥ ⌃ ↩`), `»` on the rail (core), and `↗` as the last character of a link that leaves Herdr.
 
+Four text marks are deliberate exceptions to "an icon is an SVG". Each sits in a line of text, at its size and in a theme color, as a sign that reads with the word or number beside it, not as a button:
+
+| Mark | Where | Why |
+|---|---|---|
+| ✎ (pencil) | Spaces Sidebar, a row's tail: `✎3`, the files not committed, in `t.working` (`spaces-sidebar/main.js`) | A sign before a count, like `↑2` |
+| ❖ (Hub) | Spaces Sidebar, a Hub worktree's tail, in `t.ansi5` (`spaces-sidebar/main.js`); Commissions, the header of a Hub card (`HUB_MARK` in `commissions/main.js`) | One mark for Hub in both places, beside the word "Hub" or the PR |
+| ☾ (moon) | Spaces Sidebar, the idle fold under a space: "☾ 3 idle · oldest 9d" (`idle.js`, drawn in `agents.js`) | A sign before a count in a line of words |
+| ✦ (sparkle) | Status row: "✦ 12 today", the Commissions answered today (`commissionsPart()` in `hide-names/status-parts.js`) | The sparkle of Commissions as a character, in a line of text |
+
 ## Empty, loading and error
 
 | State | Text | Look |
