@@ -27,7 +27,8 @@ jsconfig.json
 /data/
 /frame/
 /icons/
-/themes/
+/themes/*
+!/themes/fantasy-glass.json
 /update-notes-media/
 /layouts/*
 !/layouts/tradaonl.json

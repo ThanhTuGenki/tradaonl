@@ -15,6 +15,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 EXCLUDE = (".*", "*.d.ts", "jsconfig.json", "node_modules", "__pycache__")
 LAYOUT = Path("layouts/tradaonl.json")
+THEMES = Path("themes")
 # A home's own executable, run after each sync (a personal layout built on this one, say).
 HOOK = "post-sync"
 
@@ -121,6 +122,20 @@ def layout_differs(home):
     return dest.is_symlink() or not dest.is_file() or dest.read_bytes() != (ROOT / LAYOUT).read_bytes()
 
 
+def theme_files():
+    return sorted((ROOT / THEMES).glob("*.json"))
+
+
+def themes_differing(home):
+    """The checkout's theme files the home does not hold byte for byte. Other themes of the home are not ours."""
+    differing = []
+    for source in theme_files():
+        dest = home / THEMES / source.name
+        if dest.is_symlink() or not dest.is_file() or dest.read_bytes() != source.read_bytes():
+            differing.append(source.name)
+    return differing
+
+
 def check(mods, home, rsync):
     """What differs in <home> from the checkout, each with what a sync would change."""
     stale = {}
@@ -138,6 +153,8 @@ def check(mods, home, rsync):
             lines = mirror(source, dest, dry_run=True)
         if lines:
             stale[f"mods/{name}"] = lines
+    for name in themes_differing(home):
+        stale[str(THEMES / name)] = ["not the checkout's file"]
     if layout_differs(home):
         stale[str(LAYOUT)] = ["not the checkout's file"]
     return stale
@@ -193,6 +210,17 @@ def sync(mods, home, rsync):
                 folder.rename(dest)
         if changed:
             print(f"Synced {name}", flush=True)
+
+    # Theme files first: the layout names its theme. Real files; no theme of the home is deleted.
+    for name in themes_differing(home):
+        dest = home / THEMES / name
+        if dest.is_symlink():
+            raise ValueError(f"Expected a real file at {dest}")
+        dest.parent.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix=".sync-", dir=dest.parent, delete=False) as stage:
+            stage.write((ROOT / THEMES / name).read_bytes())
+        os.replace(stage.name, dest)
+        print(f"Synced {THEMES / name}", flush=True)
 
     if layout_differs(home):
         dest = home / LAYOUT

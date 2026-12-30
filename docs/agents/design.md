@@ -44,15 +44,17 @@ New text never has another size than these. A use that is named here has only th
 | 12.5 | Panel headers. Dense rows. The base text of Git, Databases and Issues. Panel fields. Primary, secondary and red buttons in small dialogs and large windows, "Commit" and "Push" |
 | 12.8 | Context menus. The dialog input. The search field of a picker and its rows with one line, apart from the rows of Quick Actions |
 | 13 | The base text everywhere else: the rows of Files, the file rows of Search, sidebar rows, the text of a question. Form fields. Section headings and dropdown lists in a large window. Segmented controls in small dialogs and large windows. The database grid |
-| 13.5 | In a settings window: a row's title and the entries of the left list |
+| 13.5 | In a settings window: a row's title and the entries of the left list. In the sidebar and the panels: the project name, in the serif font (see below) |
 | 14 | The name of tradaonl Settings when Herdr's window is narrower than 700 px |
 | 15 | The title of a small dialog, a picker, or a large window that is not a settings window. The `−` and `+` of a stepper |
 | 16 | In a settings window: its name and the title of a page. The title in the player of Spotify Mini |
+| 17 | The title of a side panel and of the sidebar, in the serif font (see below) |
 | 20 | The large figures of the Agent Usage dashboard: the percentage of a limit and the count of tokens |
 | 15 to 22, whole numbers | The forecast headline of the Agent Usage dashboard, one size for all forecasts |
 
 - Code in the editor and the diff has the font and the size of the terminals: `settings().font_family` and `settings().font_size`. Code, SQL and logs elsewhere have that font and a size of the table.
 - An emoji that stands for an icon has the size of its slot. The table is for text.
+- Serif text (the 17 px panel and sidebar titles, the 13.5 px project name) uses the chain `Iowan Old Style`, `Palatino`, `Georgia`, in this order, set with `.font_family(...)` on the text. Everything else keeps the interface font.
 - Never set `.font_family(".SystemUIFont")`. It ignores the interface font the person chose.
 
 ## Colors
@@ -79,6 +81,9 @@ Use theme colors only. Write no hex color, `rgb()` or color name outside the fil
 | `t.background` | The inside of a field, apart from the filter field and the commit message |
 | `t.border`, `t.input` | Lines, the track of the bars in the sidebar, and the border of cards, badges, the filter field and the commit message. The border of the other fields, checkboxes and secondary buttons, and the track of a switch that is off |
 | `t.chrome` | The sidebar and the status row |
+| Portraits | The ring and the dot of an agent's portrait use the status colors: `t.working`, `t.blocked`, `t.done`, `t.ansi2` for success, `t.idle` at rest. A portrait never has a color of its own |
+
+The `fantasy-glass` theme (`themes/fantasy-glass.json`) is the dark half of the layout's theme (`paper` is the light half). Its hex values live in that file and in the layout, nowhere else: gold `t.accent` `#cdb27a`, rose `t.blocked` `#d88a8a`, `t.working` `#d9b878`, sky `t.done` `#93aed8`, green `t.ansi2` `#93c4a8`, violet `t.ansi5` `#b9a6e0`.
 
 The files that may hold hex colors, by mod:
 
@@ -198,7 +203,7 @@ The list of Quick Actions uses this frame, field, row colors and footer. The hei
 |---|---|
 | Left and right line | Text and icons start 16 px from the left edge, and the last thing in a row ends 16 px from the right edge. A list has `px(8)` and its rows have `px(8)` |
 | Heading | "Spaces", "Agents 6": first letter only in capital, 11.5 px `font_medium` `t.dim`, the count apart (core) |
-| Space and agent rows | 30 px, `rounded(7)`, 13 px (core) |
+| Space and agent rows | 30 px, `rounded(7)`, 13 px (core). An agent row of two lines (name and state) is 40 px |
 | Machine header | 26 px, 11 px `t.dim` (core) |
 | A row or a block that lights under the pointer | `rounded(7)`. On the rail: 26 px, `rounded(6)` (core) |
 | State of an agent | The mark of `status()` in `agent-row.js`, everywhere in the sidebar |

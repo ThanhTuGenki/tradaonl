@@ -8,7 +8,8 @@
 
 Steps:
 1. Back up keys.json to keys.json.bak-before-tradaonl (once; an existing backup is kept).
-2. Copy every packages/*/mods/* and layouts/tradaonl.json into the home (docs/sync-mods.py).
+2. Copy every packages/*/mods/*, themes/*.json and layouts/tradaonl.json into the home
+   (docs/sync-mods.py; other themes of the home are left alone).
 3. Merge keys.json: the "layout:tradaonl" section is ours and is replaced whole; in every
    other section only keys the home does not bind yet are added, nothing is overwritten.
 4. Run Architect's setup (its `architect` CLI and the /architect skill for the agents found).

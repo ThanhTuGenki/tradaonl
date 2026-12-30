@@ -6,6 +6,10 @@
     "name": "main",
     "version": "0.1.19"
   },
+  "theme": {
+    "dark": "fantasy-glass",
+    "light": "paper"
+  },
   "type": "row",
   "options": {
     "pane_gaps": {
@@ -243,7 +247,13 @@
     12,
     16
   ],
-  "background": "chrome",
+  "background": {
+    "gradient": [
+      "#252d4d",
+      "#1b1a2e"
+    ],
+    "angle": 160
+  },
   "terminal_padding": [
     6,
     18
@@ -397,15 +407,16 @@
                 {
                   "id": "main",
                   "type": "block",
-                  "background": "border",
+                  "background": "chrome",
                   "content": {
                     "tab": "active",
                     "pane": {
-                      "gap": 1,
+                      "gap": 6,
+                      "radius": 14,
                       "background": "background",
                       "border": {
                         "width": 1,
-                        "color": "background"
+                        "color": "border"
                       },
                       "focus": {
                         "width": 1,
