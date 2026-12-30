@@ -6,7 +6,7 @@ The open issues of the project you are in, on GitHub or a Forgejo server, in the
 
 *The Flow view. The issues and names in the pictures are made up.*
 
-- **Open it** with **Issues** (the dot in a circle), after Git on the tradaonl tab bar. The same button closes it. No button? Check that **Issues** is on in [tradaonl Settings → Features](tradaonl-settings.md).
+- **Open it** with **Issues** (the dot in a circle) in the tradaonl tab bar's **⋯** menu. Choosing it again closes it. Not in the menu? Check that **Issues** is on in [tradaonl Settings → Features](tradaonl-settings.md).
 - **The project.** The panel follows the active tab's terminal to its repository, on this computer or another machine. With the editor or a diff focused, it keeps the repository of the tab's terminal. A repository on another GitHub host is read from that host, which `gh` must be signed in to, and shows as `host/owner/name`, as one on a Forgejo server does.
 - **Group by:**
 

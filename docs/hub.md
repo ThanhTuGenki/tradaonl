@@ -31,7 +31,7 @@ Each project's settings are in `~/hub/projects/<project>/project.md`. `hub proje
 
 ## The panel
 
-Open it with **Hub**, after Extensions on the tradaonl tab bar. The same button closes it.
+Open it with **Hub** in the tradaonl tab bar's **⋯** menu. Choosing it again closes it. The flows under NEEDS YOU are also cards in [Commissions](commissions.md), where **Approve & merge…** opens the same merge dialog.
 
 - **Header:** the project dropdown (all projects, or one) and Refresh, which reads everything again. The icon spins while it reads.
 - **NEEDS YOU:** flows waiting for an approval, a question, a blocked step, a pull request ready to merge, or a comment that needs you.

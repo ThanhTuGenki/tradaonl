@@ -2,7 +2,7 @@
 
 Notes for agents on the mod in `packages/machine-stats/mods/machine-stats/`. The index and what holds for every mod are in `AGENTS.md`. Not a clone. Proposed in issue #37.
 
-It reads CPU, GPU, RAM, disk, power and temperature of this computer and of every connected machine, and publishes them in shared state, which the status row (`hide-names`) reads for this computer. `spaces-sidebar` no longer draws them under each machine header (Fantasy Glass); its code for that stays, switched off (see its notes).
+It reads CPU, GPU, RAM, disk, power and temperature of this computer and of every connected machine, and publishes them in shared state, which the status row (`hide-names`) reads for the shown space's machine. `spaces-sidebar` no longer draws them under each machine header (Fantasy Glass); its code for that stays, switched off (see its notes).
 
 ## What is where
 

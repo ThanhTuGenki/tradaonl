@@ -8,7 +8,7 @@ See each space’s branch, agents and containers, open local project tools, and 
 
 Each machine has folders of its own, drawn under its header, and a folder holds only that machine's spaces.
 
-The sidebar opens with its title, **Herdr · Party**, a search button (Go To) and the sidebar button, and ends with **Settings…**, the machine button and how many agents there are and how many need you. A project's name is in a serif face, in its space's color. The machine the focused agent runs on shows its model in a small chip (Claude Code on this computer). A machine that is offline is dimmed and folded: click it to look inside.
+The sidebar opens with its title, **Herdr · Party**, a search button (Go To) and the sidebar button, then a thin gold ornament above the list, and ends with **Settings…**, the machine button and how many agents there are and how many need you. A project's name is in a serif face, in its space's color. The machine the focused agent runs on shows its model in a small chip (Claude Code on this computer). A machine that is offline is dimmed and folded: click it to look inside.
 
 With **Agents: Under their spaces** (Settings → Look), the sidebar is one list of spaces and their agents:
 
@@ -17,7 +17,7 @@ With **Agents: Under their spaces** (Settings → Look), the sidebar is one list
 
 With the separate Agents list, the list groups its agents itself, so neither of these is in the sidebar.
 
-Machine Stats are no longer drawn in the sidebar: the status row under the window shows this computer's figures.
+Machine Stats are no longer drawn in the sidebar: the status row under the window shows the CPU and memory of the shown space's machine.
 
 - **Add a folder:** the folder button next to `+` in the Spaces header, or right-click the header or the empty area under the list: the folder goes on the machine of the space shown. Right-click a machine's header for a folder on that machine. For a folder inside another, right-click that folder: **New subfolder…**.
 - **Move a space:** drag it onto a folder to put it in, onto a row to place it before or after that row, or under the list to take it out of every folder. Or right-click it and open **Move to** with a click, Enter or Right: it lists the other folders, **Out of folder** and **New folder…**. Left closes it.
@@ -29,7 +29,8 @@ Machine Stats are no longer drawn in the sidebar: the status row under the windo
 A space's row also says what runs in it:
 
 - Each space gets a color automatically. [Choose a color or icon](#colors-and-icons) from its right-click menu.
-- **Branch:** the repo and branch after the name, when they say something the name doesn't, with how far it is ahead and behind. Hover them for all of it.
+- **Branch:** the repo and branch after the name, when they say something the name doesn't, with how far it is ahead (`↑2`, green) and behind (`↓1`, red). Hover them for all of it.
+- **Marks after the branch:** `✎3`, the files not committed; `PR 2`, the repository's open pull requests, red when one waits for review (on the project's row, read with [`gh`](https://cli.github.com) from GitHub every few minutes); and on a [Hub](hub.md) worktree ❖, its pull request `PR #41` and a check, a cross or `…` for its checks. Each shows only when there is something to count, and none when `gh` or Git can't answer.
 - **Agents.** The number on the space's avatar counts its agents. Its color shows the most urgent status, with a ring for idle. Hover it to read both in words, such as "3 agents · Needs you". An idle agent [marked unread](unread-agents.md) counts as done. When a helper needs you, the warning shows on the space, the rail and any folded folder above it. A helper without a pane leaves the count unchanged.
 - **Containers.** The DDEV projects and Docker Compose stacks of the space’s project show as buttons at the row’s end, with a site icon for DDEV and a whale for Docker. Green means running. A Compose stack can be green after its required setup services finish successfully. Amber marks a partly running or unhealthy stack. Click a button to start or stop its stacks, or use the space menu for one stack at a time. A Compose-based dev container has its own button. Existing containers start with `start`, a stack that has never been started uses `up -d`, and stopping uses `stop`. Discovery uses `sh`, `find` and Unix-style paths, which limits native Windows support.
 
@@ -65,11 +66,13 @@ In the tradaonl layout, **Settings → Look → Agents** chooses where agents ar
 
 Waiting agents and helpers show **Needs you**, or `!` when space is tight. A folded folder shows `!` when someone inside needs you. Finished and unread agents have a solid dot and a heavier name. A spinner means working and a ring means idle.
 
+A Claude Code agent on this computer has a row of two lines: its icon in a portrait whose ring says its status (red with `!` for Needs you, a dot for Done, a turning arc for Working, faded for Idle), its name, and under it its model and effort, a bar of how full its context is (green under 50%, amber to 79%, red from 80%) and the time. Codex and agents on other machines keep the one-line row. A helper that runs another agent than its parent shows that agent's name in a badge. The Agents list draws the same rows.
+
 ![The rate limits agent shows Needs you. The folded Lab folder shows an exclamation mark for a waiting helper.](images/agents-under-spaces.webp)
 
 An agent's row works as it does in the Agents list. Click it to go to the agent, and click its ring or dot to mark it unread or read. Hover it to pin it or, for an idle agent, close it. Right-click it for the same actions, with the key that marks the agent you're looking at. A pinned agent goes first among its space's agents. Click the agent's icon or the chevron on its row to fold its helpers. The **Helpers** option sets how they start, and your own folds are kept in both modes.
 
-Click the arrow at the end of a space’s row to hide or show its agents. The arrow stays visible whenever the space has agent rows. Docker and DDEV buttons line up whether or not a space has agents. The space's number still counts them, in the color of the most urgent one. The sidebar remembers which spaces are folded. `agent.next`, `agent.prev` and `agent.select:N` follow the order drawn: spaces from top to bottom, folded ones included, and pinned agents first within each space. On the rail, each space keeps its mark and its status glyph, and there are no agent rows. Click **»** at the bottom of the rail to open the sidebar again.
+Click the arrow at the end of a space’s row to hide or show its agents. The arrow stays visible whenever the space has agent rows. Docker and DDEV buttons line up whether or not a space has agents. The space's number still counts them, in the color of the most urgent one. The sidebar remembers which spaces are folded. `agent.next`, `agent.prev` and `agent.select:N` follow the order drawn: spaces from top to bottom, folded ones included, and pinned agents first within each space. On the rail, each space keeps its mark and its status glyph, with a portrait for each of its agents under it, its ring saying the status; click one to go to that agent. Two or more idle agents are one `+N` cell until you open them. A folded space shows only the agents that need you or are done. Click **»** at the bottom of the rail to open the sidebar again.
 
 [Agent tasks](unread-agents.md#agent-tasks) show here as they do in the Agents list: an agent's count on its row, and its list between its row and its helpers. A helper with a pane of its own shows its tasks under it. Turn them off with **Agent tasks** in [tradaonl Settings → Features](tradaonl-settings.md).
 

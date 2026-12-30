@@ -24,7 +24,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 |---|---|---|
 | [Agent Usage](usage.md) | Track subscription limits, token use and costs across machines | `agent-usage` |
 | [Spaces Sidebar](spaces-sidebar.md) | Group spaces, see agent activity and open local DDEV services | `spaces-sidebar` |
-| [Machine Stats](machine-stats.md) | CPU, GPU, RAM, disk, power and temperature of every machine, under its name in the sidebar | `machine-stats` |
+| [Machine Stats](machine-stats.md) | CPU, GPU, RAM, disk, power and temperature of every machine; in the status row, the CPU and memory of the shown space's machine | `machine-stats` |
 | [Agents Sidebar](unread-agents.md) | Track tasks, pin agents and mark idle agents unread | `mark-agents-unread` |
 | [Database Explorer](database-explorer.md) | Browse local tables and review SQL writes. Requires the Go helper | `database-explorer` |
 | [Git Panel](git-panel.md) | Commit history, refs, branch review and everyday Git actions | `git-panel` |
@@ -39,9 +39,10 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Go to File](go-to-file.md) | Any file of the project, by some of its name | `go-to-file` |
 | [File Explorer](file-actions.md) | The Files panel with icons, change marks, drag and drop and search shortcuts | `file-explorer` |
 | [Hide Names](hide-names.md) | Made-up names around the content, for a screenshot or a screen share | `hide-names`, `tabs-names`, `pane-names`, `side-names`, `toast-names` |
+| [Commissions](commissions.md) | Answer what agents wait on (questions, decisions, approvals) and Hub's flows that need you, as cards in one panel | `commissions` |
 | [Equalize panes](pane-menu.md) | Evenly share a tab’s space among its panes from the terminal right-click menu | `pane-menu` |
 
-The `tradaonl` layout puts Editor, Files and Git on the tab bar, with the other panels behind its ⋯ menu, and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](screenshots/README.md).
+The `tradaonl` layout puts Editor, Commissions, Files and Git on the tab bar as labelled pills, Commissions and Git with a count, with the other panels behind its ⋯ menu, and shows all of the above, with the panes you're not in faded and the dividers lit on hover. Tabs are pills too, with a red dot on one whose agent needs you. The status row under the window shows the Claude and Codex limits, the CPU and memory of the machine the shown space is on, how many dev servers listen on ports, and the commissions answered today. The layout has its own dark theme, Fantasy Glass, and uses Paper when the system is light. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](screenshots/README.md).
 
 Open **[tradaonl Settings](tradaonl-settings.md) → Features** from the command palette to turn Machine Stats, Agent Usage, Docker and DDEV in Spaces or Git state in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** controls pane gaps, the sidebar button, space marks and how agents and helpers appear.
 
@@ -67,13 +68,16 @@ See each space’s branch, agents and containers. Drag a space into a folder and
 
 - **Agents.** The number on each space counts its agents. Its color shows when an agent or helper needs you. Choose **Settings → Look → Agents** to [show agents under their spaces](spaces-sidebar.md#agents-under-their-spaces) or keep the separate list.
 - **Containers on the row:** a button starts and stops the project's DDEV or Docker Compose containers. Right-click a running local DDEV project to open its site, Mailpit or Adminer when available.
+- **Git at a glance:** after the branch, `✎3` uncommitted files, `↑2` `↓1` ahead and behind, and `PR 2` open pull requests (red when one waits for review). A Hub worktree adds ❖ with its pull request and checks.
+- **Agents under their spaces:** with that option, **All | Agents** under the title lists every agent by status instead, two or more idle agents in a space fold into one line, and the folded sidebar shows each agent's portrait with its status ring.
+- **Two-line agent rows:** in either agents list, a Claude Code agent on this computer has a second line with its model, effort and how full its context is.
 - **The order is real:** `space.next` and `space.prev` follow what is drawn.
 
 [Everything about the Spaces sidebar](spaces-sidebar.md)
 
 ### Machine Stats
 
-Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with power and temperature. This computer and every connected machine, macOS, Linux or Windows, read every 10 seconds while Herdr is in front, with nothing installed on the other machines. Choose which machines show stats with **Ctrl+Shift+M** or **Machine Stats: choose machines…** in the command palette. [What each figure is, and the limits](machine-stats.md)
+How busy each machine is: CPU, GPU, RAM and disk, with power and temperature. This computer and every connected machine, macOS, Linux or Windows, read every 10 seconds while Herdr is in front, with nothing installed on the other machines. In the tradaonl layout the status row shows the CPU and memory of the machine the shown space is on; the sidebar no longer shows the readings, and the picture below is from before that. Choose which machines show stats with **Ctrl+Shift+M** or **Machine Stats: choose machines…** in the command palette. [What each figure is, and the limits](machine-stats.md)
 
 ![Machine Stats at the top of Spaces and after scrolling. The readings stay visible as the bars fade out.](images/machine-stats.webp)
 
@@ -89,6 +93,18 @@ See who needs you and what each agent is working on. Group agents by priority or
 - **Come back to an answer.** Click the ring on an idle agent to mark it unread. The dot stays until you return, clear it or the agent starts working again.
 
 <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents in list order. [Everything about the Agents Sidebar](unread-agents.md)
+
+### Commissions
+
+**Answer agents without going to them.** The questions, decisions and approvals your agents wait on, as cards in one panel, with the Hub flows that need you beside them. An approval card shows the whole command or diff before you press Yes, and Commissions checks the agent's screen again right before it sends the key.
+
+*No picture yet.*
+
+- **Keys:** 1 to 9 picks an option of the card you picked, Enter its main action, Esc dismisses it.
+- **Hub cards:** Approve a plan, or **Approve & merge…**, which opens Hub's own merge dialog.
+- **Nothing leaves the computer:** the cards come from reading the screen here. A model reads screens only if you turn that on.
+
+<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+<kbd>C</kbd> opens and closes it, and its button's badge counts the cards waiting. [Everything about Commissions](commissions.md)
 
 ### Database Explorer
 
@@ -217,6 +233,7 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | New file, New folder, Rename, Copy path, Copy relative path and Move to Trash in the Files panel | the section `mod:file-explorer` |
 | The editor | the sections `mod:file-editor` and `mod:file-editor > Input`, plus `cmd-shift-e` from `global` to toggle its pane with the tradaonl tab bar |
 | Git Panel | `ctrl-cmd-g` from `global` to toggle Git with the tradaonl tab bar |
+| Commissions | `ctrl-cmd-c` from `global` to toggle the Commissions panel with the tradaonl tab bar |
 | Database Explorer | `ctrl-cmd-d` from `global` to toggle Databases with the tradaonl tab bar, and the section `mod:database-explorer > Input` |
 | Project Search | the sections `mod:project-search` and `mod:project-search > Input`, and `cmd-shift-f`, `f4`, `shift-f4` from `global` |
 | Go To | the section `mod:go-to > Input` and `cmd-p` from `global`, replacing `mod.open:picker` |
@@ -280,7 +297,7 @@ The feature recipes explain where to place the mods and which companion tools th
 
 - The mods run their file and Git scripts with Git for Windows' `sh.exe`: Herdr's own `exec` finds no `sh` on the Windows PATH (`sh.js`).
 - Move to Recycle Bin, its undo, and Copy and Paste of files go through File Explorer's Recycle Bin and clipboard. On a drive with no Recycle Bin (a network drive, a USB stick) Move to Recycle Bin refuses, rather than have Windows delete the file for good, and a file too big for the bin gets Windows' own question, as in File Explorer.
-- The shortcuts are `keys.windows.json`: Alt+P Go To, Alt+Shift+P next agent needing attention, Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+D Databases, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Ctrl+Shift+M choose which machines show stats, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy path and Copy relative path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel and runs the SQL in Database Explorer. Herdr's own Windows keys are left as they are.
+- The shortcuts are `keys.windows.json`: Alt+P Go To, Alt+Shift+P next agent needing attention, Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+C Commissions, Alt+Shift+D Databases, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Ctrl+Shift+M choose which machines show stats, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy path and Copy relative path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel and runs the SQL in Database Explorer. Herdr's own Windows keys are left as they are.
 - Not on Windows yet: the pictures in Markdown previews, and Hide Names showing names again when Herdr starts (its check uses `ps`): names hidden when Herdr closed stay hidden until you switch them back.
 
 ### Upgrading an earlier install
@@ -299,11 +316,11 @@ If you use both Agent Usage and tradaonl Settings, update both packages for the 
 - The layout can load without `agent-usage`. When installed, it needs Node.js 18 or later on each machine it reads. [OpenCode](usage.md#where-the-figures-come-from) needs either Node’s read-only SQLite support or the `sqlite3` command.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to`, `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
-- `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine Stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
+- `machine-stats` draws nothing itself in the layout: the status row (`hide-names`) shows the figures of the shown space's machine. The layout does without it, as with Spotify Mini: its **Machine Stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
 - The layout can load without `issues`. Its **Issues** switch shows and hides the panel's block.
 - The Hide Names package provides the toggle. Agent Usage, tradaonl Settings and other participating mods [disguise names](hide-names.md) when it’s on.
 
-To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine Stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `tradaonl.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block handles Cmd+Shift+F. Make it 0 px wide, in a row 0 px tall, so that moving between panes never stops at it. Clone a shipped layout before editing it.
+To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine Stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and the tradaonl status row shows the figures of the shown space's machine. As shown in `tradaonl.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block handles Cmd+Shift+F. Make it 0 px wide, in a row 0 px tall, so that moving between panes never stops at it. Clone a shipped layout before editing it.
 
 ```sh
 herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
