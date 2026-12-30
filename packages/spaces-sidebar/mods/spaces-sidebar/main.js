@@ -149,7 +149,7 @@ git rev-list --left-right --count 'HEAD...@{upstream}' || echo '0 0'
 printf '\\0'
 # A repo's own filter program (filter.<x>.clean/process in its local or worktree config) would run
 # during status: count nothing then (an empty field), and when the config read itself fails.
-f=$(git --no-optional-locks -c safe.bareRepository=explicit config --show-scope --name-only --get-regexp '^filter\\..*\\.(clean|process)$' 2>/dev/null); c=$?
+f=$(LC_ALL=C git --no-optional-locks -c safe.bareRepository=explicit config --show-scope --name-only --get-regexp '^filter\\..*\\.(clean|process)$' 2>/dev/null); c=$?
 if [ "$c" -le 1 ] && ! printf '%s\\n' "$f" | grep -Eq '^(local|worktree)[[:space:]]'; then
   if o=$(git --no-optional-locks -c core.fsmonitor=false -c diff.autoRefreshIndex=false -c safe.bareRepository=explicit status --porcelain --ignore-submodules=all 2>/dev/null); then
     if [ -z "$o" ]; then echo 0; else printf '%s\\n' "$o" | wc -l | tr -d ' '; fi
@@ -158,10 +158,20 @@ fi`;
 
 // Git's safe read flags, placed before `status` (as in tabs-names and git-panel): no index write, no
 // fsmonitor daemon, no bare repository surprises.
-const FILTERS = "^filter\\..*\\.(clean|process)$";
-// `git config --get-regexp`: 1 is "no match" (go on), 0 lists "scope<TAB>name" lines, else no answer.
-// A local or worktree filter means the repo would run its own program in status: skip the count.
-const filtersOk = (r) => r.code === 1 || (r.code === 0 && !r.stdout.split("\n").some((l) => /^(local|worktree)\s/.test(l)));
+// `git config --list --show-scope --name-only -z`: NUL-separated `scope`, `name`, `scope`, `name`, ... Only
+// exit 0 is an answer. A local or worktree `filter.<x>.clean` or `.process` means the repo would run its own
+// program in status: skip the count. Matched with startsWith/endsWith, not a regex: git's regex dot does not
+// match an invalid UTF-8 byte, so a filter named with one would slip past it yet still run.
+const filtersOk = (r) => {
+  if (!r || r.code !== 0) return false;
+  const parts = String(r.stdout ?? "").split("\0");
+  if (parts.pop() !== "" || parts.length % 2) return false;
+  for (let i = 0; i < parts.length; i += 2) {
+    const name = parts[i + 1];
+    if ((parts[i] === "local" || parts[i] === "worktree") && name.startsWith("filter.") && (name.endsWith(".clean") || name.endsWith(".process"))) return false;
+  }
+  return true;
+};
 const READ_GIT = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "safe.bareRepository=explicit"];
 
 // Four sequential reads, each previously allowed 30 seconds. On a remote
@@ -198,7 +208,7 @@ async function gitState(cwd, on) {
   // The uncommitted lines; a failed read leaves the field empty, so no count is drawn.
   let changes = null;
   try {
-    const filters = await git(...READ_GIT, "config", "--show-scope", "--name-only", "--get-regexp", FILTERS);
+    const filters = await git(...READ_GIT, "config", "--list", "--show-scope", "--name-only", "-z");
     if (filtersOk(filters)) changes = await git(...READ_GIT, "status", "--porcelain", "--ignore-submodules=all");
   } catch {}
   const dirty = changes && changes.code === 0 ? String(changes.stdout.split("\n").filter(Boolean).length) : "";

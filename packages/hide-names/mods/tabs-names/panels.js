@@ -36,14 +36,23 @@ export const statusArgs = () => [...READ, "status", "--porcelain", "--ignore-sub
 
 // A repository's own config can name a filter program (`filter.<x>.clean` / `.process`) that status would
 // run. In this background read, ask first and count nothing when the local or worktree config has one
-// (global and system filters, such as git-lfs, are the person's own and fine).
-export const filterArgs = () => [...READ, "config", "--show-scope", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$"];
+// (global and system filters, such as git-lfs, are the person's own and fine). `--list`, not
+// `--get-regexp`: git's regex dot does not match an invalid UTF-8 byte, so a filter named with one would
+// slip past a regex yet still run.
+export const filterArgs = () => [...READ, "config", "--list", "--show-scope", "--name-only", "-z"];
 
-// `git config --get-regexp`: exit 1 is "no match" (go on), 0 lists scope and name, anything else is no answer.
+// `git config --list --show-scope --name-only -z`: NUL-separated `scope`, `name`, `scope`, `name`, ... Only
+// exit 0 is an answer. An unsafe filter is a `local` or `worktree` name that starts with `filter.` and ends
+// with `.clean` or `.process`; the subsection between is not matched. A half record is no answer.
 export function filtersOk(r) {
-  if (!r || (r.code !== 0 && r.code !== 1)) return false;
-  if (r.code === 1) return true;
-  return !String(r.stdout ?? "").split("\n").some(line => /^(local|worktree)\s/.test(line));
+  if (!r || r.code !== 0) return false;
+  const parts = String(r.stdout ?? "").split("\0");
+  if (parts.pop() !== "" || parts.length % 2) return false;
+  for (let i = 0; i < parts.length; i += 2) {
+    const name = parts[i + 1];
+    if ((parts[i] === "local" || parts[i] === "worktree") && name.startsWith("filter.") && (name.endsWith(".clean") || name.endsWith(".process"))) return false;
+  }
+  return true;
 }
 
 // Lines of `git status --porcelain`; null when git failed.

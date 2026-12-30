@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
@@ -577,6 +577,7 @@ test("missing launch tools fall back to Git but timeouts and script failures do 
       if (args.includes("--show-toplevel")) return ok("/repo\n");
       if (args.includes("--git-common-dir")) return ok("/repo/.git\n");
       if (args.includes("symbolic-ref")) return ok("refs/heads/topic\n");
+      if (args.includes("config")) return ok("");
       return ok("1\t2\n");
     });
     tick();
@@ -624,6 +625,7 @@ test("local and remote Windows can read Git directly without looking for sh", as
     if (args.includes("--show-toplevel")) return ok(path + "\n");
     if (args.includes("--git-common-dir")) return ok(path + "/.git\n");
     if (args.includes("symbolic-ref")) return ok("refs/heads/topic\n");
+    if (args.includes("config")) return ok("");
     return ok("1\t2\n");
   });
   win.platform = "windows";
@@ -788,10 +790,13 @@ test("extras finds Hub's part by the worktree's top folder", () => {
 
 test("a repo's own git filter hides the uncommitted count, a global one does not, and status ignores submodules", async () => {
   const cases = [
-    [{ code: 0, stdout: "local\tfilter.x.clean\n" }, undefined],
-    [{ code: 0, stdout: "global\tfilter.lfs.clean\nworktree\tfilter.y.process\n" }, undefined],
-    [{ code: 0, stdout: "global\tfilter.lfs.clean\nglobal\tfilter.lfs.process\n" }, 2],
-    [{ code: 1, stdout: "" }, 2],
+    [{ code: 0, stdout: "local\0filter.x.clean\0" }, undefined],
+    [{ code: 0, stdout: "local\0filter.a\xffb.clean\0" }, undefined],
+    [{ code: 0, stdout: "global\0filter.lfs.clean\0worktree\0filter.y.process\0" }, undefined],
+    [{ code: 0, stdout: "global\0filter.lfs.clean\0global\0filter.lfs.process\0" }, 2],
+    [{ code: 0, stdout: "local\0core.editor\0" }, 2],
+    [{ code: 0, stdout: "" }, 2],
+    [{ code: 1, stdout: "" }, undefined],
     [{ code: 128, stdout: "", stderr: "fatal: bad config" }, undefined],
     [{ code: 2, stdout: "" }, undefined],
   ];
@@ -838,4 +843,23 @@ test("the shell batch skips the count for a local filter and keeps it for a glob
   const skipped = read();
   assert.equal(skipped.length, 5, "the field count stays");
   assert.equal(skipped[4].trim(), "", "a local filter leaves the count empty");
+});
+
+test("the shell batch skips the count for a local filter whose name has a non-UTF-8 byte", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "spaces-filter-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  Object.assign(env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "en_US.UTF-8" });
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  assert.equal(spawnSync("git", ["init", "-qb", "main"], { cwd: repo, env }).status, 0);
+  writeFileSync(join(repo, "a"), "a");
+  const { GIT_STATE } = functionsFrom(source("main.js"), { View: class {}, model: {} }, ["GIT_STATE"]);
+  const read = () => spawnSync("sh", ["-c", GIT_STATE], { cwd: repo, env, encoding: "utf8" }).stdout.split("\0");
+  assert.equal(read()[4].trim(), "1");
+  // Written as raw bytes: `git config` would take the name from a Buffer argument as well.
+  appendFileSync(join(repo, ".git", "config"), Buffer.concat([Buffer.from('[filter "a'), Buffer.from([0xff]), Buffer.from('b"]\n\tclean = cat\n')]));
+  const skipped = read();
+  assert.equal(skipped.length, 5, "the field count stays");
+  assert.equal(skipped[4].trim(), "", "the filter leaves the count empty");
 });

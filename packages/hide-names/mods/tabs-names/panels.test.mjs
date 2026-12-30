@@ -113,15 +113,17 @@ test("the status read uses the safe git flags before status", () => {
   const args = statusArgs();
   assert.ok(args.includes("core.fsmonitor=false") && args.includes("safe.bareRepository=explicit") && args.includes("--no-optional-locks"));
   assert.deepEqual(args.slice(-3), ["status", "--porcelain", "--ignore-submodules=all"]);
-  assert.ok(filterArgs().includes("--no-optional-locks") && filterArgs().includes("--get-regexp"));
+  assert.ok(filterArgs().includes("--no-optional-locks") && filterArgs().includes("--list") && filterArgs().includes("-z") && !filterArgs().includes("--get-regexp"));
 });
 
 test("a repository's own git filter hides the Changes count; global ones and no filter do not", async () => {
   const cases = [
-    [{ code: 0, stdout: "local\tfilter.x.clean\n" }, null],
-    [{ code: 0, stdout: "global\tfilter.lfs.clean\nworktree\tfilter.y.process\n" }, null],
-    [{ code: 0, stdout: "global\tfilter.lfs.clean\n" }, 2],
-    [{ code: 1, stdout: "" }, 2],
+    [{ code: 0, stdout: "local\0filter.x.clean\0" }, null],
+    [{ code: 0, stdout: "global\0filter.lfs.clean\0worktree\0filter.y.process\0" }, null],
+    [{ code: 0, stdout: "global\0filter.lfs.clean\0" }, 2],
+    [{ code: 0, stdout: "local\0core.editor\0" }, 2],
+    [{ code: 0, stdout: "" }, 2],
+    [{ code: 1, stdout: "" }, null],
     [{ code: 128, stdout: "" }, null],
   ];
   for (const [config, expected] of cases) {
@@ -140,13 +142,31 @@ test("a repository's own git filter hides the Changes count; global ones and no 
   }
 });
 
+test("filtersOk reads the NUL records byte for byte, and fails closed", () => {
+  const raw = bytes => ({ code: 0, stdout: Buffer.from(bytes, "latin1").toString("latin1") });
+  // A name with an invalid UTF-8 byte (which a git regex dot would not match) is still a filter.
+  assert.equal(filtersOk(raw("local\0filter.a\xffb.clean\0")), false);
+  assert.equal(filtersOk(raw("worktree\0filter.a\xffb.process\0")), false);
+  assert.equal(filtersOk(raw("local\0filter.a.b.c.clean\0")), false);
+  assert.equal(filtersOk(raw("global\0filter.lfs.clean\0")), true);
+  assert.equal(filtersOk(raw("local\0core.editor\0")), true);
+  assert.equal(filtersOk(raw("local\0filter.x.smudge\0local\0filter.clean.required\0")), true);
+  assert.equal(filtersOk(raw("")), true);
+  assert.equal(filtersOk({ code: 1, stdout: "" }), false);
+  assert.equal(filtersOk({ code: 128, stdout: "local\0core.editor\0" }), false);
+  assert.equal(filtersOk(null), false);
+  // A half record cannot be told apart from a different layout: unsafe.
+  assert.equal(filtersOk(raw("local\0filter.x.clean")), false);
+  assert.equal(filtersOk(raw("local\0core.editor\0global")), false);
+});
+
 test("a git answer for a folder that is no longer the current one is dropped", async () => {
   let focus = "/a", release, counts = { changes: 7 };
   const { statusArgs: args } = { statusArgs };
   const host = {
     View: class {}, countPorcelain, statusArgs: args, filterArgs, filtersOk, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
     spaces: () => [{ active: true, machine: null }], focused: () => ({ cwd: focus }),
-    exec: (cmd, a) => a.includes("config") ? Promise.resolve({ code: 1, stdout: "" }) : new Promise(resolve => { release = () => resolve({ code: 0, stdout: " M x\n" }); }),
+    exec: (cmd, a) => a.includes("config") ? Promise.resolve({ code: 0, stdout: "" }) : new Promise(resolve => { release = () => resolve({ code: 0, stdout: " M x\n" }); }),
   };
   const { Tabs } = functionsFrom(new URL("./main.js", import.meta.url), host, ["Tabs"].map(() => "Tabs"));
   const view = new Tabs();
