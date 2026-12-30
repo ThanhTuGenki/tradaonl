@@ -1,0 +1,32 @@
+tradaonl
+A personal set of Herdr app mods and a layout.
+
+tradaonl is a modified, renamed combination of the projects below. Their
+license texts are kept unchanged in LICENSES/.
+
+1. Herdr Power Tools
+   Copyright 2026 Stefano Ginella
+   Apache License 2.0 (LICENSES/Apache-2.0-herdr-powertools.txt)
+   Its NOTICE is kept in LICENSES/NOTICE-herdr-powertools.txt and applies to
+   the files it lists, which now live under the same paths (layouts/tradaonl.json
+   is its layouts/herdr-powertools.json).
+   Changes in tradaonl: renamed to tradaonl (mod tradaonl-settings, shared keys
+   tradaonl.*, layout tradaonl); Spotify Mini removed; global shortcuts moved to
+   the layout:tradaonl section; To-do and Extensions panels added to the layout
+   and tab bar; tests adjusted to those changes.
+
+2. Over9k (To-do and Extensions panels)
+   Copyright (c) 2026 the Over9k authors
+   MIT License (LICENSES/MIT-herdr-over9k.txt)
+   Files: packages/todos/, packages/extensions/
+   Changes in tradaonl: renamed (mods todos and extensions, data under
+   ~/.local/share/tradaonl, marker <!-- tradaonl:todo -->).
+
+3. herdr-architect
+   Copyright (c) 2026 Jordy van Vorselen
+   MIT License (LICENSES/MIT-herdr-architect.txt)
+   Files: packages/architect/
+   Changes in tradaonl: self-update turned off; repository links point here.
+
+Herdr (https://herdr.dev) is licensed under the Apache License, Version 2.0;
+files derived from it are listed in LICENSES/NOTICE-herdr-powertools.txt.

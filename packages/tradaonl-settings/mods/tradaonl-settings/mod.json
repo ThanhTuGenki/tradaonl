@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "tradaonl Settings",
+  "overlay": { "kind": "dialog", "width": 880 },
+  "palette": [
+    { "title": "tradaonl Settings…", "command": "mod.open", "args": { "name": "tradaonl-settings" }, "words": "preferences features spotify machine stats refresh containers ddev external apps quick actions launchers timeout agent usage docker devcontainer tab bar toolbar labels icons" }
+  ]
+}

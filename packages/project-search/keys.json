@@ -1,0 +1,25 @@
+{
+  "global": {
+    "cmd-shift-f": "project-search.toggle",
+    "f4": "project-search.next",
+    "shift-f4": "project-search.prev"
+  },
+  "mod:file-editor": {
+    "cmd-shift-f": "file-editor.search-project"
+  },
+  "mod:file-editor > Input": {
+    "cmd-shift-f": "file-editor.search-project"
+  },
+  "mod:project-search": {
+    "alt-up": "project-search.older",
+    "alt-down": "project-search.newer",
+    "cmd-alt-enter": "project-search.replace-all"
+  },
+  "mod:project-search > Input": {
+    "cmd-shift-f": "project-search.toggle",
+    "down": "project-search.list",
+    "tab": "project-search.tab",
+    "shift-tab": "project-search.back-tab",
+    "cmd-alt-enter": "project-search.replace-all"
+  }
+}

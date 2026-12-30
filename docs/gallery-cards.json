@@ -1,0 +1,139 @@
+{
+  "tradaonl": {
+    "label": "WORKSPACE LAYOUT",
+    "heading_size": 86,
+    "heading_width": 482,
+    "caption": "Manage agents, edit files, and review Git changes in one workspace.",
+    "shots": [
+      {"picture": "usage", "crop": [73, 71, 1533, 706], "at": [588, 150], "width": 676},
+      {"picture": "spaces-sidebar", "crop": [81, 146, 722, 601], "at": [570, 414], "width": 356},
+      {"picture": "git-panel", "crop": [121, 71, 686, 615], "at": [920, 466], "width": 344}
+    ]
+  },
+  "database-explorer": {
+    "caption": "Browse local tables, check SQL and review each write.",
+    "shots": [
+      {"crop": [40, 69, 1178, 805], "at": [537, 140], "width": 695},
+      {"crop": [1258, 147, 383, 545], "at": [983, 357], "width": 242}
+    ]
+  },
+  "agent-usage": {
+    "caption": "Track usage and limits across coding agents.",
+    "shots": [
+      {"crop": [73, 71, 1533, 618], "at": [550, 105], "width": 690},
+      {"crop": [938, 787, 630, 358], "at": [706, 410], "width": 504}
+    ]
+  },
+  "spaces-sidebar": {
+    "caption": "Group spaces, see agent activity and open project services.",
+    "shots": [
+      {"crop": [81, 146, 722, 671], "at": [600, 122], "width": 555},
+      {"crop": [876, 296, 722, 371], "at": [811, 478], "width": 449}
+    ]
+  },
+  "machine-stats": {
+    "caption": "See CPU, GPU, RAM, disk, power and temperature of every machine.",
+    "shots": [
+      {"crop": [80, 332, 725, 386], "at": [600, 240], "width": 600}
+    ]
+  },
+  "mark-agents-unread": {
+    "caption": "See who needs you, track tasks and pin agents.",
+    "shots": [
+      {"crop": [876, 123, 722, 863], "at": [659, 81], "width": 537}
+    ]
+  },
+  "git-panel": {
+    "caption": "Browse history and refs, stage changes, and review branches.",
+    "shots": [
+      {"crop": [121, 71, 686, 915], "at": [591, 100], "width": 515},
+      {"crop": [873, 171, 683, 620], "at": [891, 420], "width": 411}
+    ]
+  },
+  "git-diff": {
+    "caption": "Review changes side by side and mark files viewed.",
+    "shots": [
+      {"crop": [78, 71, 1523, 905], "at": [578, 170], "width": 791}
+    ]
+  },
+  "file-editor": {
+    "caption": "Edit and preview files beside the terminal.",
+    "shots": [
+      {"crop": [56, 71, 749, 835], "at": [588, 117], "width": 541},
+      {"crop": [812, 151, 804, 704], "at": [848, 389], "width": 448}
+    ]
+  },
+  "project-search": {
+    "caption": "Find and replace across your whole project.",
+    "shots": [
+      {"crop": [161, 71, 838, 870], "at": [586, 161], "width": 489},
+      {"crop": [1021, 71, 490, 897], "at": [828, 108], "width": 389}
+    ]
+  },
+  "issues": {
+    "caption": "See what is ready to start and hand it to an agent.",
+    "shots": [
+      {"crop": [80, 130, 746, 900], "at": [578, 150], "width": 480},
+      {"crop": [872, 70, 688, 980], "at": [806, 96], "width": 430}
+    ]
+  },
+  "tradaonl-settings": {
+    "caption": "Choose features, external apps and usage settings.",
+    "shots": [
+      {"crop": [180, 60, 1318, 600], "at": [578, 193], "width": 786}
+    ]
+  },
+  "go-to": {
+    "caption": "See who needs you and jump straight to their pane.",
+    "shots": [
+      {"crop": [347, 55, 986, 940], "at": [580, 81], "width": 668}
+    ]
+  },
+  "go-to-file": {
+    "caption": "Find a file by name. Jump straight to a line.",
+    "shots": [
+      {"crop": [265, 107, 1150, 835], "at": [579, 157], "width": 691}
+    ]
+  },
+  "back-and-forward": {
+    "caption": "Return to the tab and pane you left, or jump to a recent space.",
+    "shots": [
+      {"picture": "workspace-tools", "crop": [452, 782, 460, 223], "at": [613, 190], "width": 574},
+      {"picture": "workspace-tools", "crop": [962, 858, 160, 73], "at": [957, 491], "width": 230}
+    ]
+  },
+  "quick-actions": {
+    "caption": "Run saved project commands in a new tab or in the background.",
+    "shots": [
+      {"picture": "workspace-tools", "crop": [99, 44, 1474, 686], "at": [575, 172], "width": 682},
+      {"picture": "workspace-tools", "crop": [135, 267, 567, 113], "at": [652, 510], "width": 537}
+    ]
+  },
+  "spotify-mini": {
+    "caption": "Control Spotify on your Mac and open your pinned playlists.",
+    "shots": [
+      {"crop": [300, 42, 846, 861], "at": [620, 52], "width": 570},
+      {"crop": [865, 925, 640, 54], "at": [570, 669], "width": 640}
+    ]
+  },
+  "file-explorer": {
+    "caption": "Browse files with icons and Git status. Move, rename, or search.",
+    "shots": [
+      {"crop": [1021, 41, 490, 904], "at": [794, 85], "width": 422},
+      {"crop": [627, 141, 342, 742], "at": [608, 250], "width": 277}
+    ]
+  },
+  "pane-menu": {
+    "caption": "Give every pane in the tab an equal share of the space.",
+    "shots": [
+      {"crop": [410, 300, 330, 351], "at": [634, 100], "width": 560}
+    ]
+  },
+  "hide-names": {
+    "caption": "Disguise project names while you share your screen.",
+    "shots": [
+      {"crop": [91, 57, 366, 517], "at": [599, 104], "width": 353},
+      {"crop": [496, 427, 366, 517], "at": [864, 226], "width": 364}
+    ]
+  }
+}
