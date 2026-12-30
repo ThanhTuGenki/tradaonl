@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, fitPanels } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, fitPanels, setCount, waitingOf } from "./panels.js";
 import { formatShortcut } from "./shortcut.js";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
@@ -36,6 +36,37 @@ test("Changes has a count, Files has none, and Commissions' slot is skipped whil
   assert.equal(typeof tools.main.find(b => b.id === "changes").count, "function");
   assert.equal(tools.main.find(b => b.id === "files").count, undefined);
   assert.ok(!flat(tools).some(b => b.id === "commissions"));
+});
+
+test("Commissions is the first main button when its stack child exists, counted from shared commissions.waiting", () => {
+  const commissions = { id: "commissions", content: { mod: "commissions" } };
+  const tools = panelTools({ children: [commissions, files, changes, search] }, null);
+  assert.deepEqual(tools.main.map(b => b.id), ["commissions", "files", "changes"]);
+  const button = tools.main[0];
+  assert.equal(button.toggle, "panel-commissions");
+  assert.equal(button.count(), null);
+  setCount("commissions", waitingOf({ waiting: 3, doneToday: 12 }));
+  assert.equal(button.count(), 3);
+  for (const v of [undefined, null, {}, { waiting: -1 }, { waiting: 1.5 }, { waiting: "2" }]) assert.equal(waitingOf(v), null);
+  assert.equal(waitingOf({ waiting: 0 }), 0);
+  setCount("commissions", null);
+  // Another mod in the slot is no Commissions button.
+  assert.ok(!flat(panelTools({ children: [{ id: "commissions", content: { mod: "other" } }, files] }, null)).some(b => b.id === "commissions"));
+  // A hidden child too.
+  assert.ok(!flat(panelTools({ children: [{ ...commissions, hidden: true }, files] }, null)).some(b => b.id === "commissions"));
+});
+
+test("the layout puts Commissions first in panel-body, with its headless watcher", () => {
+  const layout = JSON.parse(readFileSync(new URL("../../../../layouts/tradaonl.json", import.meta.url), "utf8"));
+  const find = (n, id) => n?.id === id ? n : (n?.children ?? []).map(c => find(c, id)).find(Boolean) ?? null;
+  const body = find(layout, "panel-body");
+  assert.equal(body.children[0].id, "commissions");
+  assert.equal(body.children[0].content.mod, "commissions");
+  assert.ok(!body.children[0].hidden);
+  const watch = find(layout, "commissions-watch");
+  assert.deepEqual(watch.content, { mod: "commissions", props: { headless: true } });
+  assert.equal(watch.size.px, 0);
+  assert.deepEqual(panelTools(body, null).main[0].id, "commissions");
 });
 
 test("labels default to on when the shared key is unset", () => {

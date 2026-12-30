@@ -453,6 +453,13 @@
                       "active": "files",
                       "children": [
                         {
+                          "id": "commissions",
+                          "type": "block",
+                          "content": {
+                            "mod": "commissions"
+                          }
+                        },
+                        {
                           "id": "files",
                           "type": "block",
                           "content": {
@@ -611,6 +618,19 @@
           "type": "block",
           "content": {
             "mod": "holiday-goodies",
+            "props": {
+              "headless": true
+            }
+          },
+          "size": {
+            "px": 0
+          }
+        },
+        {
+          "id": "commissions-watch",
+          "type": "block",
+          "content": {
+            "mod": "commissions",
             "props": {
               "headless": true
             }

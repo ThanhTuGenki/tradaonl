@@ -11,7 +11,7 @@ import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, setCount, getCount, fitPanels, TOOL_ICON_WIDTH } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, setCount, getCount, waitingOf, fitPanels, TOOL_ICON_WIDTH } from "./panels.js";
 // names: the key in a toolbar button's tooltip.
 import { formatShortcut } from "./shortcut.js";
 
@@ -431,6 +431,7 @@ export default class Tabs extends View {
       });
     }
     // names: measure, restore and draw the same panels, even when only icons fit.
+    setCount("commissions", waitingOf(shared("commissions")));
     const { main, more: moreTools, enabled } = panelTools(body, shared("workspace.panels"));
     const buttons = [...main, ...moreTools];
     const countOf = button => { const n = button.count?.(); return Number.isFinite(n) && n > 0 ? n : 0; };

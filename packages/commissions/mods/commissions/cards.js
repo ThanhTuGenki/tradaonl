@@ -1,0 +1,151 @@
+// The Commissions panel's rules, without Herdr: which cards show and in which order, what each card
+// lets the person do, what a key does, the names a card shows while hide names is on, today's
+// history and the figures the panel publishes. Pure functions, tested in cards.test.mjs.
+//
+// Two kinds of card. An agent card is engine.js toCard()'s: { id, terminal, space, kind:
+// "question" | "decision" | "approval", agentName, program, title, options, since, guard }. A Hub
+// card comes from shared `hub.cards` (written by the hub mod): { source: "hub", id, kind: "plan" |
+// "merge", title, detail?, project?, space?, since }. A Hub merge is never done from here: its
+// primary action is "confirmMerge", which asks the hub mod for its own confirmation dialog.
+import * as alias from "./alias.js";
+
+const isHub = (card) => card?.source === "hub";
+
+// Shared `hub.cards`, as Hub cards. Absent or not a list (no hub mod yet): none. A card needs an id
+// and a kind this panel knows.
+export function hubCardsFrom(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((c) => c && typeof c.id === "string" && (c.kind === "plan" || c.kind === "merge"))
+    .map((c) => ({ ...c, source: "hub", since: Number.isFinite(c.since) ? c.since : 0 }));
+}
+
+// What the panel shows: the cards of the focused space (`scope` "space") or of every space ("all"),
+// the ones waiting longest first. Among cards of the same age a blocked agent's dialog comes first,
+// then a finished turn's question, then Hub's cards. A Hub card without a space shows only in "all".
+export function orderCards(agentCards, hubCards, scope = "all", space = null) {
+  const rank = (c) => (isHub(c) ? 2 : c.guard?.delivery === "send" ? 1 : 0);
+  const all = [...(agentCards ?? []), ...(hubCards ?? [])].filter((c) => c && (scope !== "space" || (c.space != null && c.space === space)));
+  return all.sort((a, b) => (a.since ?? 0) - (b.since ?? 0) || rank(a) - rank(b));
+}
+
+// Whether the engine would send this card's answer from the panel: deliver() checks it again right
+// before any key. A finished turn's question is guarded by the hash of its last message; a dialog
+// by its whole text (`guard.screen`, a string) and its options. A card whose guard.screen is null
+// (Codex, a dialog not fully drawn, a report that does not match the screen) has no guard.
+export function canAnswer(card) {
+  if (!card || isHub(card) || !card.guard || card.program?.agent === false) return false;
+  if (card.guard.delivery === "send") return Boolean(card.guard.message);
+  return typeof card.guard.screen === "string" && card.guard.screen !== "" && (card.options?.length ?? 0) > 0;
+}
+
+// Typed text ("Other answer…"): a finished turn's question, or a question dialog that has an entry
+// for typed text among its options (Claude Code's "Type something."). Never a permission prompt.
+const FREE_TEXT = /^(type something|other)\b/i;
+export function canType(card) {
+  if (!canAnswer(card)) return false;
+  if (card.guard.delivery === "send") return true;
+  return card.kind === "question" && card.options.some((o) => FREE_TEXT.test(String(o.label ?? "").trim()));
+}
+
+// What a card offers. `options`: its option pills (1 to 9), only when the engine would send them.
+// `primary`: what Enter does: "pick" (the recommended option, else the first), "open" (Open
+// terminal), or for a Hub card "approve" / "confirmMerge".
+export function actionsFor(card) {
+  if (isHub(card)) return { options: [], other: false, open: false, dismiss: true, primary: card.kind === "merge" ? "confirmMerge" : "approve" };
+  const dialog = canAnswer(card) && card.guard.delivery !== "send";
+  const options = dialog ? card.options.filter((o) => Number.isInteger(o.n) && o.n >= 1 && o.n <= 9) : [];
+  return { options, other: canType(card), open: true, dismiss: true, primary: options.length ? "pick" : "open" };
+}
+
+// A key pressed while the panel has the keyboard, for the focused card: 1 to 9 picks that option,
+// Enter takes the primary action, Escape dismisses. Null: the key does nothing.
+export function keyFor(card, key) {
+  if (!card) return null;
+  if (key === "escape") return { action: "dismiss" };
+  const a = actionsFor(card);
+  if (key === "enter") {
+    if (a.primary !== "pick") return { action: a.primary };
+    return { action: "pick", n: (a.options.find((o) => o.recommended) ?? a.options[0]).n };
+  }
+  if (/^[1-9]$/.test(key ?? "")) {
+    const n = Number(key);
+    return a.options.some((o) => o.n === n) ? { action: "pick", n } : null;
+  }
+  return null;
+}
+
+// The agent's and the space's names as the card shows them. `agentName` is raw (the engine never
+// aliases); while hide names is on (`hidden`) both go through alias.js, as every mod draws them.
+export function namesFor(card, spaceName, hidden) {
+  const agent = String(card?.agentName ?? "");
+  const space = String(spaceName ?? card?.project ?? "");
+  if (!hidden) return { agent, space };
+  return { agent: alias.label(agent, card?.program?.name), space: alias.project(space) };
+}
+
+// The cards waiting, in every space: what the tab button and the status row count.
+export function waitingCount(agentCards, hubCards, dismissed) {
+  const off = dismissed ?? new Set();
+  return [...(agentCards ?? []), ...(hubCards ?? [])].filter((c) => c && !off.has(c.id)).length;
+}
+
+// What deliver()'s answer means for the panel. "sent": done. "partial": the number went but Enter
+// was held back; it counts as delivered, and the person should look at the terminal (never
+// "resolved in terminal"). "stale" (or anything else): nothing was sent, the dialog changed or went.
+export function outcome(result) {
+  if (result === "sent") return { delivered: true, note: null };
+  if (result === "partial") return { delivered: true, note: "Number sent; check the terminal" };
+  return { delivered: false, note: "Resolved in terminal" };
+}
+
+// Today's history, in memory only: { day, done, items (newest first), gone (card id -> note, for a
+// card that went stale) }.
+const pad = (n) => String(n).padStart(2, "0");
+export const dayKey = (now) => { const d = new Date(now); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+export const msToMidnight = (now) => { const d = new Date(now); d.setHours(24, 0, 0, 0); return d.getTime() - now; };
+export const emptyHistory = (now) => ({ day: dayKey(now), done: 0, items: [], gone: {} });
+export const rollDay = (h, now) => (h && h.day === dayKey(now) ? h : emptyHistory(now));
+const KEEP = 100;
+
+// A card's answer came back from deliver() (or a Hub action went): a new history. `answer`: the
+// words that went, for the history row.
+export function settle(history, card, result, now, answer = null) {
+  const h = rollDay(history, now), { delivered, note } = outcome(result);
+  if (!delivered) return { ...h, gone: { ...h.gone, [card.id]: note } };
+  const item = { id: card.id, kind: card.kind, title: card.title ?? "", agentName: card.agentName ?? "", program: card.program ?? null,
+    space: card.space ?? null, project: card.project ?? null, answer, note, at: now };
+  return { ...h, done: h.done + 1, items: [item, ...h.items].slice(0, KEEP) };
+}
+
+// How long a card has waited, at the end of its header: "now", "4m", "2h", "3d".
+export function age(ms) {
+  if (!Number.isFinite(ms) || ms < 60000) return "now";
+  const m = Math.floor(ms / 60000);
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+}
+
+// The shared `commissions` value. The status row reads `shared("commissions")?.doneToday`
+// (hide-names/status-parts.js) and the tab button `shared("commissions")?.waiting`.
+export const sharedValue = (waiting, doneToday) => ({ waiting, doneToday });
+export const sameShared = (a, b) => Boolean(a && b) && a.waiting === b.waiting && a.doneToday === b.doneToday;
+
+function find(node, id) {
+  if (!node || typeof node !== "object") return null;
+  if (node.id === id) return node;
+  for (const child of node.children ?? []) {
+    const found = find(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+// The right panel is open on the commissions child of `panel-body`.
+export function panelShown(tree) {
+  const panel = find(tree, "panel"), body = find(panel, "panel-body");
+  return Boolean(panel && !panel.hidden && body?.active === "commissions");
+}
+
+// Scan only while an agent is blocked, or while the panel shows in a visible window.
+export function shouldPoll({ agents, visible, shown }) {
+  return (agents ?? []).some((a) => a?.status === "blocked") || (visible === true && shown === true);
+}

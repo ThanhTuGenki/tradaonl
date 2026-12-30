@@ -3,19 +3,24 @@
 // Files and Changes follow Herdr's preferences. Other panels opt in by layout id and mod.
 // `toggle` is the command of this mod that does what the button does: its key is in the tooltip.
 // `count` is read on every draw: a number shows a badge, 0 or null none.
-// The Commissions panel goes first in the main group when its stack child exists (a later task adds
-// `{ id: "commissions", mod: "commissions", group: "main", count }` here): the loop skips an absent child.
+// The Commissions panel goes first in the main group when its stack child exists: the loop skips an
+// absent child. Its count is the cards waiting in every space, shared `commissions.waiting`
+// (`setCount("commissions", waitingOf(shared("commissions")))` on every draw).
 export const COUNT_WIDTH = 26;
 // Editor pill, an icon-only button, the ⋯ button, and the gap between buttons.
 export const EDITOR_WIDTH = 71;
 export const TOOL_ICON_WIDTH = 28;
 export const MORE_WIDTH = 28;
 export const EDITOR_GAP = 4;
-const counts = { changes: null };
+const counts = { changes: null, commissions: null };
 export function setCount(id, value) { counts[id] = value; }
 export const getCount = id => counts[id];
+// The waiting count of shared `commissions` ({ waiting, doneToday }): a whole number, else null.
+export const waitingOf = value => Number.isInteger(value?.waiting) && value.waiting >= 0 ? value.waiting : null;
 
 const definitions = [
+  { id: "commissions", group: "main", mod: "commissions", label: "Commissions", icon: "mods/commissions/sparkle.svg", width: 112,
+    toggle: "panel-commissions", count: () => counts.commissions },
   { id: "files", group: "main", label: "Files", icon: "mods/files/file.svg", width: 64, workspace: true },
   { id: "changes", group: "main", label: "Changes", icon: "mods/changes/changes.svg", width: 86, workspace: true, count: () => counts.changes,
     variant: { mod: "git-panel", label: "Git", width: 54, toggle: "toggle-git" } },

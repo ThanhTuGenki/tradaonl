@@ -1,0 +1,219 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  orderCards, keyFor, actionsFor, canAnswer, canType, namesFor, waitingCount, outcome, settle, rollDay, dayKey,
+  msToMidnight, age, hubCardsFrom, panelShown, shouldPoll, sharedValue, sameShared, emptyHistory,
+} from "./cards.js";
+import * as alias from "./alias.js";
+
+// A dialog card as engine.js toCard() makes it, answerable: its guard holds the dialog's text.
+const dialog = (o = {}) => ({
+  id: "t1:3:abc", terminal: "t1", space: "s1", kind: "question", agentName: "fix login", program: { key: "claude", name: "Claude Code", agent: true },
+  title: "Run the migration?", options: [{ n: 1, label: "Run it", recommended: true }, { n: 2, label: "Not yet", recommended: false }],
+  since: 1000, guard: { delivery: "dialog", msg: "Run the migration?", turn: 3, app: "claude", message: null, screen: "Run the migration? 1. Run it 2. Not yet", wizard: false },
+  ...o,
+});
+// A finished turn that ended on a question (classify off): no options, guarded by its message hash.
+const prose = (o = {}) => dialog({ id: "t2:p:4", terminal: "t2", options: [], title: "Which branch should I use?",
+  guard: { delivery: "send", msg: "", turn: 4, app: "claude", message: 12345, screen: null, wizard: false }, ...o });
+// No guard: Codex, a dialog not fully drawn, or a report the screen does not match.
+const unguarded = (o = {}) => dialog({ id: "t3:1:s9", terminal: "t3", program: { key: "codex", name: "Codex", agent: true },
+  guard: { delivery: "dialog", msg: "", turn: 1, app: "codex", message: null, screen: null, wizard: false }, ...o });
+const hubMerge = (o = {}) => ({ source: "hub", id: "hub:merge:p/f/1", kind: "merge", title: "delivery settings 1/2", detail: "PR #12", space: null, since: 1000, ...o });
+const hubPlan = (o = {}) => ({ source: "hub", id: "hub:plan:p/f", kind: "plan", title: "Plan for search", space: null, since: 500, ...o });
+
+test("scope this-space keeps only cards of the focused space", () => {
+  const a = dialog({ id: "a", space: "s1" }), b = dialog({ id: "b", space: "s2" }), h = hubPlan({ space: "s2" }), g = hubMerge();
+  assert.deepEqual(orderCards([a, b], [h, g], "space", "s1").map((c) => c.id), ["a"]);
+  assert.deepEqual(orderCards([a, b], [h, g], "space", "s2").map((c) => c.id), [h.id, "b"]);
+  assert.deepEqual(orderCards([a, b], [h, g], "all", "s1").map((c) => c.id).sort(), ["a", "b", g.id, h.id].sort());
+});
+
+test("Hub cards come after agent questions of the same age", () => {
+  const a = dialog({ id: "a", since: 2000 }), old = dialog({ id: "old", since: 100 }), h = hubMerge({ since: 2000 }), early = hubPlan({ since: 50 });
+  assert.deepEqual(orderCards([a, old], [h, early], "all", "s1").map((c) => c.id), [early.id, "old", "a", h.id]);
+  // Blocked agents (a dialog) first among cards of the same age, then a finished turn's question.
+  const p = prose({ id: "p", since: 2000 });
+  assert.deepEqual(orderCards([p, a], [], "all").map((c) => c.id), ["a", "p"]);
+});
+
+test("orderCards takes absent inputs and leaves its arguments alone", () => {
+  assert.deepEqual(orderCards(null, undefined, "all", null), []);
+  const list = [dialog({ id: "b", since: 9 }), dialog({ id: "a", since: 1 })];
+  orderCards(list, [], "all");
+  assert.deepEqual(list.map((c) => c.id), ["b", "a"]);
+});
+
+test("key 2 picks option 2", () => {
+  assert.deepEqual(keyFor(dialog(), "2"), { action: "pick", n: 2 });
+  assert.deepEqual(keyFor(dialog(), "1"), { action: "pick", n: 1 });
+  assert.equal(keyFor(dialog(), "3"), null); // no option 3
+  assert.equal(keyFor(dialog(), "0"), null);
+  assert.equal(keyFor(dialog(), "a"), null);
+  assert.equal(keyFor(null, "1"), null);
+});
+
+test("Enter takes the primary action, Escape dismisses", () => {
+  assert.deepEqual(keyFor(dialog(), "enter"), { action: "pick", n: 1 }); // the recommended option
+  const plain = dialog({ options: [{ n: 1, label: "Yes" }, { n: 2, label: "No", recommended: true }] });
+  assert.deepEqual(keyFor(plain, "enter"), { action: "pick", n: 2 });
+  assert.deepEqual(keyFor(dialog({ options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }] }), "enter"), { action: "pick", n: 1 });
+  assert.deepEqual(keyFor(prose(), "enter"), { action: "open" });
+  assert.deepEqual(keyFor(dialog(), "escape"), { action: "dismiss" });
+  assert.deepEqual(keyFor(hubMerge(), "escape"), { action: "dismiss" });
+});
+
+test("Enter on a Hub merge card asks for the dialog, not merge", () => {
+  assert.deepEqual(keyFor(hubMerge(), "enter"), { action: "confirmMerge" });
+  assert.deepEqual(keyFor(hubPlan(), "enter"), { action: "approve" });
+  for (const k of ["1", "2", "9"]) assert.equal(keyFor(hubMerge(), k), null);
+  assert.ok(!JSON.stringify(actionsFor(hubMerge())).includes("\"merge\""));
+});
+
+test("cards with no guard get only Open terminal", () => {
+  const c = unguarded();
+  assert.equal(canAnswer(c), false);
+  assert.equal(canType(c), false);
+  assert.deepEqual(actionsFor(c), { options: [], other: false, open: true, dismiss: true, primary: "open" });
+  for (const k of ["1", "2"]) assert.equal(keyFor(c, k), null);
+  assert.deepEqual(keyFor(c, "enter"), { action: "open" });
+  // Anything that is not a dialog's whole text is no guard.
+  for (const screen of [undefined, 0, 123456, ""]) assert.equal(canAnswer(dialog({ guard: { ...dialog().guard, screen } })), false);
+  assert.equal(canAnswer(dialog({ guard: undefined })), false);
+  assert.equal(canAnswer(dialog({ program: { key: "x", agent: false } })), false);
+});
+
+test("a dialog card with no options is never answered from the panel", () => {
+  const c = dialog({ options: [] });
+  assert.equal(canAnswer(c), false);
+  assert.equal(canType(c), false);
+  assert.equal(actionsFor(c).primary, "open");
+});
+
+test("a finished turn's question gets Other answer and Open terminal, no options", () => {
+  const c = prose();
+  assert.equal(canAnswer(c), true);
+  assert.equal(canType(c), true);
+  assert.deepEqual(actionsFor(c), { options: [], other: true, open: true, dismiss: true, primary: "open" });
+  assert.equal(canType(prose({ guard: { ...prose().guard, message: null } })), false);
+});
+
+test("Other answer on a dialog only where it takes typed text", () => {
+  assert.equal(canType(dialog()), false);
+  const free = dialog({ options: [{ n: 1, label: "Postgres" }, { n: 2, label: "SQLite" }, { n: 3, label: "Type something." }] });
+  assert.equal(canType(free), true);
+  assert.equal(canType({ ...free, kind: "approval" }), false);
+  assert.equal(canType(unguarded({ options: free.options })), false);
+});
+
+test("an answerable dialog's options are its pills", () => {
+  const a = actionsFor(dialog());
+  assert.deepEqual(a.options.map((o) => o.n), [1, 2]);
+  assert.equal(a.primary, "pick");
+  assert.equal(a.other, false);
+  // Options above 9 have no key and no pill.
+  const many = dialog({ options: Array.from({ length: 11 }, (_, i) => ({ n: i + 1, label: `o${i + 1}` })) });
+  assert.equal(actionsFor(many).options.length, 9);
+  assert.equal(keyFor(many, "9").n, 9);
+});
+
+test("hidden names alias space and agent names", () => {
+  const c = dialog({ agentName: "fix login redirect", program: { key: "claude", name: "Claude Code" } });
+  assert.deepEqual(namesFor(c, "billing-api", false), { agent: "fix login redirect", space: "billing-api" });
+  const shown = namesFor(c, "billing-api", true);
+  assert.equal(shown.agent, alias.label("fix login redirect", "Claude Code"));
+  assert.equal(shown.space, alias.project("billing-api"));
+  assert.notEqual(shown.agent, "fix login redirect");
+  assert.notEqual(shown.space, "billing-api");
+  // A program's own name is no one's name: it stays.
+  assert.equal(namesFor(dialog({ agentName: "Claude Code" }), "", true).agent, "Claude Code");
+  // A Hub card names its project through the same alias.
+  assert.equal(namesFor(hubMerge({ project: "billing-api" }), null, true).space, alias.project("billing-api"));
+});
+
+test("waiting count covers all spaces", () => {
+  const cards = [dialog({ id: "a", space: "s1" }), dialog({ id: "b", space: "s2" }), prose({ id: "c", space: "s3" })];
+  assert.equal(waitingCount(cards, [hubMerge()], new Set()), 4);
+  assert.equal(waitingCount(cards, [hubMerge()], new Set(["b"])), 3);
+  assert.equal(waitingCount(null, null, null), 0);
+});
+
+test("deliver results: sent and partial count as delivered, stale drops the card", () => {
+  assert.deepEqual(outcome("sent"), { delivered: true, note: null });
+  assert.deepEqual(outcome("partial"), { delivered: true, note: "Number sent; check the terminal" });
+  assert.deepEqual(outcome("stale"), { delivered: false, note: "Resolved in terminal" });
+  assert.notEqual(outcome("partial").note, outcome("stale").note);
+  assert.deepEqual(outcome(undefined), { delivered: false, note: "Resolved in terminal" });
+});
+
+test("settle records a delivered card in today's history and drops a stale one", () => {
+  const now = new Date(2026, 11, 31, 10, 0).getTime();
+  let h = emptyHistory(now);
+  h = settle(h, dialog({ id: "a" }), "sent", now, "Run it");
+  assert.equal(h.done, 1);
+  assert.deepEqual(h.items.map((i) => [i.id, i.note, i.answer]), [["a", null, "Run it"]]);
+  h = settle(h, dialog({ id: "b" }), "partial", now + 1, "Not yet");
+  assert.equal(h.done, 2);
+  assert.equal(h.items[0].id, "b"); // newest first
+  assert.equal(h.items[0].note, "Number sent; check the terminal");
+  const before = h;
+  h = settle(h, dialog({ id: "c" }), "stale", now + 2);
+  assert.equal(h.done, 2);
+  assert.equal(h.items.length, 2);
+  assert.deepEqual(h.gone, { c: "Resolved in terminal" });
+  assert.equal(before.gone.c, undefined); // a new object, the old one unchanged
+});
+
+test("today's count and history reset at local midnight", () => {
+  const evening = new Date(2026, 11, 31, 23, 59).getTime(), next = new Date(2027, 0, 1, 0, 1).getTime();
+  let h = settle(emptyHistory(evening), dialog(), "sent", evening);
+  assert.equal(rollDay(h, evening), h);
+  h = rollDay(h, next);
+  assert.equal(h.done, 0);
+  assert.deepEqual(h.items, []);
+  assert.equal(h.day, dayKey(next));
+  assert.notEqual(dayKey(evening), dayKey(next));
+  assert.equal(msToMidnight(new Date(2026, 11, 31, 23, 0).getTime()), 3600000);
+  // settle on a new day starts from zero
+  const late = settle(settle(emptyHistory(evening), dialog({ id: "x" }), "sent", evening), dialog({ id: "y" }), "sent", next);
+  assert.equal(late.done, 1);
+});
+
+test("the shared value has the status row's shape and is written only when it changes", () => {
+  const v = sharedValue(3, 12);
+  assert.deepEqual(v, { waiting: 3, doneToday: 12 });
+  assert.equal(sameShared(v, { waiting: 3, doneToday: 12 }), true);
+  assert.equal(sameShared(v, { waiting: 2, doneToday: 12 }), false);
+  assert.equal(sameShared(v, undefined), false);
+});
+
+test("the panel is shown when the panel is open on the commissions child", () => {
+  const tree = (hidden, active) => ({ id: "root", children: [{ id: "panel", hidden, children: [{ id: "panel-body", active, children: [{ id: "commissions" }] }] }] });
+  assert.equal(panelShown(tree(false, "commissions")), true);
+  assert.equal(panelShown(tree(true, "commissions")), false);
+  assert.equal(panelShown(tree(false, "files")), false);
+  assert.equal(panelShown(null), false);
+});
+
+test("the scan runs only while an agent is blocked or the panel shows", () => {
+  const blocked = [{ status: "idle" }, { status: "blocked" }], calm = [{ status: "working" }, { status: "done" }];
+  assert.equal(shouldPoll({ agents: blocked, visible: false, shown: false }), true);
+  assert.equal(shouldPoll({ agents: calm, visible: true, shown: true }), true);
+  assert.equal(shouldPoll({ agents: calm, visible: true, shown: false }), false);
+  assert.equal(shouldPoll({ agents: calm, visible: false, shown: true }), false);
+  assert.equal(shouldPoll({ agents: null, visible: undefined, shown: true }), false);
+});
+
+test("shared hub.cards: absent means no Hub cards", () => {
+  for (const v of [undefined, null, {}, "x", 3]) assert.deepEqual(hubCardsFrom(v), []);
+  const got = hubCardsFrom([{ id: "m", kind: "merge", since: 5 }, { id: "x", kind: "other" }, { kind: "plan" }, null]);
+  assert.deepEqual(got.map((c) => [c.id, c.source, c.since]), [["m", "hub", 5]]);
+});
+
+test("a card's age", () => {
+  assert.equal(age(5000), "now");
+  assert.equal(age(NaN), "now");
+  assert.equal(age(4 * 60000), "4m");
+  assert.equal(age(125 * 60000), "2h");
+  assert.equal(age(3 * 1440 * 60000), "3d");
+});

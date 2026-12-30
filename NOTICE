@@ -33,7 +33,9 @@ license texts are kept unchanged in LICENSES/.
    Copyright (c) 2026 Lucide Icons and Contributors
    ISC License (LICENSES/ISC-lucide.txt)
    Files: forward.svg in packages/spaces-sidebar/ and packages/mark-agents-unread/
-   (Lucide's "forward" icon, the handoff badge of an agent row).
+   (Lucide's "forward" icon, the handoff badge of an agent row); sparkle.svg and
+   pencil.svg in packages/commissions/ (Lucide's "sparkle" and "pencil" icons:
+   the Commissions button, ribbons and ornament, and "Other answer").
    Changes in tradaonl: formatting only (class attributes dropped).
 
 5. Agent Ask (Commissions engine)
