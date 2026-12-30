@@ -3,10 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
 import { COMMANDS, SUBCOMMANDS } from "../lib/commands.mjs";
 import { HubFileError } from "../lib/fsx.mjs";
 import * as F from "../lib/flow.mjs";
-import { projectDir, flowDir } from "../lib/paths.mjs";
+import { projectDir, flowDir, hubHome } from "../lib/paths.mjs";
 import {
   loadFlow, updateFlow, saveFlow, listFlows, nextFlowId,
   listItems, addItem, doneItem, rmItem,
@@ -18,8 +19,7 @@ import { withLock } from "../lib/fsx.mjs";
 import { prCheck, prepareMerge, executeMerge } from "../lib/github.mjs";
 import { printable } from "../lib/text.mjs";
 import { setup } from "../lib/setup.mjs";
-import { hubHome } from "../lib/paths.mjs";
-import { fileURLToPath } from "node:url";
+
 
 const { HubRuleError } = F;
 const BOOLEAN_FLAGS = new Set(["json", "all", "from-board", "claim", "dry-run"]);
@@ -288,6 +288,7 @@ const HANDLERS = {
     const modDir = path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), "..");
     const lines = setup({ home, binDir: path.join(home, ".local", "bin"), hubHome: hubHome(), modDir, dryRun: Boolean(flags["dry-run"]) });
     emit({ changes: lines }, lines.join("\n") || "nothing to change");
+    if (lines.some((l) => l.startsWith("error:"))) process.exitCode = 1;
   },
   async wait(pos, flags) { need(pos, 2, 'wait <flow> "<text>"'); change(pos, flags, "wait", (cur) => F.wait(cur, pos[1])); },
   async block(pos, flags) { need(pos, 2, 'block <flow> "<text>"'); change(pos, flags, "block", (cur) => F.block(cur, pos[1])); },

@@ -2,14 +2,30 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeTextAtomic } from "./fsx.mjs";
 
-export const DENY_RULES = [
+const GATED = [
   "Bash(hub approve*)",
   "Bash(hub merge*)",
   "Bash(gh pr merge*)",
   "Bash(*--from-board*)",
-  "Edit(**/hub/projects/**/flow.json)",
-  "Write(**/hub/projects/**/flow.json)",
+  "Bash(hub project set auto_merge*)",
+  "Bash(hub project set require_checks*)",
+  "Bash(*hub.mjs approve*)",
+  "Bash(*hub.mjs merge*)",
+  "Bash(*/hub approve*)",
+  "Bash(*/hub merge*)",
+  "Bash(gh * pr merge*)",
 ];
+
+// The two ineffective rules an earlier setup wrote: relative to the cwd, so they guarded nothing.
+export const LEGACY_RULES = ["Edit(**/hub/projects/**/flow.json)", "Write(**/hub/projects/**/flow.json)"];
+
+// Edit/Write patterns are relative to the cwd unless they start with `~/` or `//`.
+export function denyRules(home, hubHome) {
+  const abs = path.resolve(hubHome);
+  const base = abs === path.join(path.resolve(home), "hub") ? "~/hub" : `//${abs.replace(/^\/+/, "")}`;
+  const files = [`${base}/projects/*/flows/*/flow.json`, `${base}/projects/*/project.md`];
+  return [...GATED, ...files.flatMap((f) => [`Edit(${f})`, `Write(${f})`])];
+}
 
 export const BLOCK_START = "<!-- hub -->";
 export const BLOCK_END = "<!-- /hub -->";
@@ -23,6 +39,12 @@ export const BLOCK = [
 ].join("\n");
 
 const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
+// Where a write to `file` must go: through a symlink (a dotfiles link stays a link).
+function real(file) {
+  try { return fs.realpathSync(file); } catch { /* missing or dangling */ }
+  const st = lstat(file);
+  return st?.isSymbolicLink() ? path.resolve(path.dirname(file), fs.readlinkSync(file)) : file;
+}
 const readOrNull = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
 
 function linkStep({ binDir, modDir, dryRun }, out) {
@@ -45,15 +67,27 @@ function linkStep({ binDir, modDir, dryRun }, out) {
 function skillStep({ home, modDir, dryRun }, out) {
   const src = path.join(modDir, "skill");
   const dest = path.join(home, ".claude", "skills", "hub");
+  const cur = lstat(dest);
+  if (cur && (cur.isSymbolicLink() || !cur.isDirectory())) {
+    out.push(`note: ${dest} is a link or not a folder, the skill was not installed there`);
+    return;
+  }
   const want = fs.readdirSync(src).filter((f) => fs.statSync(path.join(src, f)).isFile());
-  const have = fs.existsSync(dest) ? fs.readdirSync(dest) : [];
+  const have = cur ? fs.readdirSync(dest) : [];
   const stale = have.filter((f) => !want.includes(f));
-  const changed = want.filter((f) => readOrNull(path.join(dest, f)) !== fs.readFileSync(path.join(src, f), "utf8"));
+  const changed = want.filter((f) => {
+    const st = lstat(path.join(dest, f));
+    return !st || st.isSymbolicLink() || readOrNull(path.join(dest, f)) !== fs.readFileSync(path.join(src, f), "utf8");
+  });
   if (!stale.length && !changed.length) return;
   if (dryRun) { out.push(`would copy the skill to ${dest} (${changed.length} changed, ${stale.length} removed)`); return; }
   fs.mkdirSync(dest, { recursive: true });
   for (const f of stale) fs.rmSync(path.join(dest, f), { recursive: true, force: true });
-  for (const f of changed) fs.copyFileSync(path.join(src, f), path.join(dest, f));
+  for (const f of changed) {
+    const t = path.join(dest, f);
+    if (lstat(t)) fs.rmSync(t, { recursive: true, force: true }); // the link itself, never its target
+    fs.copyFileSync(path.join(src, f), t);
+  }
   out.push(`copied the skill to ${dest} (${changed.length} changed, ${stale.length} removed)`);
 }
 
@@ -65,8 +99,10 @@ function dataStep({ hubHome, dryRun }, out) {
   out.push(`created ${dir}`);
 }
 
-function settingsStep({ home, dryRun }, out) {
-  const file = path.join(home, ".claude", "settings.json");
+function settingsStep({ home, hubHome, dryRun }, out) {
+  const link = path.join(home, ".claude", "settings.json");
+  const file = real(link);
+  const rules = denyRules(home, hubHome);
   const raw = readOrNull(file);
   let settings = {};
   if (raw !== null) {
@@ -76,49 +112,63 @@ function settingsStep({ home, dryRun }, out) {
       && (settings.permissions === undefined || (settings.permissions && typeof settings.permissions === "object" && !Array.isArray(settings.permissions)))
       && (deny === undefined || Array.isArray(deny));
     if (!shapeOk) {
-      out.push(`note: ${file} is not valid JSON (or permissions.deny is not a list), left as it is. Add these deny rules yourself: ${DENY_RULES.join(", ")}`);
+      out.push(`note: ${link} is not valid JSON (or permissions.deny is not a list), left as it is. Add these deny rules yourself: ${rules.join(", ")}`);
       return;
     }
   }
   settings.permissions ??= {};
   settings.permissions.deny ??= [];
-  const missing = DENY_RULES.filter((r) => !settings.permissions.deny.includes(r));
-  if (!missing.length) return;
-  if (dryRun) { out.push(`would add ${missing.length} deny rule(s) to ${file}`); return; }
+  const missing = rules.filter((r) => !settings.permissions.deny.includes(r));
+  const legacy = settings.permissions.deny.filter((r) => LEGACY_RULES.includes(r));
+  if (!missing.length && !legacy.length) return;
+  if (dryRun) { out.push(`would add ${missing.length} and remove ${legacy.length} deny rule(s) in ${link}`); return; }
+  const mode = raw !== null ? fs.statSync(file).mode & 0o777 : 0o600;
   const backup = `${file}.bak-before-hub`;
-  if (raw !== null && !fs.existsSync(backup)) fs.writeFileSync(backup, raw);
+  if (raw !== null && !fs.existsSync(backup)) fs.writeFileSync(backup, raw, { mode });
+  settings.permissions.deny = settings.permissions.deny.filter((r) => !LEGACY_RULES.includes(r));
   settings.permissions.deny.push(...missing);
-  writeTextAtomic(file, JSON.stringify(settings, null, 2) + "\n");
-  out.push(`added ${missing.length} deny rule(s) to ${file}`);
+  writeTextAtomic(file, JSON.stringify(settings, null, 2) + "\n", mode);
+  out.push(`added ${missing.length} and removed ${legacy.length} deny rule(s) in ${link}`);
 }
 
+// Markers count only as whole lines; the last start line that has an end line after it is the block.
 export function withBlock(text) {
-  const s = text.indexOf(BLOCK_START);
-  const e = s === -1 ? -1 : text.indexOf(BLOCK_END, s);
-  if (s !== -1 && e !== -1) return text.slice(0, s) + BLOCK + text.slice(e + BLOCK_END.length);
+  const marks = [];
+  let off = 0;
+  for (const line of text.split("\n")) {
+    const t = line.replace(/\r$/, "");
+    if (t === BLOCK_START || t === BLOCK_END) marks.push({ t, from: off, to: off + t.length });
+    off += line.length + 1;
+  }
+  for (let i = marks.length - 2; i >= 0; i--) {
+    if (marks[i].t === BLOCK_START && marks[i + 1].t === BLOCK_END) {
+      return text.slice(0, marks[i].from) + BLOCK + text.slice(marks[i + 1].to);
+    }
+  }
   if (text === "") return BLOCK + "\n";
   return text + (text.endsWith("\n") ? "\n" : "\n\n") + BLOCK + "\n";
 }
 
 function claudeMdStep({ home, dryRun }, out) {
-  const file = path.join(home, ".claude", "CLAUDE.md");
+  const link = path.join(home, ".claude", "CLAUDE.md");
+  const file = real(link);
   const raw = readOrNull(file) ?? "";
   const next = withBlock(raw);
   if (next === raw) return;
-  if (dryRun) { out.push(`would write the hub block in ${file}`); return; }
-  writeTextAtomic(file, next);
-  out.push(`wrote the hub block in ${file}`);
+  if (dryRun) { out.push(`would write the hub block in ${link}`); return; }
+  const st = lstat(file);
+  writeTextAtomic(file, next, st ? st.mode & 0o777 : undefined);
+  out.push(`wrote the hub block in ${link}`);
 }
 
 /** Installs the hub command, skill and guards. Every path is a parameter; returns one line per change. */
 export function setup({ home, binDir, hubHome, modDir, dryRun = false }) {
   const out = [];
   const o = { home, binDir, hubHome, modDir, dryRun };
-  linkStep(o, out);
-  skillStep(o, out);
-  dataStep(o, out);
-  settingsStep(o, out);
-  claudeMdStep(o, out);
+  const steps = { link: linkStep, skill: skillStep, "data folder": dataStep, settings: settingsStep, "CLAUDE.md": claudeMdStep };
+  for (const [name, step] of Object.entries(steps)) {
+    try { step(o, out); } catch (e) { out.push(`error: ${name}: ${e.message}`); }
+  }
   if (!dryRun && !(process.env.PATH ?? "").split(":").includes(binDir)) {
     out.push(`note: ${binDir} is not on your PATH, so the hub command will not be found`);
   }

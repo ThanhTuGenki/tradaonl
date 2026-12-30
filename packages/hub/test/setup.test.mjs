@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { setup, DENY_RULES } from "../mods/hub/lib/setup.mjs";
+import { setup, denyRules, withBlock } from "../mods/hub/lib/setup.mjs";
 import { tmp, rm, hub } from "./helpers.mjs";
 
 const MOD = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "mods", "hub");
@@ -74,8 +74,8 @@ test("deny rules are added once; other keys, their order and existing entries st
     assert.deepEqual(Object.keys(after), ["model", "permissions", "env"]);
     assert.deepEqual(after.permissions.allow, ["Bash(ls*)"]);
     assert.deepEqual(after.permissions.deny.slice(0, 2), ["Bash(rm -rf*)", "Bash(hub approve*)"]);
-    for (const r of DENY_RULES) assert.equal(after.permissions.deny.filter((x) => x === r).length, 1, r);
-    assert.equal(DENY_RULES.length, 6);
+    const rules = denyRules(e.home, e.hubHome);
+    for (const r of rules) assert.equal(after.permissions.deny.filter((x) => x === r).length, 1, r);
     assert.ok(fs.readFileSync(file, "utf8").endsWith("}\n"));
     assert.deepEqual(JSON.parse(fs.readFileSync(`${file}.bak-before-hub`, "utf8")), original);
   } finally { rm(e.root); }
@@ -86,7 +86,8 @@ test("settings.json is created when missing", { skip }, () => {
   try {
     setup(e.opts);
     const s = JSON.parse(fs.readFileSync(path.join(e.claude, "settings.json"), "utf8"));
-    assert.deepEqual(s.permissions.deny, DENY_RULES);
+    assert.deepEqual(s.permissions.deny, denyRules(e.home, e.hubHome));
+    assert.equal(fs.statSync(path.join(e.claude, "settings.json")).mode & 0o777, 0o600);
   } finally { rm(e.root); }
 });
 
@@ -169,5 +170,102 @@ test("hub setup --dry-run through the CLI uses the given directories", { skip },
     assert.match(r.out, /would/);
     assert.ok(!fs.existsSync(path.join(e.home, ".local")));
     assert.ok(!fs.existsSync(e.hubHome));
+  } finally { rm(e.root); }
+});
+
+test("deny rules use absolute Edit/Write patterns and cover the gated spellings", () => {
+  const under = denyRules("/h/me", "/h/me/hub");
+  assert.ok(under.includes("Edit(~/hub/projects/*/flows/*/flow.json)"));
+  assert.ok(under.includes("Write(~/hub/projects/*/project.md)"));
+  const other = denyRules("/h/me", "/data/x/hub");
+  assert.ok(other.includes("Edit(//data/x/hub/projects/*/flows/*/flow.json)"));
+  assert.ok(!other.some((r) => /^(Edit|Write)\((?!~\/|\/\/)/.test(r)));
+  for (const r of ["Bash(hub project set auto_merge*)", "Bash(hub project set require_checks*)", "Bash(*hub.mjs merge*)", "Bash(*/hub approve*)", "Bash(gh * pr merge*)", "Bash(*--from-board*)"]) {
+    assert.ok(under.includes(r), r);
+  }
+  assert.ok(!under.some((r) => /projects\)$|projects\/\*\*/.test(r)), "the whole projects folder is not denied");
+});
+
+test("old ineffective deny rules are removed on upgrade", { skip }, () => {
+  const e = env();
+  try {
+    const file = path.join(e.claude, "settings.json");
+    fs.writeFileSync(file, JSON.stringify({ permissions: { deny: ["Edit(**/hub/projects/**/flow.json)", "Write(**/hub/projects/**/flow.json)", "X"] } }));
+    fs.chmodSync(file, 0o640);
+    setup(e.opts);
+    const deny = JSON.parse(fs.readFileSync(file, "utf8")).permissions.deny;
+    assert.ok(!deny.some((r) => r.includes("**/hub")));
+    assert.ok(deny.includes("X"));
+    assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+    assert.equal(fs.statSync(`${file}.bak-before-hub`).mode & 0o777, 0o640);
+  } finally { rm(e.root); }
+});
+
+test("a prose mention of the marker is never taken for the block", { skip }, () => {
+  const e = env();
+  try {
+    const file = path.join(e.claude, "CLAUDE.md");
+    const mine = "Note: the <!-- hub --> marker is used below.\nmy own text\nand `<!-- /hub -->` too";
+    fs.writeFileSync(file, mine);
+    setup(e.opts);
+    setup(e.opts);
+    const text = fs.readFileSync(file, "utf8");
+    assert.ok(text.startsWith(mine + "\n\n"));
+    assert.equal(text.split("\n<!-- hub -->\n").length, 2);
+    assert.equal(withBlock(withBlock(mine)), withBlock(mine));
+  } finally { rm(e.root); }
+});
+
+test("a skill folder that is a symlink is not written through; linked files inside are replaced", { skip }, () => {
+  const e = env();
+  try {
+    const target = path.join(e.root, "elsewhere");
+    fs.mkdirSync(target);
+    const dest = path.join(e.claude, "skills", "hub");
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.symlinkSync(target, dest);
+    const lines = setup(e.opts);
+    assert.deepEqual(fs.readdirSync(target), []);
+    assert.ok(lines.some((l) => l.startsWith("note:") && l.includes(dest)));
+    fs.rmSync(dest);
+    fs.mkdirSync(dest);
+    const victim = path.join(e.root, "victim.md");
+    fs.writeFileSync(victim, "keep");
+    fs.symlinkSync(victim, path.join(dest, "SKILL.md"));
+    fs.symlinkSync(victim, path.join(dest, "stale.md"));
+    setup(e.opts);
+    assert.equal(fs.readFileSync(victim, "utf8"), "keep");
+    assert.ok(!fs.lstatSync(path.join(dest, "SKILL.md")).isSymbolicLink());
+    assert.ok(!fs.existsSync(path.join(dest, "stale.md")));
+  } finally { rm(e.root); }
+});
+
+test("settings.json and CLAUDE.md that are symlinks stay links", { skip }, () => {
+  const e = env();
+  try {
+    const dot = path.join(e.root, "dotfiles");
+    fs.mkdirSync(dot);
+    for (const f of ["settings.json", "CLAUDE.md"]) {
+      fs.writeFileSync(path.join(dot, f), f === "settings.json" ? "{}" : "mine\n");
+      fs.symlinkSync(path.join(dot, f), path.join(e.claude, f));
+    }
+    setup(e.opts);
+    for (const f of ["settings.json", "CLAUDE.md"]) assert.ok(fs.lstatSync(path.join(e.claude, f)).isSymbolicLink(), f);
+    assert.ok(JSON.parse(fs.readFileSync(path.join(dot, "settings.json"), "utf8")).permissions.deny.length > 5);
+    assert.ok(fs.readFileSync(path.join(dot, "CLAUDE.md"), "utf8").includes("<!-- hub -->"));
+  } finally { rm(e.root); }
+});
+
+test("one failing step does not stop the others, and the CLI exits 1", { skip }, () => {
+  const e = env();
+  try {
+    // A file where the hub data folder should be makes the data step fail.
+    fs.writeFileSync(e.hubHome, "a file");
+    const lines = setup(e.opts);
+    assert.ok(lines.some((l) => l.startsWith("error:")), lines.join("\n"));
+    assert.ok(fs.existsSync(path.join(e.claude, "CLAUDE.md")));
+    assert.ok(fs.existsSync(path.join(e.claude, "skills", "hub", "SKILL.md")));
+    const r = hub(["setup"], { cwd: e.root, home: e.hubHome, env: { HOME: e.home } });
+    assert.equal(r.code, 1);
   } finally { rm(e.root); }
 });
