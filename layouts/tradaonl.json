@@ -653,6 +653,21 @@
             "px": 0
           },
           "hidden": true
+        },
+        {
+          "id": "usage-watch",
+          "type": "block",
+          "content": {
+            "mod": "agent-usage",
+            "props": {
+              "role": "side",
+              "headless": true
+            }
+          },
+          "size": {
+            "px": 0
+          },
+          "hidden": true
         }
       ]
     }

@@ -8,6 +8,7 @@
 //   danger()     how bad a block is; byDanger() sorts blocks, the most in danger first
 //   verdict()    the dialog's two lines for one agent's weekly limit
 //   short()      the sidebar widget's few words
+//   polledLimits() a light poll's Claude and Codex readings, as the status row reads them
 
 import { activeTime, forecast, verdict as gauge, burn, BURN_KEEP_MS, formatBudget, formatRate, WEEK_MS, HOUR_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
 import { pollReadings } from "./subscriptions.js";
@@ -344,3 +345,11 @@ export function levelColor(level, t) {
 }
 
 export { HOUR_MS };
+
+// What a light poll publishes (`agent-usage.polled`) for the status row, which reads it beside the
+// dashboard's `agent-usage.limits`: Claude's reading and Codex's, in the shapes those limits have, the
+// time of the poll, and null for an agent turned off or not read.
+export function polledLimits(claude, codex, enabled, at) {
+  const on = (id) => enabled.includes(id);
+  return { at, claude: on("claude") ? claude ?? null : null, codex: on("codex") ? codex ?? null : null };
+}

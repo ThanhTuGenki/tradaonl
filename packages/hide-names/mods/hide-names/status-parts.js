@@ -8,7 +8,19 @@ export const quotaTone = (pct) => (pct >= 80 ? "blocked" : pct >= 50 ? "working"
 // A reading counts while it has a figure and its window has not reset since.
 const live = (x, now) => Number.isFinite(x?.pct) && !(x.resets > 0 && x.resets <= now);
 
-/** [{ label, pct, tone }] from shared `agent-usage.limits`: Claude 5h, Claude 7d, Codex. */
+/** The limits the status row reads: the dashboard's (`agent-usage.limits`) or the background poll's
+ * (`agent-usage.polled`), whichever was published later, agent by agent. An agent the newer one lacks
+ * keeps the other's reading. Each `at` is when its publisher read the figures. */
+export function freshLimits(dashboard, polled) {
+  const d = dashboard && typeof dashboard === "object" ? dashboard : null;
+  const p = polled && typeof polled === "object" ? polled : null;
+  if (!p) return d;
+  if (!d) return p;
+  const [newer, older] = (p.at ?? 0) >= (d.at ?? 0) ? [p, d] : [d, p];
+  return { ...d, claude: newer.claude ?? older.claude ?? null, codex: newer.codex ?? older.codex ?? null };
+}
+
+/** [{ label, pct, tone }] from the limits (freshLimits()): Claude 5h, Claude 7d, Codex. */
 export function quotaParts(limits, now = Date.now()) {
   if (!limits || typeof limits !== "object") return [];
   const out = [];

@@ -1,7 +1,7 @@
 // Run with node --test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { quotaParts, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats, usageEntry } from "./status-parts.js";
+import { quotaParts, freshLimits, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats, usageEntry } from "./status-parts.js";
 
 const NOW = Date.parse("2026-12-30T10:00:00Z");
 const H = 3_600_000;
@@ -104,4 +104,19 @@ test("usageEntry: the quota opens Agent Usage; before a reading a Usage entry do
   assert.equal(usageEntry(null, true, true), "entry");
   assert.equal(usageEntry(quota, false, true), null);
   assert.equal(usageEntry([], true, false), null);
+});
+
+test("freshLimits: the later of the dashboard's limits and the background poll's, agent by agent", () => {
+  const dash = { at: 100, claude: { pct: 10 }, codex: { week: { pct: 20 } }, quotas: [1] };
+  const poll = { at: 200, claude: { pct: 15 }, codex: null };
+  // The poll is newer: its Claude; Codex it did not read stays the dashboard's; the rest is the dashboard's.
+  assert.deepEqual(freshLimits(dash, poll), { at: 100, claude: { pct: 15 }, codex: { week: { pct: 20 } }, quotas: [1] });
+  // A dashboard collection after the poll wins.
+  assert.deepEqual(freshLimits({ ...dash, at: 300 }, poll).claude, { pct: 10 });
+  // Either alone is used as it is; neither gives null.
+  assert.equal(freshLimits(null, poll), poll);
+  assert.equal(freshLimits(dash, undefined), dash);
+  assert.equal(freshLimits(null, null), null);
+  // The poll alone feeds quotaParts.
+  assert.deepEqual(quotaParts(freshLimits(null, { at: 1, claude: { pct: 42, fiveHour: { pct: 7 } }, codex: null }), 0).map(q => q.label), ["Claude 5h", "7d"]);
 });

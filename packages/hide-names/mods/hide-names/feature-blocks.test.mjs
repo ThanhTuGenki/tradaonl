@@ -188,15 +188,33 @@ test("a live layout update that hides a shown watcher in the file is caught with
 test("the usage widget stays out of the sidebar: never shown, and hidden again if an older version showed it", async () => {
   const block = find("usage-side");
   assert.equal(block.hidden, true);
-  // Agent Usage installed and on: still not shown.
+  // Agent Usage installed and on: the widget is not shown, its headless poll is.
   const h = setup(async () => "{}");
   h.values[key] = { ...allOff, agent_usage: true, issues: false };
   await h.syncBlocks();
-  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.calls, [["layout.show", "usage-watch"]]);
   // A saved Show click from before: hidden.
   block.hidden = false;
   try {
     await h.syncBlocks();
-    assert.deepEqual(h.calls, [["layout.hide", "usage-side"]]);
+    assert.deepEqual(h.calls.slice(1).sort(), [["layout.hide", "usage-side"], ["layout.show", "usage-watch"]]);
   } finally { block.hidden = true; }
+});
+
+test("the status row's quota poll: a 0 px headless copy of the widget, shown while Agent Usage is installed and on", async () => {
+  const watch = find("usage-watch");
+  assert.deepEqual([watch.size, watch.content, watch.hidden], [{ px: 0 }, { mod: "agent-usage", props: { role: "side", headless: true } }, true]);
+  // Not installed: not shown.
+  const missing = setup(async () => null);
+  missing.values[key] = { ...allOff, agent_usage: true, issues: false };
+  assert.equal(await missing.syncBlocks(), true);
+  assert.deepEqual(missing.calls, []);
+  // Switched off: a shown poll is hidden.
+  watch.hidden = false;
+  try {
+    const off = setup(async () => "{}");
+    off.values[key] = { ...allOff, issues: false };
+    await off.syncBlocks();
+    assert.deepEqual(off.calls, [["layout.hide", "usage-watch"]]);
+  } finally { watch.hidden = true; }
 });

@@ -7,12 +7,14 @@ const KEY = "tradaonl.features";
 // [preference, block id, mod, shown]. `shown: false`: kept hidden whatever the preference, and hidden
 // again if an earlier version showed it (a saved Show click outlives the file's `hidden`). The usage
 // widget (`usage-side`) is one since Fantasy Glass: the quota is in the status row, the sidebar is one
-// tree. The block stays in the file, hidden, for other layouts' sake and older homes.
+// tree. The block stays in the file, hidden, for other layouts' sake and older homes. The status row's
+// quota keeps fresh through `usage-watch`, a 0 px copy of the widget that draws nothing and polls.
 const blocks = [
   ["database_explorer", "database", "database-explorer"],
   ["spotify_mini", "spotify-status", "spotify-mini"],
   ["machine_stats", "machine-stats", "machine-stats"],
   ["agent_usage", "usage-side", "agent-usage", false],
+  ["agent_usage", "usage-watch", "agent-usage"],
   ["issues", "issues", "issues"],
   ["commissions", "commissions-watch", "commissions"],
   ["hub", "hub-watch", "hub"],

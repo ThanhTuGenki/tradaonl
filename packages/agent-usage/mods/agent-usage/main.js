@@ -1,7 +1,8 @@
 // Usage: will the agents' limits last, and what is eating them; then where the usage went over
 // 24 hours, 7 days, 30 days or everything on record; then the year. Opened as a dialog
 // (`mod.open {name: "agent-usage"}`, the palette's "Usage", Cmd+Shift+U). The same mod is the sidebar
-// widget (props `{ role: "side" }`, glance.js) and its limits dialog in Simple mode (compact.js).
+// widget (props `{ role: "side" }`, glance.js), the status row's poll (`{ role: "side", headless: true }`)
+// and its limits dialog in Simple mode (compact.js).
 // Tokens are the unit; dollars
 // are a side figure (Codex's an estimate, marked "≈").
 //
@@ -423,6 +424,7 @@ export default class Usage extends View {
     if (role === "side") {
       sidebar = this.glance = new Glance();
       this.glance.init(cx, role, {
+        headless: p.headless === true,
         onStart: () => compact?.releasePoll(),
         hasDialog: () => sidebar === this.glance && compact?.currentMode(),
       });

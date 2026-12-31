@@ -9,7 +9,7 @@ import { h_flex } from "gpui-base";
 import { props, notify, layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking, appHome, readTextFile } from "herdr";
 import { importFeatures, followBlocks } from "./feature-blocks.js";
 import * as alias from "./alias.js";
-import { quotaParts, localStats, machinePart, devPorts, portsPart, commissionsPart, usageEntry } from "./status-parts.js";
+import { quotaParts, freshLimits, localStats, machinePart, devPorts, portsPart, commissionsPart, usageEntry } from "./status-parts.js";
 
 // Fantasy Glass: the quota, this computer's figures, the listening ports and the commissions done
 // today, drawn in the status row. A quota bar is 44 x 4, its color the tone's theme color.
@@ -170,7 +170,7 @@ export default class WorkspaceStatus extends View {
     const hidden = shared("names.hidden") === true;
     const machine = space?.machine ? (hidden ? alias.machine(space.machine) : space.machine) : "This computer";
     const branch = hidden ? alias.branch(space?.branch) : space?.branch;
-    const quota = quotaParts(shared("agent-usage.limits"));
+    const quota = quotaParts(freshLimits(shared("agent-usage.limits"), shared("agent-usage.polled")));
     // The quota moved here from the sidebar's widget (Fantasy Glass). Without a reading yet, a muted
     // "Usage" opens the dialog, whose collection publishes the readings drawn here.
     const usage = usageEntry(quota, this.usage, (shared("tradaonl.features") ?? {}).agent_usage !== false);

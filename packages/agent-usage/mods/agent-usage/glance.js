@@ -1,5 +1,7 @@
 // The glance of the limits: the sidebar widget (props `{ role: "side" }`). A click on it opens
-// the dialog.
+// the dialog. With `{ role: "side", headless: true }` (the tradaonl layout's 0 px `usage-watch`) it
+// draws nothing and is the status row's poll: after each poll it publishes Claude's and Codex's
+// readings (`agent-usage.polled`, polledLimits()), and it does not poll while the window is hidden.
 //
 // They never run a collection. Every TICK, while Herdr is the active app, they run the collector's
 // limits step (`collect.mjs --limits`): for Claude, the statusline's cache file, a few hundred
@@ -24,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, checking, shared, setShared, window as app } from "herdr";
-import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
+import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur, polledLimits } from "./limits.js";
 import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
@@ -44,6 +46,9 @@ const SIDE_ID = "usage-side", SIDE_H = 62, SIDE_H3 = 84, MAX_ROWS = 6;
 const AUTO_HEIGHT = "usage-side.autoHeight";
 const heightFor = rows => rows < 3 ? SIDE_H : SIDE_H3 + (Math.min(MAX_ROWS, rows) - 3) * 20;
 export const DASHBOARD_LIMITS = "agent-usage.limits";
+// The headless glance's readings. Kept apart from DASHBOARD_LIMITS, whose `at` is a collection's: a
+// newer one there would read as a collection to every glance, and drop an older dashboard collection.
+export const POLLED_LIMITS = "agent-usage.polled";
 const TICK = 60_000;
 const SLOW_POLL = 5 * 60_000;
 const LOGIN_WAIT = 10 * 60_000;
@@ -143,8 +148,9 @@ export function publishLimits(s) {
 }
 
 export default class Glance {
-  init(cx, role, { onStart, hasDialog } = {}) {
+  init(cx, role, { onStart, hasDialog, headless = false } = {}) {
     this.role = role;
+    this.headless = headless;
     this.onStart = onStart;
     this.hasDialog = hasDialog;
     this.reading = null;   // Claude's limits and the time of their reading
@@ -178,7 +184,7 @@ export default class Glance {
     this.timer = cx.timer.every(TICK, (cx) => {
       // The hidden widget can miss the redraw that switched it off.
       if (!usageOn()) return this.stop();
-      if (app()?.active === false || this.inFlight) return;
+      if (app()?.active === false || (this.headless && app()?.visible === false) || this.inFlight) return;
       cx.spawn(async (cx) => this.look(cx, false));
     });
     cx.spawn(async cx => this.look(cx, true));
@@ -334,6 +340,7 @@ export default class Glance {
         this.codex = codex;
         if (checkCodex) this.codexAt = now;
       }
+      if (this.headless) setShared(POLLED_LIMITS, polledLimits(this.reading, this.codex, enabled, Date.now()));
       if (this.updateShown(Date.now())) cx.notify();
       // Without a collector reply, publishSources made no shared write.
       // Wake both views after applying the local fallbacks, including changes
@@ -578,7 +585,7 @@ export default class Glance {
   }
 
   render(cx) {
-    if (!this.follow(cx)) return div().size_0();
+    if (!this.follow(cx) || this.headless) return div().size_0();
     const rows = this.shown ?? [];
     if (this.rowCount !== rows.length && !checking()) {
       this.rowCount = rows.length;
