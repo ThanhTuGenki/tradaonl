@@ -177,7 +177,7 @@ const CONFIG_FILES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.overr
   ".aider.conf.yml", ".aider.model.settings.yml", ".aider.model.metadata.json"];
 const CONFIG_PREFIXES = [".roorules"];
 const CONFIG_DIRS = [".claude", ".codex", ".cursor", ".gemini", ".opencode", ".agents", ".vibe", ".windsurf", ".amazonq", ".kiro", ".roo", ".junie", ".continue",
-  ".clinerules"];   // Cline's rules are a file or a folder
+  ".cline", ".clinerules"];   // Cline's rules are a file or a folder
 const CONFIG_UNDER = {
   ".github": { files: ["copilot-instructions.md"], dirs: ["instructions", "agents", "hooks", "skills", "copilot", "prompts"] },
   ".vscode": { files: ["mcp.json"], dirs: [] },

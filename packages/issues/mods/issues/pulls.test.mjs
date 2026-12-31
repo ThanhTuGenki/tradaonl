@@ -630,7 +630,7 @@ test("Start anyway reads the launched commit again: one that moved since the que
 test("agents whose configuration the list doesn't cover ask; links and submodules into the configuration ask", async () => {
   assert.deepEqual([...pulls.COVERED_AGENTS].sort(), ["amazonq", "claude", "cline", "codex", "cursor", "gemini", "junie", "kiro", "opencode", "q", "windsurf"]);
   for (const path of ["CLAUDE.md", "docs/AGENTS.override.md", "AmazonQ.md", "x/.claude/hooks/a.sh", ".claude", ".github", "a/.VSCODE", ".github/hooks/h.json", ".github/instructions",
-    ".github/skills/s/SKILL.md", ".github/copilot", ".github/prompts/p.md", ".vscode/mcp.json", "a/.CLINERULES", "../.kiro/steering/x.md", ".roomodes", ".roorules-code", ".continuerules",
+    ".github/skills/s/SKILL.md", ".github/copilot", ".github/prompts/p.md", ".vscode/mcp.json", "a/.CLINERULES", ".cline/skills/x/SKILL.md", ".cline", "../.kiro/steering/x.md", ".roomodes", ".roorules-code", ".continuerules",
     ".aider.model.settings.yml", ".aider.model.metadata.json", ".env", "evil/../.github"]) {
     assert.ok(pulls.isConfigPath(path), path);
   }

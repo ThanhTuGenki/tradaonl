@@ -76,7 +76,7 @@ Gitea servers are left alone: they answer much like Forgejo, but nobody has trie
 - The tab is named after the issue (`#12 Fix the clock`).
 - **A changed agent configuration asks first.** An agent loads the project configuration of the checkout it starts in. The panel knows one list for every agent:
   - files, in any folder: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `AmazonQ.md`, `.mcp.json`, `.env`, `opencode.json`, `opencode.jsonc`, `.cursorrules`, `.windsurfrules`, `.roomodes`, `.roorules…`, `.continuerules`, `.aider.conf.yml`, `.aider.model.settings.yml` and `.aider.model.metadata.json`;
-  - folders, in any folder: `.claude`, `.codex`, `.cursor`, `.gemini`, `.opencode`, `.agents`, `.vibe`, `.windsurf`, `.amazonq`, `.kiro`, `.roo`, `.junie`, `.continue` and `.clinerules`;
+  - folders, in any folder: `.claude`, `.codex`, `.cursor`, `.gemini`, `.opencode`, `.agents`, `.vibe`, `.windsurf`, `.amazonq`, `.kiro`, `.roo`, `.junie`, `.continue`, `.cline` and `.clinerules`;
   - Copilot's `.github/copilot-instructions.md` and `.github/instructions`, `agents`, `hooks`, `skills`, `copilot` and `prompts`, and `.vscode/mcp.json`.
 
   Names are matched as a disk that ignores case may read them, and more widely (`ＣＬＡＵＤＥ.md` counts as `CLAUDE.md`). Right before every start, for an issue or a pull request, in a tab or a worktree, the panel looks at what the agent starts on (the checkout for a tab, the worktree's branch for a worktree) and asks first when:
