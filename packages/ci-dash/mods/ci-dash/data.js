@@ -148,9 +148,10 @@ export function facts(run, now = Date.now()) {
     run.attempt > 1 && `attempt ${run.attempt}`, runTime(run, now)].filter(Boolean).join(" · ");
 }
 
-/** A folder name that Windows, macOS and Linux all take. */
+/** A folder name that Windows, macOS and Linux all take: no separator, no `..`, nothing absolute. */
 export function safeName(name) {
-  const cleaned = String(name || "").trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/^\.+/, "_").replace(/[. ]+$/, "");
+  const cleaned = String(name || "").trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/\.{2,}/g, "_")
+    .replace(/^\.+/, "_").replace(/[. ]+$/, "");
   return cleaned || "artifact";
 }
 
@@ -158,7 +159,12 @@ export function safeName(name) {
 export const ARTIFACTS = ".ci-dash/artifacts";
 export function artifactDir(root, runId, name) {
   const sep = /^[A-Za-z]:\\/.test(root) && !root.includes("/") ? "\\" : "/";
-  return [String(root).replace(/[\\/]+$/, ""), ...ARTIFACTS.split("/"), String(runId), safeName(name)].join(sep);
+  return [String(root).replace(/[\\/]+$/, ""), ...artifactParts(runId, name)].join(sep);
+}
+
+// The folders from the repository's root down to an artifact's, each a single name.
+export function artifactParts(runId, name) {
+  return [...ARTIFACTS.split("/"), String(Math.trunc(Number(runId)) || 0), safeName(name)];
 }
 
 // What a check of the timer does. Nothing at all with the feature off, or out of sight (the panel or

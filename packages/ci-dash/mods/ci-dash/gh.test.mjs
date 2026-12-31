@@ -50,8 +50,15 @@ test("the only writes are a dispatch, a rerun and a cancel", () => {
   assert.equal(posts, 3, "dispatchArgs, rerunRun and cancelRun");
   assert.doesNotMatch(source, /"(PUT|PATCH|DELETE)"/);
   assert.doesNotMatch(source, /"workflow", "(run|enable|disable)"|"run", "(rerun|cancel|delete)"/, "no write through other gh commands");
-  for (const name of ["main.js", "dispatch.js", "ui.js", "data.js"]) {
+  for (const name of ["main.js", "dispatch.js", "ui.js", "data.js", "artifacts.js"]) {
     const other = readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
     assert.doesNotMatch(other, /exec\("gh"|"--method"|dispatchArgs\(/, `${name} sends nothing to GitHub itself`);
   }
+});
+
+test("a download makes its folder safe first", () => {
+  const source = readFileSync(new URL("./main.js", import.meta.url), "utf8");
+  const at = source.indexOf("download(a, cx) {");
+  const body = source.slice(at, source.indexOf("\n  }\n", at));
+  assert.ok(body.indexOf("prepareDir(") > 0 && body.indexOf("prepareDir(") < body.indexOf("downloadArtifact("), "prepareDir() runs before gh run download");
 });

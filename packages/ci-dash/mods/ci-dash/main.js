@@ -15,7 +15,9 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, checking, notify } from "herdr";
 import { Gh, repoOf, errorHint } from "./gh.js";
-import { stateOf, groupOf, GROUPS, parseRuns, parseRun, parseJobs, parseArtifacts, totalOf, ago, duration, bytes, facts, runTime, artifactDir, plan, TICK_MS, LIVE_MS, ARTIFACTS } from "./data.js";
+import { stateOf, groupOf, GROUPS, parseRuns, parseRun, parseJobs, parseArtifacts, totalOf, ago, duration, bytes, facts, runTime, artifactDir, artifactParts, plan, TICK_MS, LIVE_MS, ARTIFACTS } from "./data.js";
+import { prepareDir } from "./artifacts.js";
+import { sh } from "./sh.js";
 import { Dispatch } from "./dispatch.js";
 import { row, bar, ask, stateIcon } from "./ui.js";
 import * as C from "./controls.js";
@@ -299,10 +301,12 @@ export default class CiDash extends View {
   download(a, cx) {
     const gh = this.gh, key = `${a.runId}:${a.id}`;
     if (!gh || !this.root || a.expired || this.dl.get(key)?.state === "busy") return;
-    const dir = artifactDir(this.root, a.runId, a.name), dl = this.dl;
+    const root = this.root, dir = artifactDir(root, a.runId, a.name), dl = this.dl;
     dl.set(key, { state: "busy", dir });
     cx.spawn(async (cx) => {
       try {
+        // A link the repository commits on the way would take the download outside it (artifacts.js).
+        await prepareDir(sh, root, artifactParts(a.runId, a.name), gh.on);
         await gh.downloadArtifact(a.runId, a.name, dir);
         dl.set(key, { state: "done", dir });
       } catch (e) {
