@@ -19,7 +19,7 @@ The surfaces:
 
 | Surface | What it is |
 |---|---|
-| Side panel | Files, Search, Issues, Git and Databases, in the sheet at the right |
+| Side panel | Files, Search, Issues, CI, Git and Databases, in the sheet at the right |
 | Pane | File Editor, Git Diff and the pane of Database Explorer, beside the terminals |
 | Large window | The dialogs of tradaonl Settings, Agent Usage and Quick Actions, apart from their questions. A **settings window** is tradaonl Settings, or the settings of Agent Usage in a dialog of their own |
 | Small dialog | Every other dialog: a name, a question, a form, the failed CI run. The player of Spotify Mini, a popup, takes only the form field from the small dialog, in colors of its own |
@@ -41,7 +41,7 @@ New text never has another size than these. A use that is named here has only th
 | 11.5 | Sidebar headings. In a small dialog: a field's label and the hint under a field. The dropdown button. Segmented controls in side panels and panes. The ribbon of a Commissions card, in the serif font |
 | 11.8 | Text in the status row |
 | 12 | Empty and loading text. Toolbar buttons. Primary, secondary and red buttons in side panels, panes and the sidebar, apart from "Commit" and "Push". Dropdown lists outside a large window. Filter fields. The commit message. The match rows of Search. Descriptions and captions in settings. The figures of the usage widget and of the machine stats, except in their small forms, such as the rail |
-| 12.5 | Panel headers. Dense rows. The base text of Git, Databases and Issues. Panel fields. Primary, secondary and red buttons in small dialogs and large windows, "Commit" and "Push" |
+| 12.5 | Panel headers. Dense rows. The base text of Git, Databases, Issues and CI. Panel fields. Primary, secondary and red buttons in small dialogs and large windows, "Commit" and "Push" |
 | 12.8 | Context menus. The dialog input. The search field of a picker and its rows with one line, apart from the rows of Quick Actions |
 | 13 | The base text everywhere else: the rows of Files, the file rows of Search, sidebar rows, the text of a question. Form fields. Section headings and dropdown lists in a large window. Segmented controls in small dialogs and large windows. The database grid |
 | 13.5 | In a settings window: a row's title and the entries of the left list. In the sidebar and the panels: the project name, in the serif font (see below) |
@@ -276,15 +276,15 @@ An icon keeps its color under the pointer, in a button too: Herdr 0.1.21 gives a
 
 When to use which:
 
-- **Red** is only for an action that cannot be undone. Today these are the only red buttons: delete permanently, drop a stash, delete an unmerged branch anyway, delete a quick action, execute a write in a database. An action that can be taken back has a primary button: discard all (it keeps a stash), move to the Trash, forget a connection.
+- **Red** is only for an action that cannot be undone. Today these are the only red buttons: delete permanently, drop a stash, delete an unmerged branch anyway, delete a quick action, execute a write in a database, run, rerun or cancel a GitHub Actions workflow (CI: a run can deploy, and can't be taken back). An action that can be taken back has a primary button: discard all (it keeps a stash), move to the Trash, forget a connection.
 - Every control that can be clicked has a pointer cursor, apart from a field, which has a text cursor. A disabled one has neither.
 
 ## Wording
 
 - **Letter case.** Menu items, buttons, dialog titles, headings in dialogs and the titles of entries in the command palette are in sentence case: "Copy relative path", "Stash all". Only the section headings of side panels and panes are in capitals.
 - **Names keep their capitals:**
-  - the features, as the README writes them: Agent Usage, Agents Sidebar, Back and Forward, Database Explorer, File Editor, File Explorer, Git Diff, Git Panel, Go To, Go to File, Hide Names, Issues, Machine Stats, tradaonl Settings, Project Search, Quick Actions, Spaces Sidebar, Spotify Mini
-  - the panels: Files, Search, Issues, Git, Databases
+  - the features, as the README writes them: Agent Usage, Agents Sidebar, Back and Forward, Database Explorer, File Editor, File Explorer, Git Diff, Git Panel, Go To, Go to File, Hide Names, Issues, CI Dash, Machine Stats, tradaonl Settings, Project Search, Quick Actions, Spaces Sidebar, Spotify Mini
+  - the panels: Files, Search, Issues, CI, Git, Databases
   - programs, services, places and formats: GitHub, Git, VS Code, Finder, Trash, Recycle Bin, Docker, DDEV, Claude Code, Codex, Copilot, Spotify, Herdr, Markdown, SQL, CSV, JSON, HTML, SVG, PDF, ID, URL
   - the names of keys: Enter, Esc, Cmd, Page Up
 - **A feature has one name**, the one in the README. Side panels have the short titles of the table above: the feature is "Git Panel" and its header reads "Git". One exception: its button on the tradaonl tab bar reads "Changes" (see the exceptions below).

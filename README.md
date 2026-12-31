@@ -16,6 +16,7 @@ and review an agent's plan as diagrams before it writes code.
 | `go-to` | Cmd+P: jump to the agent waiting longest, or any agent, space, tab |
 | `git-panel`, `git-diff` | Commit graph, stage hunks, AI commit messages, side-by-side diffs, branch review |
 | `issues` | GitHub (`gh`) or Forgejo issues; start an agent on one |
+| `ci-dash` | GitHub Actions runs (`gh`), start a workflow after a review, download artifacts |
 | `database-explorer` | SQLite, MySQL, MariaDB, PostgreSQL browser and SQL editor (helper built with Go) |
 | `agent-usage` | Quotas and cost of Claude, Codex, Copilot and others, with a forecast |
 | `spaces-sidebar`, `mark-agents-unread` | Spaces in folders with their Git and PR marks, agents grouped by state, mark unread |

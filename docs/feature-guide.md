@@ -35,6 +35,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [tradaonl Settings](tradaonl-settings.md) | Enable features and configure external apps, Quick Actions, Agent Usage and tab labels | `tradaonl-settings` |
 | [Quick Actions](quick-actions.md) | Run saved commands for the current project | `quick-actions` |
 | [Issues](issues.md) | The project's open issues on GitHub or Forgejo: what is ready, what waits, and one copied for an agent | `issues` |
+| [CI Dash](ci-dash.md) | The project's GitHub Actions runs, a workflow started after a review of its inputs, and artifacts downloaded into the project | `ci-dash` |
 | [Go To](go-to.md) | Preview waiting agents and jump to a specific pane | `go-to` |
 | [Go to File](go-to-file.md) | Any file of the project, by some of its name | `go-to-file` |
 | [File Explorer](file-actions.md) | The Files panel with icons, change marks, drag and drop and search shortcuts | `file-explorer` |
@@ -168,6 +169,12 @@ See what to start next without leaving the window. The panel groups the project'
 
 Search in any view, and unfold an issue to read it. **Start agent** opens an agent on it, in a new tab or a new worktree, and **Copy for agent** puts it on the clipboard for the prompt. Set its priority and labels, or edit its title and description, through `gh` or `tea`. [Everything about issues](issues.md)
 
+### CI Dash
+
+See what CI says about the agent's last push without leaving the window. The panel lists the project's GitHub Actions runs by what needs you, and opens one to its jobs and steps.
+
+Start a workflow that has `workflow_dispatch`: pick it, a branch and its inputs, and **Review…** shows everything it will send before the red **Run workflow** button. Rerun and cancel ask first too. Download a run's artifacts into the project's `.ci-dash/artifacts/`. It reads only while the panel is on screen. [Everything about CI Dash](ci-dash.md)
+
 ### Go To
 
 **See who needs you.** Press <kbd>Cmd</kbd>+<kbd>P</kbd> to preview the longest waiting agent’s question. Press Enter to open its pane, or type to find another agent, space, tab or terminal.
@@ -235,6 +242,7 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | Git Panel | `ctrl-cmd-g` from `global` to toggle Git with the tradaonl tab bar |
 | Commissions | `ctrl-cmd-c` from `global` to toggle the Commissions panel with the tradaonl tab bar |
 | Database Explorer | `ctrl-cmd-d` from `global` to toggle Databases with the tradaonl tab bar, and the section `mod:database-explorer > Input` |
+| CI Dash | `ctrl-cmd-a` from `global` to toggle CI with the tradaonl tab bar |
 | Project Search | the sections `mod:project-search` and `mod:project-search > Input`, and `cmd-shift-f`, `f4`, `shift-f4` from `global` |
 | Go To | the section `mod:go-to > Input` and `cmd-p` from `global`, replacing `mod.open:picker` |
 | Go to File | the section `mod:go-to-file > Input`, and `cmd-o` from `global` |
@@ -318,6 +326,7 @@ If you use both Agent Usage and tradaonl Settings, update both packages for the 
 - `go-to`, `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
 - `machine-stats` draws nothing itself in the layout: the status row (`hide-names`) shows the figures of the shown space's machine. The layout does without it, as with Spotify Mini: its **Machine Stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
 - The layout can load without `issues`. Its **Issues** switch shows and hides the panel's block.
+- The layout can load without `ci-dash`. Its **CI Dash** switch shows and hides the panel's block. It needs a signed-in [`gh`](https://cli.github.com) on the machine the project is on.
 - The Hide Names package provides the toggle. Agent Usage, tradaonl Settings and other participating mods [disguise names](hide-names.md) when it’s on.
 
 To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine Stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and the tradaonl status row shows the figures of the shown space's machine. As shown in `tradaonl.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block handles Cmd+Shift+F. Make it 0 px wide, in a row 0 px tall, so that moving between panes never stops at it. Clone a shipped layout before editing it.
