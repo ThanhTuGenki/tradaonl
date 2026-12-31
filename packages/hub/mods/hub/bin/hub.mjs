@@ -333,7 +333,18 @@ const HANDLERS = {
   },
   async wait(pos, flags) { need(pos, 2, 'wait <flow> "<text>"'); change(pos, flags, "wait", (cur) => F.wait(cur, pos[1])); },
   async block(pos, flags) { need(pos, 2, 'block <flow> "<text>"'); change(pos, flags, "block", (cur) => F.block(cur, pos[1])); },
-  async pause(pos, flags) { change(pos, flags, "pause <flow>", (cur) => F.pause(cur)); },
+  async cleaned(pos, flags) { need(pos, 1, 'cleaned <flow> [--kept "<what was left and why>"]'); change(pos, flags, "cleaned", (cur) => F.cleaned(cur, flags.kept ?? "")); },
+  async rename(pos, flags) { need(pos, 2, 'rename <flow> "<title>"'); change(pos, flags, "rename", (cur) => F.rename(cur, pos[1])); },
+  async finish(pos, flags) {
+    need(pos, 1, "finish <flow> [--from-board]");
+    needUser(flags);
+    const project = currentProject(flags);
+    const id = resolveFlow(project.name, pos[0]);
+    const f = loadFlow(project.name, id);
+    F.finish(f); // refuses before asking when the flow cannot be finished
+    await userGate(flags, `Finish ${f.id} (${f.title})? It leaves the board.`, "not finished: not confirmed", "finish a flow");
+    change(pos, flags, "finish", (cur) => F.finish(cur));
+  },
   async resume(pos, flags) { change(pos, flags, "resume <flow>", (cur) => F.resume(cur)); },
   async log(pos, flags) {
     need(pos, 2, 'log <flow> "<decision>" --undo "<how>"');
@@ -363,7 +374,7 @@ async function main() {
     if (!COMMANDS.includes(cmd)) fail(`unknown command "${cmd}"`);
     // The words of a gated command come right after it, so `*hub project set auto_merge*` and
     // `*hub merge*` match: a flag between them (`hub project --json set …`) would dodge the rules.
-    const words = cmd === "approve" ? 1 : cmd === "merge" ? 2 : cmd === "project" ? (argv[1] === "set" ? 2 : 1) : 0;
+    const words = cmd === "approve" || cmd === "finish" ? 1 : cmd === "merge" ? 2 : cmd === "project" ? (argv[1] === "set" ? 2 : 1) : 0;
     if (argv.slice(1, 1 + words).some((a) => a.startsWith("--"))) fail(`flags go after the arguments: hub ${cmd} ${cmd === "project" ? "<init|show|set <key>>" : cmd === "merge" ? "<flow> <n>" : "<flow>"} [--flags]`);
     pos.shift();
     const rest = pos;

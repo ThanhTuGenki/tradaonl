@@ -8,7 +8,8 @@ test("approve and merge name the project, pass --from-board and start with the c
   assert.deepEqual(commandFor({ type: "approve", gate: "plan" }, row).args, ["approve", "01-x", "--gate", "plan", "--project", "p", "--from-board", "--json"]);
   const merge = commandFor({ type: "approve-merge", part: 2, pr: 7, head: "abc1234def" }, row);
   assert.deepEqual(merge.args, ["merge", "01-x", "2", "--head", "abc1234def", "--project", "p", "--from-board", "--json"]);
-  assert.deepEqual(commandFor({ type: "pause" }, row).args, ["pause", "01-x", "--project", "p", "--json"]);
+  assert.deepEqual(commandFor({ type: "finish" }, row).args, ["finish", "01-x", "--project", "p", "--from-board", "--json"]);
+  assert.equal(commandFor({ type: "pause" }, row).kind, "error", "pause is gone");
   assert.deepEqual(commandFor({ type: "resume" }, row).args, ["resume", "01-x", "--project", "p", "--json"]);
 });
 
@@ -105,13 +106,15 @@ test("Continue on a flow at its PR passes the events no agent handled", async ()
   assert.equal(continueTask("01-x", null), "/hub continue 01-x");
 });
 
-test("after a board merge the next part starts only when the flow is active with a part to do", async () => {
+test("after a board merge the next part, or the clean-up, starts only while the flow is active", async () => {
   const { afterMerge } = await import("../mods/hub/board/panel.js");
   const next = { id: "01-x", status: "active", parts: [{ n: 1, state: "merged" }, { n: 2, state: "todo" }] };
   assert.equal(afterMerge(next, 7), "/hub continue 01-x --events merged:7");
   assert.equal(afterMerge({ ...next, status: "paused" }, 7), null);
   assert.equal(afterMerge({ ...next, parts: [{ n: 1, state: "merged" }, { n: 2, state: "pr" }] }, 7), null);
   assert.equal(afterMerge({ ...next, status: "done", parts: [{ n: 1, state: "merged" }] }, 7), null);
+  assert.equal(afterMerge({ ...next, phase: "clean", parts: [{ n: 1, state: "merged" }] }, 7), "/hub continue 01-x --events merged:7");
+  assert.equal(afterMerge({ ...next, phase: "clean", status: "blocked", parts: [{ n: 1, state: "merged" }] }, 7), null);
   assert.equal(afterMerge(undefined, 7), null);
 });
 
@@ -278,7 +281,7 @@ test("a flow is a glass card: head line, ribbon, title with its level, phase wit
   assert.equal(texts(phase)[0], "Code");
   assert.equal(call(phase.kids[1], "id")[0], "steps-demo/01-x");
   assert.deepEqual(texts(message), ["Build part 1"]);
-  assert.deepEqual(texts(buttons), ["Continue", "Pause", "Open plan"]);
+  assert.deepEqual(texts(buttons), ["Continue", "Open plan"]);
 });
 
 test("each ribbon on the board has its word and color", () => {

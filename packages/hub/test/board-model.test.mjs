@@ -159,7 +159,7 @@ test("a trusted event keeps the flow in running", () => {
 
 test("row actions follow status and phase", () => {
   const types = (f) => byKey(sections(status([proj({ flows: [f] })]), { flows: [] }), f.status === "needs-you" || f.status === "blocked" ? "needs" : "running")[0].actions.map((a) => a.type);
-  assert.deepEqual(types(flow()), ["continue", "pause", "open-plan"]);
+  assert.deepEqual(types(flow()), ["continue", "open-plan"]);
   assert.deepEqual(types(flow({ status: "paused" })), ["resume", "open-plan"]);
   assert.ok(types(flow({ status: "needs-you" })).includes("resume"));
   assert.ok(types(flow({ level: "large", phase: "spec", approvals: { spec: null, plan: null }, parts: [] })).includes("open-spec"));
@@ -247,10 +247,10 @@ test("every row has the same keys", () => {
   assert.equal(new Set(keys).size, 1);
 });
 
-test("an approval row has Approve and Pause but no Resume", () => {
+test("an approval row has Approve but neither Pause nor Resume", () => {
   const med = flow({ phase: "plan", status: "needs-you", approvals: { spec: null, plan: null }, parts: [], waiting_for: "Approve the plan: /d/plan.md" });
   const types = byKey(sections(status([proj({ flows: [med] })]), { flows: [] }), "needs")[0].actions.map((a) => a.type);
-  assert.ok(types.includes("approve") && types.includes("pause"));
+  assert.ok(types.includes("approve") && !types.includes("pause"));
   assert.ok(!types.includes("resume"));
 });
 
@@ -307,12 +307,12 @@ test("each kind of card has its ribbon: word and theme color", () => {
   assert.deepEqual(ribbonOfRow(sections(status([{ name: "p", error: "project.json: gone" }]), { flows: [] }), "needs"), ["Can't read", "ansi1"]);
 });
 
-test("every ribbon word is a theme color name, and the hub-only kinds are running, paused and unreadable", () => {
+test("every ribbon word is a theme color name, and the hub-only kinds are running, paused, unreadable and finish", () => {
   for (const [word, color] of Object.values(RIBBONS)) {
     assert.equal(typeof word, "string");
     assert.match(color, /^(ansi\d|muted|working|accent|done|blocked)$/);
   }
-  assert.deepEqual(Object.keys(RIBBONS).sort(), ["approve-merge", "approve-plan", "approve-spec", "needs", "paused", "running", "unreadable"]);
+  assert.deepEqual(Object.keys(RIBBONS).sort(), ["approve-merge", "approve-plan", "approve-spec", "finish", "needs", "paused", "running", "unreadable"]);
 });
 
 // Each mod ships its own code, so Hub keeps a copy of the Commissions ribbons it shares: they must not drift.
@@ -335,42 +335,54 @@ const typesOf = (f, check = { flows: [] }, p = {}) => {
 
 test("a flow whose PR waits to be merged has no Continue, whatever its checks say, and says what it waits for", () => {
   const waiting = prFlow({ next_action: "Wait for PR #7 to be merged" });
-  assert.deepEqual(typesOf(waiting), ["pause", "open-pr", "open-plan"]); // before the first pr-check
+  assert.deepEqual(typesOf(waiting), ["open-pr", "open-plan"]); // before the first pr-check
   assert.equal(byKey(sections(status([proj({ flows: [waiting] })]), { flows: [] }), "running")[0].message, "Wait for PR #7 to be merged");
-  for (const checks of ["pending", "failing", "none"]) assert.deepEqual(typesOf(waiting, { flows: [entry({ facts: facts({ checks }) })] }), ["pause", "open-pr", "open-plan"], checks);
-  assert.deepEqual(typesOf(waiting, { flows: [entry()] }), ["approve-merge", "pause", "open-pr", "open-plan"]);
-  assert.deepEqual(typesOf(waiting, { flows: [entry()] }, { auto_merge: false }), ["pause", "open-pr", "open-plan"]);
+  for (const checks of ["pending", "failing", "none"]) assert.deepEqual(typesOf(waiting, { flows: [entry({ facts: facts({ checks }) })] }), ["open-pr", "open-plan"], checks);
+  assert.deepEqual(typesOf(waiting, { flows: [entry()] }), ["approve-merge", "open-pr", "open-plan"]);
+  assert.deepEqual(typesOf(waiting, { flows: [entry()] }, { auto_merge: false }), ["open-pr", "open-plan"]);
 });
 
 test("a PR event no agent handled brings Continue back", () => {
-  assert.deepEqual(typesOf(prFlow({ unhandled: ["ci:abc"] })), ["continue", "pause", "open-pr", "open-plan"]);
-  assert.deepEqual(typesOf(prFlow({ unhandled: [] })), ["pause", "open-pr", "open-plan"]);
+  assert.deepEqual(typesOf(prFlow({ unhandled: ["ci:abc"] })), ["continue", "open-pr", "open-plan"]);
+  assert.deepEqual(typesOf(prFlow({ unhandled: [] })), ["open-pr", "open-plan"]);
 });
 
 test("a part in phase pr with no PR yet, and a flow at work on its next part, have Continue", () => {
   const unopened = prFlow({ parts: [{ n: 1, title: "A", branch: "b", pr: null, state: "pr", review_rounds: 0 }] });
-  assert.deepEqual(typesOf(unopened), ["continue", "pause", "open-plan"]);
+  assert.deepEqual(typesOf(unopened), ["continue", "open-plan"]);
   const next = flow({ current_part: 2, parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "merged" }, { n: 2, title: "B", branch: "c", pr: null, state: "doing" }] });
   assert.equal(typesOf(next)[0], "continue");
 });
 
-test("an approval has Approve, Pause and the one file it approves", () => {
+test("an approval has Approve and the one file it approves", () => {
   const ask = (gate, level) => flow({ phase: gate, level, status: "needs-you", parts: [], waiting_for: `Approve the ${gate}`, approvals: { spec: level === "large" && gate === "plan" ? "t" : null, plan: null } });
-  assert.deepEqual(typesOf(ask("plan", "medium")), ["approve", "pause", "open-plan"]);
-  assert.deepEqual(typesOf(ask("spec", "large")), ["approve", "pause", "open-spec"]);
-  assert.deepEqual(typesOf(ask("plan", "large")), ["approve", "pause", "open-plan"]);
+  assert.deepEqual(typesOf(ask("plan", "medium")), ["approve", "open-plan"]);
+  assert.deepEqual(typesOf(ask("spec", "large")), ["approve", "open-spec"]);
+  assert.deepEqual(typesOf(ask("plan", "large")), ["approve", "open-plan"]);
 });
 
 test("the buttons of every phase and status", () => {
   const doing = { build: "doing", review: "review" };
   for (const phase of ["build", "review"]) {
     const f = (st) => flow({ phase, status: st, waiting_for: st === "active" ? null : "Q", parts: [{ n: 1, title: "A", branch: "b", pr: null, state: doing[phase] }] });
-    assert.deepEqual(typesOf(f("active")), ["continue", "pause", "open-plan"], phase);
+    assert.deepEqual(typesOf(f("active")), ["continue", "open-plan"], phase);
     assert.deepEqual(typesOf(f("paused")), ["resume", "open-plan"], phase);
-    assert.deepEqual(typesOf(f("needs-you")), ["resume", "pause", "open-plan"], phase);
-    assert.deepEqual(typesOf(f("blocked")), ["resume", "pause", "open-plan"], phase);
+    assert.deepEqual(typesOf(f("needs-you")), ["resume", "open-plan"], phase);
+    assert.deepEqual(typesOf(f("blocked")), ["resume", "open-plan"], phase);
   }
-  assert.deepEqual(typesOf(flow({ phase: "plan", parts: [], approvals: {} })), ["continue", "pause", "open-plan"]);
-  assert.deepEqual(typesOf(flow({ phase: "spec", level: "large", parts: [], approvals: {} })), ["continue", "pause", "open-spec"]);
+  assert.deepEqual(typesOf(flow({ phase: "plan", parts: [], approvals: {} })), ["continue", "open-plan"]);
+  assert.deepEqual(typesOf(flow({ phase: "spec", level: "large", parts: [], approvals: {} })), ["continue", "open-spec"]);
   assert.deepEqual(typesOf(prFlow({ status: "paused" })), ["resume", "open-pr", "open-plan"]);
+  const merged = [{ n: 1, title: "A", branch: "b", pr: 7, state: "merged" }];
+  // The clean-up is the agent's (Continue while no agent runs); then Finish, the user's.
+  assert.deepEqual(typesOf(flow({ phase: "clean", parts: merged })), ["continue", "open-pr", "open-plan"]);
+  assert.deepEqual(typesOf(flow({ phase: "finish", status: "needs-you", waiting_for: "Ready to finish", parts: merged })), ["finish", "open-pr", "open-plan"]);
+  assert.deepEqual(steps(flow({ phase: "finish", parts: merged }), true), Array(6).fill("past"));
+});
+
+test("a flow ready to finish is in NEEDS YOU with its own ribbon, and Finish is primary", () => {
+  const f = flow({ phase: "finish", status: "needs-you", waiting_for: "Ready to finish", parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "merged" }] });
+  const row = byKey(sections(status([proj({ flows: [f] })]), { flows: [] }), "needs")[0];
+  assert.equal(row.message, "Ready to finish");
+  assert.deepEqual(ribbonFor(row, "needs"), ["Ready to finish", "ansi2"]);
 });

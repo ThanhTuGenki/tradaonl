@@ -145,10 +145,45 @@ test("with a github project, review leads to pr and merged", { skip }, () => {
   assert.equal(run(["pr", "01", "1", "42"], { env: { HUB_GH_FIXTURE: gh } }).code, 0);
   assert.equal(flowJson("01-thing").parts[0].pr, 42);
   assert.equal(run(["merged", "01", "1"]).code, 0);
-  assert.equal(flowJson("01-thing").status, "done");
+  assert.equal(flowJson("01-thing").phase, "clean");
+  assert.equal(flowJson("01-thing").status, "active");
 });
 
-test("wait, block, pause, resume and log", { skip }, () => {
+test("cleaned, then finish: only the user finishes, from the board or a terminal", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  run(["part", "add", "01", "P"]);
+  run(["approve", "01", "--from-board"]);
+  run(["part", "start", "01", "1"]);
+  run(["part", "review", "01", "1"]);
+  const report = path.join(base, "r.md");
+  fs.writeFileSync(report, "ok");
+  run(["review", "01", "1", "--status", "APPROVED", "--file", report]);
+  assert.equal(flowJson("01-thing").phase, "clean");
+  assert.match(run(["finish", "01", "--from-board"]).err, /only after its clean-up/);
+  assert.equal(run(["cleaned", "01", "--kept", "worktree hub-01-thing-1: changes not committed"]).code, 0);
+  assert.equal(flowJson("01-thing").phase, "finish");
+  assert.equal(flowJson("01-thing").waiting_for, "Ready to finish. Kept: worktree hub-01-thing-1: changes not committed");
+  const agent = run(["finish", "01"]);
+  assert.equal(agent.code, 1, "an agent (no terminal, no --from-board) cannot finish");
+  assert.match(agent.err, /only the user/);
+  assert.equal(flowJson("01-thing").phase, "finish");
+  assert.equal(run(["finish", "--from-board", "01"]).code, 1, "flags go after the flow");
+  assert.equal(run(["finish", "01", "--from-board"]).code, 0);
+  assert.equal(flowJson("01-thing").status, "done");
+  assert.match(fs.readFileSync(flowPath("01-thing", "log.md"), "utf8"), /finished/);
+});
+
+test("rename changes the title and keeps the id", { skip }, () => {
+  init();
+  run(["new", "auth rl", "--level", "medium"]);
+  assert.equal(run(["rename", "01", "Limit wrong-password tries on login"]).code, 0);
+  assert.equal(flowJson("01-auth-rl").title, "Limit wrong-password tries on login");
+  assert.equal(run(["rename", "01", "  "]).code, 1);
+  assert.equal(run(["pause", "01"]).code, 1, "pause is gone");
+});
+
+test("wait, block, resume and log", { skip }, () => {
   init();
   run(["new", "Thing", "--level", "medium"]);
   run(["wait", "01", "pick a colour"]);
@@ -156,8 +191,6 @@ test("wait, block, pause, resume and log", { skip }, () => {
   assert.equal(flowJson("01-thing").waiting_for, "pick a colour");
   run(["block", "01", "no network"]);
   assert.equal(flowJson("01-thing").status, "blocked");
-  run(["pause", "01"]);
-  assert.equal(flowJson("01-thing").status, "paused");
   run(["resume", "01"]);
   assert.equal(flowJson("01-thing").status, "active");
   assert.equal(run(["log", "01", "use sqlite", "--undo", "revert commit abc"]).code, 0);

@@ -51,9 +51,9 @@ When [Hub](hub.md) is installed, every flow under its NEEDS YOU becomes a card t
 
 | Card | Gold button | Also |
 |---|---|---|
-| **Approve plan** (Approve spec at a spec gate) | **Approve** | **Pause**, **Open in Hub** |
-| **Ready to merge** | **Approve & merge…** | **Pause**, **Open in Hub** |
-| **Needs you** | **Open in Hub** | **Pause** |
+| **Approve plan** (Approve spec at a spec gate) | **Approve** | **Open in Hub** |
+| **Ready to merge** | **Approve & merge…** | **Open in Hub** |
+| **Needs you** | **Open in Hub** | |
 
 Each button asks Hub to do what its own button on the board does. **Approve & merge…** merges nothing itself: it opens Hub's merge dialog, which names the pull request and its commit and waits for you to press Merge there. **Open in Hub** shows the Hub board. Hub refuses a request for a flow that changed after the card was drawn. A button you pressed goes still and the card says "Sent to Hub" until Hub takes the card away, or for two minutes at most if Hub does not act. Hub's cards show only while Hub is running.
 

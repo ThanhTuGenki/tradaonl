@@ -6,15 +6,15 @@ export const ACTION_LABELS = {
   "approve": "Approve",
   "approve-merge": "Approve & merge…",
   "continue": "Continue",
-  "pause": "Pause",
   "resume": "Resume",
+  "finish": "Finish",
   "open-pr": "Open PR",
   "open-spec": "Open spec",
   "open-plan": "Open plan",
 };
 
 // The two that act for the user on GitHub or on a gate: the primary buttons.
-export const PRIMARY = new Set(["approve", "approve-merge"]);
+export const PRIMARY = new Set(["approve", "approve-merge", "finish"]);
 
 export const shortHead = (head) => String(head ?? "").slice(0, 7);
 
@@ -42,9 +42,10 @@ export function commandFor(action, row) {
       return { kind: "hub", args: ["approve", row.flow, "--gate", action.gate, ...project, "--from-board", "--json"] };
     case "approve-merge":
       return { kind: "hub", args: ["merge", row.flow, String(action.part), "--head", action.head, ...project, "--from-board", "--json"] };
-    case "pause":
     case "resume":
-      return { kind: "hub", args: [action.type, row.flow, ...project, "--json"] };
+      return { kind: "hub", args: ["resume", row.flow, ...project, "--json"] };
+    case "finish":
+      return { kind: "hub", args: ["finish", row.flow, ...project, "--from-board", "--json"] };
     case "continue":
       return { kind: "launch", task: `/hub continue ${row.flow}` };
     case "open-pr":
@@ -150,9 +151,10 @@ export function needsEvents(flow) {
 export const continueTask = (flow, keys) => (keys?.length ? `/hub continue ${flow} --events ${keys.join(",")}` : `/hub continue ${flow}`);
 
 // After Approve & merge: the next part's agent, when the flow (as `hub merge` answered it) is still
-// active and a part is still to do (spec §4).
+// active and a part is still to do (spec §4), or the clean-up after the last part (clean.md).
 export function afterMerge(flow, pr) {
-  if (!flow || flow.status !== "active" || !(flow.parts ?? []).some((p) => p.state === "todo")) return null;
+  if (!flow || flow.status !== "active") return null;
+  if (flow.phase !== "clean" && !(flow.parts ?? []).some((p) => p.state === "todo")) return null;
   return `/hub continue ${flow.id} --events merged:${pr}`;
 }
 
@@ -180,7 +182,7 @@ export function confirmedMerge(pending, answer, now = Date.now()) {
 // asked of "open", which changes nothing), and for "approve" `gate` the card's gate ("spec" or
 // "plan": spec and plan approvals share a row key). Else null. Anything else it carries (a token) is
 // not read: "approve-merge" only opens the merge dialog, whose own Merge answers it.
-export const REQUESTS = new Set(["approve", "approve-merge", "pause", "open"]);
+export const REQUESTS = new Set(["approve", "approve-merge", "open"]);
 export function requestFor(req, cards, now = Date.now()) {
   if (!req || typeof req !== "object" || typeof req.id !== "string" || !REQUESTS.has(req.action)) return null;
   const at = Number(req.at);

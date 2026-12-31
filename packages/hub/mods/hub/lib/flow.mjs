@@ -9,7 +9,8 @@ export class HubRuleError extends Error {
   }
 }
 
-const PHASES = ["spec", "plan", "build", "review", "pr", "done"];
+const PHASES = ["spec", "plan", "build", "review", "pr", "clean", "finish", "done"];
+const TITLE_MAX = 120;
 const RESULTS = ["APPROVED", "APPROVED_WITH_NOTES", "REJECTED"];
 const MAX_REJECTIONS = 3;
 
@@ -35,8 +36,9 @@ function part(f, n) {
   return f.parts.find((p) => p.n === n) ?? fail(`no part ${n}`);
 }
 
-// After a part is finished: go to the lowest unfinished other part, or finish
-// the flow when every part is merged/done.
+// After a part is finished: go to the lowest unfinished other part, or, when every part is
+// merged/done, to the clean-up step (clean.md), after which the user presses Finish.
+const CLEAN_ACTION = "Clean up: remove the flow's worktrees and merged branches";
 const finished = (p) => p.state === "merged" || p.state === "done";
 const PART_PHASE = { todo: "build", doing: "build", review: "review", pr: "pr" };
 
@@ -58,7 +60,7 @@ function holdWithout(f, n) {
   return null;
 }
 
-// A pause, a block or a question stays when a part finishes, unless it was about that part.
+// A block or a question stays when a part finishes, unless it was about that part.
 function moveOn(f, n) {
   const next = f.parts.filter((p) => p.n !== n && !finished(p)).sort((a, b) => a.n - b.n)[0];
   if (next) {
@@ -73,10 +75,10 @@ function moveOn(f, n) {
     }
     f.next_action = `Continue with part ${next.n}: ${next.title}`;
   } else {
-    f.phase = "done";
-    f.status = "done";
+    f.phase = "clean";
+    f.status = "active";
     f.waiting_for = null;
-    f.next_action = "";
+    f.next_action = CLEAN_ACTION;
   }
 }
 
@@ -133,7 +135,8 @@ export function advance(flow, phase) {
       if (!f.approvals.plan) fail("plan is not approved");
       if (f.parts.length === 0) fail("the plan has no parts yet (add one with addPart)");
     }
-    if (phase === "done" && !f.parts.every(finished)) {
+    if (phase === "finish" || phase === "done") fail(`the flow reaches ${phase} through hub cleaned and hub finish`);
+    if (phase === "clean" && !f.parts.every(finished)) {
       fail("not every part is finished");
     }
     const from = f.phase;
@@ -251,7 +254,7 @@ export function wait(flow, text) {
 }
 
 // Asks for the user without dropping a hold already there: an active flow waits; a flow that
-// already needs the user, is blocked or paused keeps its status and adds `text` to what it waits for.
+// already needs the user or is blocked (or paused, from before pause was removed) keeps its status and adds `text` to what it waits for.
 export function holdFor(flow, text) {
   if (flow.status === "active") return wait(flow, text);
   return edit(flow, (f) => {
@@ -269,19 +272,51 @@ export function block(flow, text) {
   });
 }
 
-export function pause(flow) {
-  return edit(flow, (f) => {
-    if (f.status === "done") fail("the flow is done");
-    f.status = "paused";
-    return "paused";
-  });
-}
-
 export function resume(flow) {
   return edit(flow, (f) => {
     if (f.status === "done") fail("the flow is done");
     f.status = "active";
     f.waiting_for = null;
     return "resumed";
+  });
+}
+
+// The clean-up is done (clean.md): the flow waits for the user to press Finish. `kept` says what was
+// left on the machine and why (a worktree with changes not committed), or is empty.
+export function cleaned(flow, kept) {
+  return edit(flow, (f) => {
+    if (f.phase !== "clean") fail(`the flow is in ${f.phase}, not clean`);
+    const k = line(kept);
+    f.phase = "finish";
+    f.status = "needs-you";
+    f.kept = k || null;
+    f.waiting_for = k ? `Ready to finish. Kept: ${k}` : "Ready to finish";
+    f.next_action = "Press Finish on the board";
+    return k ? `cleaned up, kept: ${k}` : "cleaned up";
+  });
+}
+
+// The user's last step: the flow is done and leaves the board.
+export function finish(flow) {
+  return edit(flow, (f) => {
+    if (f.phase === "done") fail("the flow is already done");
+    if (f.phase !== "finish") fail(`the flow is in ${f.phase}: it can be finished only after its clean-up`);
+    f.phase = "done";
+    f.status = "done";
+    f.waiting_for = null;
+    f.next_action = "";
+    return "finished";
+  });
+}
+
+// A clearer title for the flow. Its id, folder and branches keep the old words.
+export function rename(flow, title) {
+  const t = line(title).replace(/\s+/g, " ");
+  if (!t) fail("the title is empty");
+  if (t.length > TITLE_MAX) fail(`the title is longer than ${TITLE_MAX} characters`);
+  return edit(flow, (f) => {
+    const from = f.title;
+    f.title = t;
+    return `renamed "${from}" -> "${t}"`;
   });
 }

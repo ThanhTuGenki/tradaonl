@@ -1,6 +1,6 @@
 # tradaonl Hub
 
-Part of [tradaonl](../README.md): maximise your agentic productivity and visibility. A board for the work you hand to agents, across every project: what waits for your approval, what is running, and the pull requests ready to merge, with the buttons to approve, merge, pause and continue. Pull request events (a failed check, requested changes, a trusted comment, a merge) start an agent for the flow by themselves. All state is kept by the `hub` command in `~/hub`; the `/hub` skill drives the agents.
+Part of [tradaonl](../README.md): maximise your agentic productivity and visibility. A board for the work you hand to agents, across every project: what waits for your approval, what is running, and the pull requests ready to merge, with the buttons to approve, merge, continue and finish. Pull request events (a failed check, requested changes, a trusted comment, a merge) start an agent for the flow by themselves. All state is kept by the `hub` command in `~/hub`; the `/hub` skill drives the agents.
 
 ## What you see
 
@@ -15,7 +15,7 @@ A side panel in the right sheet (stack `panel-body`, block id `hub`), drawn bare
   - the title (13px `foreground`, wraps) and its size in an outlined pill (10.5px `muted`, `border`);
   - the phase in 11px `muted`, and the step bar at the right: six 10×4px segments (four without GitHub), `muted` when done, `blocked` (needs you), `working` (running) or `muted` (paused) for the current one, `border` for the rest, with a tooltip naming each step's state;
   - the message (what it waits for, or why a file could not be read, then in `ansi1`), 12px;
-  - the buttons, 24px panel buttons that wrap: **Approve** and **Approve & merge…** primary (`solid`), the rest secondary: **Continue** (or **Go to agent**; **Starting…**, off, while its tab opens), **Pause**, **Resume**, **Open PR**, **Open spec**, **Open plan**;
+  - the buttons, 24px panel buttons that wrap: **Approve** and **Approve & merge…** primary (`solid`), the rest secondary: **Continue** (or **Go to agent**; **Starting…**, off, while its tab opens), **Resume**, **Finish** (primary, once the agent has cleaned up: closes its tab and marks the flow done), **Open PR**, **Open spec**, **Open plan**;
   - a failed button's error in 12px `ansi1`.
 - **A quick item:** one 26px line, its text and the project in 11px `muted`.
 - **Empty:** "No tracked work. Type /hub in an agent to start." (12px `dim`, `p(8)`); "Loading the board…" before the first answer; "No tracked work in <project>" when the filter hides everything.

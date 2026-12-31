@@ -31,6 +31,7 @@ Read the flow with `hub show <flow> --json`: `flow.phase`, `flow.status`, `flow.
 | no flow yet, or new work | triage.md |
 | small work (no flow) | small.md |
 | status `needs-you` waiting for a spec/plan approval | report it and stop; never resume and never run it yourself: the user approves on the board or runs `hub approve <flow>` in a terminal |
+| phase `finish` (cleaned up, waiting for Finish) | report it and stop; never run `hub finish`: the user presses Finish on the board |
 | status `needs-you` (other), `blocked` or `paused` | report `waiting_for`; act only on the user's answer, then `hub resume <flow>` |
 | phase `spec`, spec not approved | spec.md |
 | phase `spec`, spec approved | run `hub advance <flow> plan`, then plan.md |
@@ -39,13 +40,15 @@ Read the flow with `hub show <flow> --json`: `flow.phase`, `flow.status`, `flow.
 | phase `build` | build.md |
 | phase `review` | review.md |
 | phase `pr` | pr.md |
-| phase `done` | done.md |
+| phase `clean` | clean.md |
+| phase `done` | report that the flow is finished; change nothing |
 
 ## General rules
 
 - All state changes go through `hub` commands; never edit `flow.json` by hand.
-- You never run `hub approve`, `hub merge`, `gh pr merge`, or anything with `--from-board`: only the user approves (board button or typing `yes` in a terminal).
-- Files you write (spec.md, plan.md, parts/part_NN.md, reviews) go in the flow folder `dir` from `hub show <flow> --json`, never inside the repo.
+- You never run `hub approve`, `hub merge`, `hub finish`, `gh pr merge`, or anything with `--from-board`: only the user approves and finishes (board button or typing `yes` in a terminal).
+- Files you write go in the flow folder `dir` from `hub show <flow> --json`, never inside the repo. The board lists the `.md` files at the top of `dir` for the user, so only documents that explain the work go there (spec.md, plan.md, and a PRD, design or flow document when you write one, named like them); your own notes go in `parts/` and `reviews/`.
+- A flow's title says in plain words what changes for the user, not a code name. If it is unclear later, `hub rename <flow> "<title>"`.
 - Stop and `hub wait <flow> "<question>"` at each user gate, and before anything irreversible or outside the plan.
 - After three REJECTED reviews of a part the CLI sets needs-you: stop and report.
 - Every claim about code cites `file:line`.

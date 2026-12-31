@@ -32,6 +32,7 @@ Look at the request and the code it touches. Each signal that holds pushes the l
 4. Then:
    - small, now: read small.md.
    - small, later: run `hub item add "<text>" --from triage` and stop.
+   - The title is one short sentence in plain words: what changes, for whom (`Limit wrong-password tries on login`), not a code name (`auth-rl-throttle`).
    - medium: run `hub new "<title>" --level medium`, then read plan.md.
    - large: run `hub new "<title>" --level large`, then read spec.md.
 5. If the work has a Notion task, add `--notion <url>` to `hub new`.

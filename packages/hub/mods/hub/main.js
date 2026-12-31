@@ -85,7 +85,7 @@ const nodePath = () => {
 let ASKING = null;
 const YES = `${MOD}.mergeYes`;
 // Shared `hub.cards` (the NEEDS YOU rows as Commissions cards) and `hub.request` ({ id, action, at },
-// a Commissions button: approve, approve-merge, pause, open), taken by takeRequest().
+// a Commissions button: approve, approve-merge, open), taken by takeRequest().
 const CARDS = `${MOD}.cards`, REQUEST = `${MOD}.request`;
 // Shared `hub.agents`: { [row key]: { tab, terminal, at, queue } }, the tab the board opened for each
 // flow (agentOf() in board/panel.js) and the tasks waiting for its agent (handOver()). In shared state,
@@ -445,7 +445,16 @@ export default class Hub extends View {
     else if (c.kind === "url") this.openUrl(c.url, key, cx);
     else if (c.kind === "file") this.openFile(c.path, key, cx);
     else if (action.type === "approve-merge") this.confirmMerge(row, action, c.args, cx);
-    else this.runHub(key, action.type, c.args, cx, action.type === "approve" ? (json, cx) => this.afterApprove(row, json, cx) : undefined);
+    else this.runHub(key, action.type, c.args, cx, action.type === "approve" ? (json, cx) => this.afterApprove(row, json, cx)
+      : action.type === "finish" ? (_json, cx) => this.afterFinish(row, cx) : undefined);
+  }
+
+  // After Finish: the flow is done, so its agent's tab closes (the agent has nothing left to do).
+  afterFinish(row, cx) {
+    const key = rowKey(row), tab = this.record(key)?.tab;
+    if (tab && spaces().some((s) => !s.machine && (s.tabs ?? []).some((t) => t.id === tab))) run("tab.close", { id: tab, confirmed: true });
+    this.setRecord(key, null);
+    this.changed(cx);
   }
 
   // After Approve: the flow's agent goes on, once for each approval.
