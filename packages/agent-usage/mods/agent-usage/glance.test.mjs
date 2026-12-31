@@ -683,3 +683,56 @@ test("the headless copy (the status row's poll) publishes Claude's and Codex's r
   await w.mod.look(w.cx, true);
   assert.equal(plain["agent-usage.polled"], undefined);
 });
+
+test("a widget copy in a layout with the headless poll (a saved Show click) never polls: one poller", async () => {
+  const now = Date.now();
+  const watched = { id: "root", children: [{ id: "usage-side", hidden: true }, { id: "usage-watch", hidden: false }] };
+  let tree = watched;
+  const timers = [];
+  const make = (headless) => {
+    const state = { "agent-usage.codex": false };
+    const { mod, cx } = widget(state, { layout: () => tree, exec: async () => ({ code: 0, stdout: "{}" }) });
+    cx.timer.every = (ms, fn) => { const t = { ms, fn, cancelled: false, cancel() { t.cancelled = true; } }; timers.push(t); return t; };
+    mod.headless = headless;
+    return { mod, cx };
+  };
+  // The restored widget: no timer. The poll: its timer.
+  const side = make(false), watch = make(true);
+  side.mod.start(side.cx);
+  assert.equal(side.mod.timer, undefined);
+  watch.mod.start(watch.cx);
+  assert.ok(watch.mod.timer);
+  assert.equal(timers.length, 1);
+  // A widget that started before the layout brought the poll stops on its next tick.
+  tree = { id: "root", children: [{ id: "usage-side" }] };
+  const early = make(false);
+  early.mod.start(early.cx);
+  assert.equal(timers.length, 2);
+  tree = watched;
+  timers[1].fn(early.cx);
+  assert.equal(timers[1].cancelled, true);
+  assert.equal(early.mod.timer, null);
+  // Without the poll in the layout, the widget polls as before.
+  tree = { id: "root", children: [{ id: "usage-side" }] };
+  const alone = make(false);
+  alone.mod.start(alone.cx);
+  assert.ok(alone.mod.timer);
+  void now;
+});
+
+test("the headless copy writes agent-usage.polled only when the figures change or a dashboard collection got ahead", () => {
+  const state = {};
+  let writes = 0;
+  const { mod } = widget(state, { setShared: (key, value) => { if (key === "agent-usage.polled") writes++; state[key] = value; } });
+  mod.reading = { pct: 10, resets: 5, at: 1 };
+  mod.codex = null;
+  assert.equal(mod.publishPolled(["claude", "codex"]), true);
+  assert.equal(mod.publishPolled(["claude", "codex"]), false);
+  assert.equal(writes, 1);
+  mod.reading = { pct: 11, resets: 5, at: 2 };
+  assert.equal(mod.publishPolled(["claude", "codex"]), true);
+  // The dashboard collected after the last write: the same figures are written again, newer.
+  state["agent-usage.limits"] = { at: state["agent-usage.polled"].at + 1000 };
+  assert.equal(mod.publishPolled(["claude", "codex"]), true);
+  assert.equal(writes, 3);
+});

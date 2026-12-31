@@ -20,6 +20,12 @@ export function freshLimits(dashboard, polled) {
   return { ...d, claude: newer.claude ?? older.claude ?? null, codex: newer.codex ?? older.codex ?? null };
 }
 
+/** The status row's quota: quotaParts() of freshLimits(), or none while Agent Usage is switched off
+ * (`on` false), whatever readings are kept. */
+export function usageQuota(dashboard, polled, on, now = Date.now()) {
+  return on ? quotaParts(freshLimits(dashboard, polled), now) : [];
+}
+
 /** [{ label, pct, tone }] from the limits (freshLimits()): Claude 5h, Claude 7d, Codex. */
 export function quotaParts(limits, now = Date.now()) {
   if (!limits || typeof limits !== "object") return [];

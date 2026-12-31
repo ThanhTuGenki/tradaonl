@@ -6,10 +6,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, notify, layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking, appHome, readTextFile } from "herdr";
+import { props, notify, layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking, appHome, readTextFile, layout } from "herdr";
 import { importFeatures, followBlocks } from "./feature-blocks.js";
 import * as alias from "./alias.js";
-import { quotaParts, freshLimits, localStats, machinePart, devPorts, portsPart, commissionsPart, usageEntry } from "./status-parts.js";
+import { usageQuota, localStats, machinePart, devPorts, portsPart, commissionsPart, usageEntry } from "./status-parts.js";
 
 // Fantasy Glass: the quota, this computer's figures, the listening ports and the commissions done
 // today, drawn in the status row. A quota bar is 44 x 4, its color the tone's theme color.
@@ -79,13 +79,11 @@ export default class WorkspaceStatus extends View {
     });
     this.ports = null;
     this.pollPorts(cx);
-    // Agent Usage installed: the quota (or "Usage" before any reading) opens its dialog. Read once.
+    // Agent Usage installed: the quota (or "Usage" before any reading) opens its dialog. Read again
+    // whenever the layout, the feature switches or the poll's block change (checkUsage()), so an
+    // installation after start shows the entry.
     this.usage = false;
-    cx.spawn(async (cx) => {
-      await cx.sleep(0);
-      const manifest = await readTextFile(appHome() + "/mods/agent-usage/mod.json").catch(() => null);
-      if (manifest != null) { this.usage = true; cx.notify(); }
-    });
+    this.usageSig = null;
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -156,6 +154,24 @@ export default class WorkspaceStatus extends View {
     }
   }
 
+  // Reads Agent Usage's manifest when the layout, the feature switches or the poll's block (shown once
+  // the package is installed) changed since the last read. From render(): the read waits a sleep.
+  checkUsage(cx) {
+    const watch = (function find(node) {
+      if (node?.id === "usage-watch") return node;
+      for (const c of node?.children ?? []) { const m = find(c); if (m) return m; }
+      return null;
+    })(layout());
+    const sig = JSON.stringify([shared("layout") ?? null, shared("tradaonl.features") ?? null, watch ? Boolean(watch.hidden) : null]);
+    if (sig === this.usageSig || checking()) return;
+    this.usageSig = sig;
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      const installed = (await readTextFile(appHome() + "/mods/agent-usage/mod.json").catch(() => null)) != null;
+      if (installed !== this.usage) { this.usage = installed; cx.notify(); }
+    });
+  }
+
   render(cx) {
     this.noteSpotifySwitch();
     if (this.manageFeatures) followBlocks(this, cx);
@@ -170,10 +186,12 @@ export default class WorkspaceStatus extends View {
     const hidden = shared("names.hidden") === true;
     const machine = space?.machine ? (hidden ? alias.machine(space.machine) : space.machine) : "This computer";
     const branch = hidden ? alias.branch(space?.branch) : space?.branch;
-    const quota = quotaParts(freshLimits(shared("agent-usage.limits"), shared("agent-usage.polled")));
-    // The quota moved here from the sidebar's widget (Fantasy Glass). Without a reading yet, a muted
-    // "Usage" opens the dialog, whose collection publishes the readings drawn here.
-    const usage = usageEntry(quota, this.usage, (shared("tradaonl.features") ?? {}).agent_usage !== false);
+    this.checkUsage(cx);
+    // The quota moved here from the sidebar's widget (Fantasy Glass), none while Agent Usage is off.
+    // Without a reading yet, a muted "Usage" opens the dialog.
+    const usageOn = (shared("tradaonl.features") ?? {}).agent_usage !== false;
+    const quota = usageQuota(shared("agent-usage.limits"), shared("agent-usage.polled"), usageOn);
+    const usage = usageEntry(quota, this.usage, usageOn);
     const openUsage = (_e, cx) => { cx.stop_propagation(); run("mod.open", { name: "agent-usage" }); };
     const right = [
       machinePart(localStats(shared("machine-stats"), space?.machine || "")),

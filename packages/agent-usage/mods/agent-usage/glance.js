@@ -69,6 +69,12 @@ function find(node, id) {
   for (const child of node?.children ?? []) { const f = find(child, id); if (f) return f; }
   return null;
 }
+// A layout with the headless poll (`usage-watch`) polls there only: a widget copy there (a `usage-side`
+// that a saved Show click brought back, hidden again by the status row but alive) never starts a timer,
+// or there would be two pollers.
+const WATCH_ID = "usage-watch";
+export const deferred = (headless) => !headless && Boolean(find(layout(), WATCH_ID));
+
 // The sidebar's rail goes by its width, as in spaces-sidebar.
 const sidebarWidth = () => find(layout(), "sidebar")?.size?.px ?? Infinity;
 // The least width of a rail in which "Log in" stands beside its icon.
@@ -179,11 +185,11 @@ export default class Glance {
   }
 
   start(cx) {
-    if (this.timer || !usageOn()) return;
+    if (this.timer || !usageOn() || deferred(this.headless)) return;
     this.onStart?.();
     this.timer = cx.timer.every(TICK, (cx) => {
-      // The hidden widget can miss the redraw that switched it off.
-      if (!usageOn()) return this.stop();
+      // The hidden widget can miss the redraw that switched it off, or the layout that brought the poll.
+      if (!usageOn() || deferred(this.headless)) return this.stop();
       if (app()?.active === false || (this.headless && app()?.visible === false) || this.inFlight) return;
       cx.spawn(async (cx) => this.look(cx, false));
     });
@@ -340,7 +346,7 @@ export default class Glance {
         this.codex = codex;
         if (checkCodex) this.codexAt = now;
       }
-      if (this.headless) setShared(POLLED_LIMITS, polledLimits(this.reading, this.codex, enabled, Date.now()));
+      if (this.headless) this.publishPolled(enabled);
       if (this.updateShown(Date.now())) cx.notify();
       // Without a collector reply, publishSources made no shared write.
       // Wake both views after applying the local fallbacks, including changes
@@ -355,6 +361,17 @@ export default class Glance {
         cx.notify();
       }
     }
+  }
+
+  // A write redraws the whole window: only when the figures changed, or a dashboard collection got
+  // ahead of the last write (the status row would take that one's older figures).
+  publishPolled(enabled) {
+    const next = polledLimits(this.reading, this.codex, enabled, Date.now());
+    const before = shared(POLLED_LIMITS);
+    const same = before && JSON.stringify([before.claude, before.codex]) === JSON.stringify([next.claude, next.codex]);
+    if (same && (shared(DASHBOARD_LIMITS)?.at ?? 0) <= (before.at ?? 0)) return false;
+    setShared(POLLED_LIMITS, next);
+    return true;
   }
 
   rows(now, prefs, makeRows = widgetRows, enabled = this.enabled) {
@@ -536,7 +553,7 @@ export default class Glance {
 
   follow(cx) {
     const on = usageOn();
-    const restarting = !checking() && on && !this.timer;
+    const restarting = !checking() && on && !this.timer && !deferred(this.headless);
     if (restarting || (!on && this.timer)) cx.spawn(async cx => {
       await cx.sleep(0);
       if (usageOn()) this.start(cx);

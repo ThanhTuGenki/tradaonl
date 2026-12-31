@@ -1,7 +1,7 @@
 // Run with node --test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { quotaParts, freshLimits, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats, usageEntry } from "./status-parts.js";
+import { quotaParts, freshLimits, usageQuota, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats, usageEntry } from "./status-parts.js";
 
 const NOW = Date.parse("2026-12-30T10:00:00Z");
 const H = 3_600_000;
@@ -119,4 +119,10 @@ test("freshLimits: the later of the dashboard's limits and the background poll's
   assert.equal(freshLimits(null, null), null);
   // The poll alone feeds quotaParts.
   assert.deepEqual(quotaParts(freshLimits(null, { at: 1, claude: { pct: 42, fiveHour: { pct: 7 } }, codex: null }), 0).map(q => q.label), ["Claude 5h", "7d"]);
+});
+
+test("usageQuota: the quota of the later limits, and none while Agent Usage is switched off", () => {
+  const polled = { at: 2, claude: { pct: 42 }, codex: null };
+  assert.deepEqual(usageQuota(null, polled, true, 0).map(q => q.label), ["7d"]);
+  assert.deepEqual(usageQuota({ at: 1, claude: { pct: 10 } }, polled, false, 0), []);
 });

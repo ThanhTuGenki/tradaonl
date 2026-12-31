@@ -46,7 +46,7 @@ import { HOUR_MS, localMidnight, nextLocalMidnight, chartForecast, WEEK_MS } fro
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
 import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
-import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
+import Glance, { publishLimits, DASHBOARD_LIMITS, deferred } from "./glance.js";
 import * as alias from "./alias.js";
 import { collectorPath, runLocal } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
@@ -422,9 +422,13 @@ export default class Usage extends View {
       return;
     }
     if (role === "side") {
-      sidebar = this.glance = new Glance();
+      const headless = p.headless === true;
+      this.glance = new Glance();
+      // A widget copy in a layout with the headless poll never polls (glance.js deferred()): it leaves
+      // `sidebar` to the poll, which the Simple-mode dialog borrows.
+      if (!deferred(headless)) sidebar = this.glance;
       this.glance.init(cx, role, {
-        headless: p.headless === true,
+        headless,
         onStart: () => compact?.releasePoll(),
         hasDialog: () => sidebar === this.glance && compact?.currentMode(),
       });
