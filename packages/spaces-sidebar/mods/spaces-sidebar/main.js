@@ -32,7 +32,7 @@ import * as stacks from "./stacks.js";
 import * as pulls from "./pulls.js";
 import Menu, { naming, openMenu } from "./menu.js";
 import Appearance, { removeImport } from "./appearance.js";
-import { EMOJI, folderMark, spaceTile, letterMark } from "./marks.js";
+import { EMOJI, folderMark, spaceTile, letterMark, diamondMark } from "./marks.js";
 import Naming from "./naming.js";
 import * as names from "./names.js";
 import { PALETTE, DEFAULT_COLOR, lettersOn, markFill } from "./colors.js";
@@ -1107,9 +1107,14 @@ export default class Spaces extends View {
         }
         // The spaces in the order drawn, for the agents' order (agentSpaces()).
         this.blockOrder?.set(n.r.w.id, [...quiet, ...kept].map((k) => k.w.id));
-        for (const k of quiet) this.quietBlocks?.set(k.w.id, quiet.map((q) => q.w.id));
+        const block = { quiet: quiet.map((q) => q.w.id), rest: kept.map((k) => k.w.id) };
+        for (const k of quiet) this.quietBlocks?.set(k.w.id, block);
       }
-      const quietRows = quiet.length ? this.agentsUnder.rowsOf(t, quiet.map((k) => k.w.id), n.r.w.id, pl).map((el, j) => ({ el, w: n.r.w, key: `${n.r.w.id}-q${j}` })) : [];
+      // The row-less spaces' agents: the live ones under the project row, their idle line at the end of
+      // the project, after its child rows (the mockup).
+      const parts = quiet.length ? this.agentsUnder.rowsOf(t, quiet.map((k) => k.w.id), n.r.w.id, pl) : { live: [], idle: [] };
+      const quietRows = parts.live.map((el, j) => ({ el, w: n.r.w, key: `${n.r.w.id}-q${j}` }));
+      const tail = parts.idle.map((el, j) => ({ el, w: n.r.w, key: `${n.r.w.id}-qi${j}` }));
       const rows = project
         ? [{ ...n.r, tree: null, head: true }, ...branch(kept)]
         : [{ ...n.r, tree: null }, ...branch(kids)];
@@ -1118,7 +1123,7 @@ export default class Spaces extends View {
         // Its agents (agents.js): lined up with the name, after the mark (or a child's branch icon). A
         // project row has none of its own, only those of the spaces it draws no row for (quietRows).
         const below = r.head ? quietRows : this.showAgents && !collapsed ? this.agentsUnder.rows(t, r.w.id, 8 + INDENT * depth + (r.tree ? WORKTREE_INSET : 0) + MARK_SIZE + MARK_GAP) : [];
-        const ends = last && !below.length;
+        const ends = last && !below.length && !tail.length;
         const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, depth, first: j === 0, last: ends, closes: ends ? closes : [] };
         if (r.head) {
           const all = [n.r, ...kids];
@@ -1131,7 +1136,7 @@ export default class Spaces extends View {
           const drawnStacks = new Set(kept.flatMap((k) => (this.stackMap?.[k.w.id] ?? []).map((s) => s.id)));
           out.push({ el: this.projectRow(n, all, t, at, folded, shown, bare, drawnStacks), reveal: (folded || Boolean(shown)) && all.some((k) => k.w.active) });
           quietRows.forEach(({ el, w, key }, k) => {
-            const end = last && k === quietRows.length - 1;
+            const end = last && !tail.length && k === quietRows.length - 1;
             out.push({ el: this.underRow(el, w, { ...at, first: false, last: end, closes: end ? closes : [] }, t, key), reveal: false });
           });
           return;
@@ -1140,9 +1145,14 @@ export default class Spaces extends View {
         // On the rail, the space's agents as portraits under its mark (agents.js).
         if (collapsed && this.showAgents) this.agentsUnder.rail(t, r.w.id).forEach((el) => out.push({ el, reveal: false }));
         below.forEach((el, k) => {
-          const end = last && k === below.length - 1;
+          const end = last && !tail.length && k === below.length - 1;
           out.push({ el: this.underRow(el, r.w, { ...at, first: false, last: end, closes: end ? closes : [] }, t, `${r.w.id}-${k}`), reveal: false });
         });
+      });
+      const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, depth, first: false };
+      tail.forEach(({ el, w, key }, k) => {
+        const end = k === tail.length - 1;
+        out.push({ el: this.underRow(el, w, { ...at, last: end, closes: end ? closes : [] }, t, key), reveal: false });
       });
     };
     // Every space a folder holds, its subfolders' too: what a folded folder speaks for.
@@ -1592,6 +1602,9 @@ export default class Spaces extends View {
     const own = this.stackMap[w.id] ?? [];
     const sessions = this.activity.get(w.id)?.count ?? 0;
     const canFold = this.showAgents && this.agentsUnder.count(w.id) > 0;
+    // The count on the mark only while the row's agents are not drawn under it (folded, or the mode
+    // off): open, each agent shows its own status (the mockup).
+    const badged = sessions > 0 && !(this.showAgents && this.agentsUnder.shows(w.id));
     const foldSlot = canFold || (this.showAgents && own.length > 0);
     // Leave the fold and container buttons reachable when the branch and name compete for room.
     const compact = foldSlot && this.width - inset < 230;
@@ -1636,11 +1649,11 @@ export default class Spaces extends View {
           .items_center()
           .when(Boolean(tree), el => el.pl(WORKTREE_INSET).child(markSlot()
             .child(icon ? spaceTile(icon, fill) : svg(`mods/workspace-chrome/${g ? "branch" : "folder"}.svg`).size(13).flex_none().text_color(t.dim))
-            .when(sessions > 0, mark => mark.child(this.sessionBadge(sessions, urgent, on, t)))))
+            .when(badged, mark => mark.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && (letters || Boolean(icon)), el => el.child(markSlot()
             .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))
-            .when(sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
-          .when(!tree && !letters && !icon, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
+            .when(badged, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
+          .when(!tree && !letters && !icon, el => el.child(this.dotMark(emoji, fill, badged ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
           // A project's name (not a worktree's branch) in the serif at 13.5, in its space's color.
           .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate()
             .when(Boolean(tree), (el) => el.text_color(on ? t.foreground : t.muted))
@@ -1689,6 +1702,8 @@ export default class Spaces extends View {
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const sessions = all.reduce((sum, k) => sum + (this.activity.get(k.w.id)?.count ?? 0), 0);
     const urgent = all.map((k) => this.statusOf(k.w)).reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a), null);
+    // The summed count only while folded: open, its agents and child rows show their own (the mockup).
+    const badged = folded && sessions > 0;
     // Hide names: a repo's made-up name, or outside Git the made-up name its spaces have elsewhere.
     const label = g ? names.repo(n.title) : names.space(n.title);
     const on = (folded && all.some((k) => k.w.active)) || Boolean(shown);
@@ -1731,8 +1746,8 @@ export default class Spaces extends View {
         .items_center()
         .when(letters || Boolean(icon), (el) => el.child(markSlot()
           .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))
-          .when(sessions > 0, (el) => el.child(this.sessionBadge(sessions, urgent, on, t)))))
-        .when(!letters && !icon, (el) => el.child(this.dotMark(null, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
+          .when(badged, (el) => el.child(this.sessionBadge(sessions, urgent, on, t)))))
+        .when(!letters && !icon, (el) => el.child(this.dotMark(null, fill, badged ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
         .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_family(serif()).text_size(13.5).text_color(fill).child(label))
         .child(g ? this.gitTail(g, false, n.title, t, `project-${w.id}`, false, { pr: w.machine ? null : this.pulls.get(g.repo), quiet: true }) : div().flex_1())
         .when(own.some((s) => !s.dev), (el) => el.child(this.stackButton(target.w, own.filter((s) => !s.dev), t, "stack")))
@@ -1813,11 +1828,11 @@ export default class Spaces extends View {
       .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none());
   }
 
-  // Space marks "color": a 12 px dot (sheet-side draws 9; the owner wanted it bigger) in the shared slot, or the leading emoji in its place.
-  // `badge`: the agent count, set beside the dot's top right (see sessionBadge).
+  // Space marks "color": the mockup's 14 px diamond (diamondMark()) in the shared slot, or the leading
+  // emoji in its place. `badge`: the agent count, set beside the mark's top right (see sessionBadge).
   dotMark(emoji, fill, badge) {
     return markSlot()
-      .child(emoji ? div().text_size(13).child(emoji) : div().size(12).rounded(4).bg(fill))
+      .child(emoji ? div().text_size(13).child(emoji) : diamondMark(fill))
       .when(Boolean(badge), (el) => el.child(badge));
   }
 
@@ -1915,7 +1930,7 @@ export default class Spaces extends View {
       .child(icon ? spaceTile(icon, fill)
         : letters ? div().size(18).flex_none().child(letterMark(label, fill))
         : emoji ? div().text_size(14).child(emoji)
-        : div().size(14).rounded(5).bg(fill).opacity(w.active ? 1 : 0.75))
+        : div().flex_none().opacity(w.active ? 1 : 0.75).child(diamondMark(fill)))
       // A space speaks up only when something in it needs you or is done.
       .child(state === "blocked" || state === "done" ? railStatus(t, state)
         : div().absolute().right(2).text_size(10).text_color(tone(t, state)).child("·")));

@@ -10,7 +10,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 
 // A sidebar over `live` spaces, with Git's answers by space id (null: not a repo), all known. `agents`:
 // the agents under each space by space id, which turns the agents-under-spaces mode on.
-function sidebar(live, git = {}, root = live.map((w) => w.id), agents = null) {
+function sidebar(live, git = {}, root = live.map((w) => w.id), agents = null, idle = false) {
   const state = { "space.folders": { root, projects: {} } };
   const model = functionsFrom(source("./model.js"), { Date, shared: (k) => state[k], setShared: (k, v) => { state[k] = v; } },
     ["load", "save", "subfolders", "parentOf", "within", "has", "admit", "moveSpace", "file", "folder", "folders", "folderOf", "removeFolder", "prune", "machineOf"]);
@@ -33,7 +33,7 @@ function sidebar(live, git = {}, root = live.map((w) => w.id), agents = null) {
   if (agents) {
     panel.showAgents = true;
     const rows = (_t, id) => (agents[id] ?? []).map((a) => `    agent ${a} of ${id}`);
-    panel.agentsUnder = { rows, rowsOf: (t, ids) => ids.flatMap((id) => rows(t, id)), shows: (id) => (agents[id] ?? []).length > 0, rail: () => [] };
+    panel.agentsUnder = { rows, rowsOf: (t, ids) => ({ live: ids.flatMap((id) => rows(t, id)), idle: idle && ids.some((id) => agents[id]?.length) ? [`    ☾ idle of ${ids.join(" ")}`] : [] }), shows: (id) => (agents[id] ?? []).length > 0, rail: () => [] };
     panel.underRow = (el) => el;
   }
   const drawn = (collapsed = false) => plain(panel.section(panel.arrange(), {}, collapsed).map((x) => x.el));
@@ -209,5 +209,21 @@ test("section() tells the project row which stacks a kept row draws, and records
   };
   assert.deepEqual(drawn(), ["project app", "    agent codex of s2", "    agent opus of s3", "  child lead plain", "    agent claude of lead"]);
   assert.deepEqual(plain(seen), [["s2", true, ["web-kept"]]]);
-  assert.deepEqual(plain([...panel.quietBlocks]), [["s2", ["s2", "s3"]], ["s3", ["s2", "s3"]]]);
+  const block = { quiet: ["s2", "s3"], rest: ["lead"] };
+  assert.deepEqual(plain([...panel.quietBlocks]), [["s2", block], ["s3", block]]);
+});
+
+test("the row-less spaces' idle line comes after the project's live agents and its kept rows, as the mockup", () => {
+  const live = [
+    { id: "lead", name: "Review", named: true, folder: "/work/app" },
+    { id: "s2", name: "app", folder: "/work/app" },
+    { id: "s3", name: "app", folder: "/work/app" },
+    { id: "other", name: "notes", folder: "/work/notes" },
+  ];
+  const g = { lead: checkout("/work/app", "main"), s2: checkout("/work/app", "main"), s3: checkout("/work/app", "main") };
+  const { drawn } = sidebar(live, g, undefined, { lead: ["claude"], s2: ["codex"], s3: ["opus"], other: ["gpt"] }, true);
+  assert.deepEqual(drawn(), [
+    "project app: lead s2 s3", "    agent codex of s2", "    agent opus of s3", "  child lead plain", "    agent claude of lead", "    ☾ idle of s2 s3",
+    "space other", "    agent gpt of other",
+  ]);
 });
