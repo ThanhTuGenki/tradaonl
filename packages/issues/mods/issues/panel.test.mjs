@@ -1420,6 +1420,26 @@ test("S starts an agent on the row's issue, in its unfolded card", async () => {
   assert.equal(panel.choosing?.number, 3, "once a press");
 });
 
+test("the launch guard's question: only Start anyway goes on, not S, the menu's Start or Enter", async () => {
+  const { panel, cx, press, draw } = await keyboard();
+  panel.startWith = claude; panel.handle.focus();
+  app.configDiff["def0001 c0ffee0"] = ["CLAUDE.md"];
+  const started = () => app.commands.filter(c => c[0] === "tab.new").length;
+  press("home"); press("down");
+  press("s"); await settle();
+  assert.deepEqual([started(), panel.configAsk?.number], [0, 3]);
+  app.texts = []; await draw();
+  assert.ok(app.texts.includes("Start anyway")); app.texts = null;
+  press("s"); await settle();
+  panel.act({ source: JSON.stringify([null, "me/a"]), number: 3, op: "start" }, cx); await settle();
+  assert.deepEqual([started(), panel.configAsk?.number], [0, 3], "they ask again, they don't confirm");
+  press("enter"); await settle();
+  assert.deepEqual([started(), panel.configAsk], [0, null], "Enter folds the card, and the question goes");
+  press("s"); await settle();
+  panel.configAnyway(panel.issues.find(i => i.number === 3), cx); await settle();
+  assert.equal(started(), 1);
+});
+
 test("no folder, and a folder in no repository, are said as an empty list is, not as an error", async () => {
   const p = await open(), { panel, cx } = p, exec = app.exec;
   const says = async () => { app.texts = []; await p.draw(); const t = app.texts; app.texts = null; return t; };

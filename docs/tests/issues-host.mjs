@@ -104,38 +104,35 @@ export async function open({ kept = {}, ...state } = {}) {
     commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, built: null, presses: null, actions: null, command: null, keymap: [], bound: [],
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
     asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux",
-    pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null, head: { oid: "c0ffee0", branch: "main" }, headFails: false,
-    local: [], commitPulls: {}, commitFails: false, asks: [], worktrees: "", originHead: "origin/main", onDefault: true, upstreams: {}, refOids: {} }, state);
+    pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null,
+    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
     // What a machine's system says it is: `app.uname`, or no such program when that is null.
     if (cmd === "uname") { if (app.uname === null) throw new Error("uname: no such program"); return { code: 0, stdout: `${app.uname}\n`, stderr: "" }; }
     if (cmd === "tea") throw new Error("tea: no such program");
-    // The launch guard (main.js, guardLaunch()). Which commit and branch a checkout is on: `app.head`, or a failed
-    // read with `app.headFails`. Its commits on no fetched branch: `app.local`, lines of `<commit> <parents>`. The pull requests GitHub lists for a
-    // commit: `app.commitPulls[oid]`, a commit GitHub doesn't know when that is null, and `app.commitFails` fails them all.
-    // `app.worktrees`: `git worktree list --porcelain`. Forgejo: origin's default branch and `app.onDefault`.
+    // The launch guard (main.js, configCheck()). `app.commitsOf`: what a ref is (a branch is `oid-<name>`
+    // unless it says otherwise; anything else isn't there). `app.configDiff["<a> <b>"]`: the agent
+    // configuration paths that differ between two commits (`app.diffs` lists the pairs asked), and
+    // `app.ownEdits` those changed and not committed. `app.gitBroken` names a git command that fails.
     const fail = stderr => ({ code: 128, stdout: "", stderr });
-    if (args[0] === "rev-parse" && args[1] === "HEAD" && args.includes("--abbrev-ref")) return app.headFails ? fail("fatal: not a git repository")
-      : { code: 0, stdout: `${app.head.oid}\n${app.head.branch}\n`, stderr: "" };
-    if (args[0] === "rev-parse" && args[2] === "origin/HEAD") return app.originHead ? { code: 0, stdout: `${app.originHead}\n`, stderr: "" } : fail("fatal: ambiguous argument 'origin/HEAD'");
+    if (cmd === "git" && app.gitBroken === args[0]) return fail(`fatal: ${args[0]} broke`);
+    if (args[0] === "rev-parse" && args[1] === "--verify") {
+      const ref = args[3].replace(/\^\{commit\}$/, ""), oid = app.commitsOf[ref] ?? (ref.startsWith("refs/heads/") ? `oid-${ref.slice(11)}` : null);
+      return oid ? { code: 0, stdout: `${oid}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "" };
+    }
+    if (args[0] === "diff" && args.includes("--name-only")) {
+      const at = args.indexOf("--"), revs = args.slice(4, at);
+      if (revs.length === 1) return { code: 0, stdout: app.ownEdits.map(p => `${p}\n`).join(""), stderr: "" };
+      app.diffs.push(revs.join(" "));
+      return { code: 0, stdout: (app.configDiff[revs.join(" ")] ?? []).map(p => `${p}\n`).join(""), stderr: "" };
+    }
     if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2].endsWith("@{upstream}")) {
       const up = app.upstreams[args[2].replace("@{upstream}", "")];
       return up ? { code: 0, stdout: `${up}\n`, stderr: "" } : fail("fatal: no upstream configured");
     }
     if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) return { code: 0, stdout: `${args.slice(1).map(ref => app.refOids[ref] ?? ref).join("\n")}\n`, stderr: "" };
-    if (args[0] === "merge-base") return { code: app.onDefault ? 0 : 1, stdout: "", stderr: "" };
-    if (args[0] === "rev-list") return { code: 0, stdout: app.local.map(line => `${line}\n`).join(""), stderr: "" };
-    if (args[0] === "worktree") return { code: 0, stdout: app.worktrees, stderr: "" };
     if (args[0] === "for-each-ref" && args.includes("refs/heads/")) return { code: 0, stdout: app.branches.map(b => `${b}\n`).join(""), stderr: "" };
-    if (cmd === "gh" && args.includes("user")) return { code: 0, stdout: `${app.viewer}\n`, stderr: "" };
-    const pullsOf = args.find(a => /\/commits\/[0-9a-f]+\/pulls/.test(a));
-    if (pullsOf) {
-      app.asks.push(pullsOf);
-      if (app.commitFails) return fail("gh: Bad credentials (HTTP 401)");
-      const oid = pullsOf.match(/commits\/([0-9a-f]+)\//)[1], list = oid in app.commitPulls ? app.commitPulls[oid] : [];
-      return list === null ? fail(`gh: No commit found for SHA: ${oid} (HTTP 422)`) : { code: 0, stdout: JSON.stringify(list), stderr: "" };
-    }
     // A pull request's branch made ready for a worktree: `app.branches` are the local ones, and `app.gitFails`
     // names a command of git that fails.
     if (args[0] === "show-ref") return { code: app.branches.includes(args.at(-1).replace("refs/heads/", "")) ? 0 : 1, stdout: "", stderr: "" };
@@ -144,9 +141,10 @@ export async function open({ kept = {}, ...state } = {}) {
     if (args.some(a => a.startsWith("query=") && a.includes("pullRequests("))) {
       const name = ["owner=", "name="].map(k => args.find(a => a.startsWith(k))?.slice(k.length)).join("/");
       return { code: 0, stderr: "", stdout: JSON.stringify({ data: { viewer: { login: app.viewer }, search: { nodes: app.reviewing.map(number => ({ number })) },
-        repository: { nameWithOwner: name, pullRequests: { totalCount: app.pullsTotal ?? app.pulls.length, nodes: app.pulls } } } }) };
+        repository: { nameWithOwner: name, defaultBranchRef: app.defaultBranch ? { name: app.defaultBranch } : null, pullRequests: { totalCount: app.pullsTotal ?? app.pulls.length, nodes: app.pulls } } } }) };
     }
-    if (args[0] === "remote") return { code: 0, stdout: `origin\thttps://${app.host}/${app.repos[cwd] ?? `me${cwd}`}.git (fetch)\n`, stderr: "" };
+    // The remotes: `app.remoteList`, else `origin` at the repository.
+    if (args[0] === "remote") return { code: 0, stdout: app.remoteList ?? `origin\thttps://${app.host}/${app.repos[cwd] ?? `me${cwd}`}.git (fetch)\n`, stderr: "" };
     // The repository's labels, which an unfolded card reads, are one JSON object a line.
     const out = args[0] === "rev-parse" ? app.roots[cwd] ?? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `https://${app.host}/${app.repos[cwd] ?? `me${cwd}`}`
       : args.some(a => /^repos\/[^/]+\/[^/]+\/labels\?/.test(a)) ? app.labels.map(name => JSON.stringify({ name, color: "000000" })).join("\n")

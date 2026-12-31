@@ -2,7 +2,7 @@
 // Which service a repository is on, and what is read from and written to a Forgejo server through `tea`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { app, data, forge, menu, open, settle, stored } from "../../../../docs/tests/issues-host.mjs";
+import { app, data, forge, menu, open, pulls, settle, stored } from "../../../../docs/tests/issues-host.mjs";
 
 const { fetchIssues, isDenied, forAgent, setPriority, addPriority, createLabel, editIssue } = data;
 const { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoName, keepLogin } = forge;
@@ -503,18 +503,19 @@ test("the panel shows and changes the issues of a Forgejo repository, and names 
   assert.ok(menu.rows(app.commands.at(-1)[1].props.menu).some(r => r.label === "Open on Forgejo"));
 });
 
-test("Forgejo can't say which pull requests hold a commit: an agent starts only from a commit already on origin's default branch", async () => {
-  const { panel: it, cx } = await panel({ issues: [issue(7)] });
+test("on Forgejo the launch guard compares the agent configuration with the default branch of the repository's remote", async () => {
+  const { panel: it, cx } = await panel({ issues: [issue(7)], remotes: { home: "https://git.example.com/me/a.git" } });
   it.startWith = { agent: "claude", name: "Claude Code", place: "tab" };
   const start = async () => { it.launch(it.issues[0], cx); await settle(); return app.commands.splice(0).filter(c => c[0] === "tab.new").length; };
-  assert.equal(await start(), 1, "on origin/main or under it");
-  assert.deepEqual(app.asks, [], "GitHub is not asked");
-  app.onDefault = false;
+  // A feature branch with the default branch's configuration starts (review N2), on the remote that is the repository, whatever its name.
+  app.commitsOf = { HEAD: "f00d001", "refs/remotes/home/HEAD": "def0001" };
+  assert.equal(await start(), 1);
+  assert.deepEqual(app.diffs.splice(0), ["def0001 f00d001"]);
+  app.configDiff["def0001 f00d001"] = ["AGENTS.md"];
   assert.equal(await start(), 0);
-  assert.match(it.failed.get(7), /^Forgejo can't say which pull requests hold this checkout's commit, so the panel starts agents only from a commit already on origin\/main, and this one isn't\. /);
-  app.originHead = null;
-  assert.equal(await start(), 0);
-  assert.match(it.failed.get(7), /^Couldn't read origin's default branch \(`git remote set-head origin --auto` sets it\) \(fatal: /);
+  assert.deepEqual(it.configAsk.found.paths, ["AGENTS.md"]);
+  // A server in a folder, written with %2F: the remote is still found.
+  assert.equal(pulls.remoteFor("forgejo:git.example.com%2Fgit/me/a", "o\thttps://git.example.com/git/me/a.git (fetch)\n"), "o");
 });
 
 test("an exclusive label shows without the one it replaced, also before the next read", async () => {

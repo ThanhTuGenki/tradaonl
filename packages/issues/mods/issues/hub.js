@@ -71,7 +71,7 @@ export async function readIssues(repo, root, on, go) {
 // Only the names of failed checks are wanted, but GraphQL can't filter: the first 100 checks come.
 const PULLS = `query($owner:String!,$name:String!,$asked:String!){viewer{login}
 search(query:$asked,type:ISSUE,first:100){nodes{... on PullRequest{number}}}
-repository(owner:$owner,name:$name){nameWithOwner
+repository(owner:$owner,name:$name){nameWithOwner defaultBranchRef{name}
 pullRequests(first:100,states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount
 nodes{number title url body createdAt updatedAt
 author{login} authorAssociation isDraft
@@ -84,9 +84,10 @@ statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{nam
 closingIssuesReferences(first:20){nodes{number url repository{nameWithOwner}}}
 }}}}`;
 
-// { nodes, total, own, viewer, asked }: the pull requests as GitHub answers them, how many are open in
-// all, the repository's name as GitHub has it now, the login that read them, and the numbers of those
-// whose review is asked of that login or of a team it is in. One query: it reads, and writes nothing.
+// { nodes, total, own, viewer, asked, defaultBranch }: the pull requests as GitHub answers them, how many are
+// open in all, the repository's name as GitHub has it now, the login that read them, the numbers of those
+// whose review is asked of that login or of a team it is in, and the repository's default branch (for the
+// launch guard when the remote's HEAD is not known). One query: it reads, and writes nothing.
 export async function readPulls(repo, root, on) {
   const { owner, name, host } = parts(repo);
   // `-f`, never `-F` (see readIssues).
@@ -97,7 +98,7 @@ export async function readPulls(repo, root, on) {
   const data = JSON.parse(r.stdout)?.data, found = data?.repository;
   if (!found?.pullRequests) throw new Error("GitHub returned no pull requests");
   return { nodes: found.pullRequests.nodes.filter(Boolean), total: found.pullRequests.totalCount, own: found.nameWithOwner,
-    viewer: data.viewer?.login ?? null, asked: (data.search?.nodes ?? []).map(n => n?.number).filter(Number.isInteger) };
+    viewer: data.viewer?.login ?? null, asked: (data.search?.nodes ?? []).map(n => n?.number).filter(Number.isInteger), defaultBranch: found.defaultBranchRef?.name ?? null };
 }
 
 // A repository as repoOf() writes it, for `gh api`: its host, and what its REST addresses start with.
@@ -105,26 +106,6 @@ export async function readPulls(repo, root, on) {
 function parts(repo) {
   const [name, owner, host = HOST] = repo.split("/").reverse();
   return { owner, name, host, base: `repos/${owner}/${name}` };
-}
-
-// The pull requests GitHub lists as containing a commit (`GET …/commits/{sha}/pulls`, open, closed and
-// merged), as [{ number, state, merged_at, author_association, user }], or null when GitHub doesn't know the
-// commit (a commit made here and not pushed). Read before every agent the panel starts (main.js,
-// guardLaunch()). A GET: the page size is in the address, since a `-f` field would make it a POST.
-export async function commitPulls(repo, root, on, oid) {
-  if (!/^[0-9a-f]{7,64}$/.test(oid)) throw new Error(`Not a commit: ${oid}`);
-  try {
-    const out = await api(repo, [`${parts(repo).base}/commits/${oid}/pulls?per_page=100`, "--jq", "[.[] | {number, state, merged_at, author_association, user: .user.login}]"], root, on);
-    return JSON.parse(out.trim() || "[]");
-  } catch (e) {
-    if (/No commit found|HTTP 422/.test(e.message)) return null;
-    throw e;
-  }
-}
-
-// The login `gh` reads with on that host.
-export async function viewerLogin(repo, root, on) {
-  return (await api(repo, ["user", "--jq", ".login"], root, on)).trim();
 }
 
 // `gh api` on the host of `repo`.

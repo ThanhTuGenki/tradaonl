@@ -12,7 +12,7 @@ export async function fetchPulls(repo, root, on) {
   const read = await readPulls(repo, root, on);
   if (!read) return null;
   const asked = new Set(read.asked);
-  return { pulls: read.nodes.map(n => normalizePull(n, read.own, read.viewer, asked)), total: read.total, viewer: read.viewer };
+  return { pulls: read.nodes.map(n => normalizePull(n, read.own, read.viewer, asked)), total: read.total, viewer: read.viewer, defaultBranch: read.defaultBranch ?? null };
 }
 
 // Check runs and status contexts that say a check failed.
@@ -169,38 +169,12 @@ export function forPullAgent(repo, p, most = Infinity, trusted = true) {
   return withBody(`${lines.join("\n")}\n\nDescription:`, p.body, most, trusted);
 }
 
-// The open pull request by someone outside the repository whose branch, in this repository, has the name of
-// the branch a checkout is on, or null. Only a branch of this repository: there the name is that pull
-// request's alone. A fork's branch name says nothing about a local branch of the same name (one's own
-// `develop` beside a fork's `develop`), and anyone could open such a pull request to block launches.
-export function outsiderBranch(pulls, branch) {
-  return pulls.find(p => p.outsider !== false && !p.cross && p.head && p.head === branch) ?? null;
-}
-
-// Of the pull requests GitHub lists as containing a commit (hub.js, commitPulls()), those that block a launch:
-// not merged (a merged one passed a maintainer) and by someone who is not the repository's owner, a member,
-// a collaborator or the reader (`viewer`).
-export const blockingPulls = (list, viewer) => list.filter(p => !p.merged_at && isOutsider(p.author_association) && !(viewer && p.user === viewer));
-
-// What `git rev-list --parents HEAD --not --remotes=<remote>` says, for the launch guard: `local`, the commits
-// of HEAD on no fetched branch of the repository, newest first, and `under`, the fetched commits they grow
-// from (their parents outside `local`). With no local commit, `under` is HEAD (`head`) itself.
-export function localCommits(out, head) {
-  const rows = out.split("\n").filter(Boolean).map(line => line.split(" "));
-  const local = rows.map(r => r[0]), mine = new Set(local);
-  const under = local.length ? [...new Set(rows.flatMap(r => r.slice(1)).filter(c => !mine.has(c)))] : [head];
-  return { local, under };
-}
-
-// What `git worktree list --porcelain` says: [{ path, branch }], `branch` without `refs/heads/`, null when detached.
-export function worktreesOf(porcelain) {
-  const out = [];
-  for (const line of porcelain.split("\n")) {
-    if (line.startsWith("worktree ")) out.push({ path: line.slice(9), branch: null });
-    else if (line.startsWith("branch refs/heads/") && out.length) out.at(-1).branch = line.slice(18);
-  }
-  return out;
-}
+// The agent configuration an agent loads from the folder it starts in: instructions, hooks, settings and
+// MCP servers, at the top and in any folder below (`**/` also matches none). As git pathspecs, case ignored
+// (a `claude.md` is read as `CLAUDE.md` on a disk that ignores case). The launch guard (main.js,
+// configCheck()) compares them between the repository's default branch and what an agent starts on.
+export const AGENT_CONFIG = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".mcp.json", ".github/copilot-instructions.md", ".claude/**", ".codex/**", ".cursor/**", ".gemini/**"]
+  .map(p => `:(glob,icase)**/${p}`);
 
 // A branch name no local branch has (`taken`): the name, else `-2`, `-3`… after it. A new worktree for an
 // issue then always grows from the checkout's HEAD, which was checked, never from a branch that was there.
@@ -227,7 +201,9 @@ function remoteRepo(url) {
 // The remote of `git remote -v` that is the repository (`owner/name` on github.com, else `host/owner/name`),
 // or null. A fork can have its upstream as `upstream`: the panel shows that one's pull requests.
 export function remoteFor(repo, listing) {
-  const want = (repo.split("/").length === 2 ? `github.com/${repo}` : repo).toLowerCase();
+  // A Forgejo repository is `forgejo:host/owner/name`, its folder and scheme written with `%2F`.
+  const forgejo = repo.startsWith("forgejo:") ? decodeURIComponent(repo.slice(8)).replace(/^[a-z]+:\/\//i, "") : null;
+  const want = (forgejo ?? (repo.split("/").length === 2 ? `github.com/${repo}` : repo)).toLowerCase();
   for (const line of listing.split("\n")) {
     const [name, url, kind] = line.split(/\s+/);
     if (kind === "(fetch)" && url && remoteRepo(url) === want) return name;
