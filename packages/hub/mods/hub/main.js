@@ -10,18 +10,19 @@
 // - `pr-check --json --claim`: every 90 s while Herdr's window is visible, 180 s while it is hidden,
 //   never two at once, and only while status lists a project (no tracked work, no check). The claim makes each event come back once, across boards; the trusted ones
 //   of an active flow start an agent (`launchRequests()` in board/model.js), each flow and task
-//   once a session. Only this check starts agents, never render().
+//   once a session. Only this check, Continue, Approve and a merge start agents, never render().
+//   A flow whose agent tab is still open gets the work there (shared `hub.agents`, handOver()).
 // What the rows say and which buttons they have is board/model.js; what a button runs is
 // board/panel.js.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
-import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checking, props, openOverlay, nextCommand,
+import { theme, exec, hc, home, appHome, layout, spaces, panes, agents, machines, focused, run, checking, props, openOverlay, nextCommand,
   knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
 import { sections, launchRequests, worktreeMap, hubCards, STEP_LABELS } from "./board/model.js";
 import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, mergeDialog,
   MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge, requestFor, enterMerges, cardsValue,
-  HEARTBEAT_MS, NO_FOLDER_MS, fallbackRead, summaryLine, age } from "./board/panel.js";
+  HEARTBEAT_MS, NO_FOLDER_MS, fallbackRead, summaryLine, age, agentOf, GO_LABEL } from "./board/panel.js";
 import { ribbonFor } from "./board/ribbons.js";
 import { exists } from "fs/promises";
 import * as C from "./controls.js";
@@ -86,6 +87,14 @@ const YES = `${MOD}.mergeYes`;
 // Shared `hub.cards` (the NEEDS YOU rows as Commissions cards) and `hub.request` ({ id, action, at },
 // a Commissions button: approve, approve-merge, pause, open), taken by takeRequest().
 const CARDS = `${MOD}.cards`, REQUEST = `${MOD}.request`;
+// Shared `hub.agents`: { [row key]: { tab, terminal, at, queue } }, the tab the board opened for each
+// flow (agentOf() in board/panel.js) and the tasks waiting for its agent (handOver()). In shared state,
+// so it outlives a reload and a restart, as the tabs do.
+const AGENTS = `${MOD}.agents`;
+let BORN = Date.now(); // when this module loaded: agents report again some seconds after a start
+const HANDING = new Map(); // row key -> when handOver() may act for it again
+// SENDING_MS is past the 30 s after which Herdr stops hc(): a send whose copy closed is over by then.
+const SENT_MS = 10000, RESEND_MS = 30000, SENDING_MS = 60000;
 
 // One runner. The panel and the headless watcher (props `{ headless: true }`, the 0 px `hub-watch`
 // block, which starts with the window) share this module, so they share the board (BOARD, through
@@ -165,6 +174,7 @@ export default class Hub extends View {
     if (this.leading()) {
       this.takeConfirmation(cx);
       this.takeRequest(cx);
+      this.handOver(cx);
     }
     if (!this.headless && this.seen !== VERSION) {
       this.seen = VERSION;
@@ -435,7 +445,14 @@ export default class Hub extends View {
     else if (c.kind === "url") this.openUrl(c.url, key, cx);
     else if (c.kind === "file") this.openFile(c.path, key, cx);
     else if (action.type === "approve-merge") this.confirmMerge(row, action, c.args, cx);
-    else this.runHub(key, action.type, c.args, cx);
+    else this.runHub(key, action.type, c.args, cx, action.type === "approve" ? (json, cx) => this.afterApprove(row, json, cx) : undefined);
+  }
+
+  // After Approve: the flow's agent goes on, once for each approval.
+  afterApprove(row, json, cx) {
+    const flow = json?.flow, gate = json?.gate;
+    if (flow?.status !== "active") return;
+    this.launch(row, continueTask(row.flow), cx, true, `approve ${gate} ${flow.approvals?.[gate] ?? ""}`);
   }
 
   runHub(key, type, args, cx, after) {
@@ -453,10 +470,19 @@ export default class Hub extends View {
     });
   }
 
-  // Continue: `/hub continue <flow>`, with `--events` for the events handed out and not handled yet
+  // Continue, or Go to agent while the flow's agent tab is open: that tab is shown and nothing is
+  // typed. Else a new agent: `/hub continue <flow>`, with `--events` for the events handed out and not handled yet
   // when the flow's current part waits on its PR (asked of `hub show --json`).
   continueFlow(row, cx) {
-    const key = rowKey(row);
+    const key = rowKey(row), live = this.agentFor(key);
+    if (live) {
+      this.errors.delete(key);
+      return this.goTo(live);
+    }
+    if (!this.tabsRead()) {
+      this.errors.set(key, "Herdr is still reading this computer's tabs. Try again in a moment.");
+      return this.changed(cx);
+    }
     const flow = this.status?.projects?.find((p) => p.name === row.project)?.flows?.find((f) => f.id === row.flow);
     if (!needsEvents(flow)) return this.launch(row, continueTask(row.flow), cx, false);
     if (this.busy.has(key)) return;
@@ -466,7 +492,9 @@ export default class Hub extends View {
       const { json, error } = await this.hub(["show", row.flow, "--project", row.project, "--json"], TIMEOUT.act);
       this.busy.delete(key);
       this.mine?.delete(key);
-      if (error) this.errors.set(key, `Couldn't read the flow: ${error}`);
+      const started = this.agentFor(key); // by a check, meanwhile
+      if (started) this.goTo(started);
+      else if (error) this.errors.set(key, `Couldn't read the flow: ${error}`);
       else this.launch(row, continueTask(row.flow, Array.isArray(json.unhandled) ? json.unhandled : []), cx, false);
       this.changed(cx);
     });
@@ -492,20 +520,103 @@ export default class Hub extends View {
     openOverlay({ mod: MOD, kind: "dialog", width: 420, height: 230, props: { confirm: true } });
   }
 
-  // An agent (Claude Code) with `task` as its first message: in a space on this computer with a
-  // terminal in the project's repository, else in a new space there. From a check (`auto`): once a
-  // session for each flow and task, and without taking the screen.
-  launch(req, task, cx, auto) {
-    const key = rowKey(req), once = `${req.project}\0${req.flow}\0${task}`;
+  // ---- the flow's agent
+
+  record(key) {
+    const all = shared(AGENTS);
+    return (all && typeof all === "object" && all[key]) || null;
+  }
+
+  setRecord(key, rec) {
+    const all = { ...(shared(AGENTS) ?? {}) };
+    if (rec) all[key] = rec;
+    else delete all[key];
+    setShared(AGENTS, all);
+  }
+
+  agentFor(key) {
+    const rec = this.record(key);
+    return rec ? agentOf(rec, spaces(), agents(), Date.now(), BORN) : null;
+  }
+
+  // Until this computer's tabs are read, every tab would look closed.
+  tabsRead() { return machines().find((m) => m.name === null)?.layout === "ready"; }
+
+  goTo(live) {
+    if (live.agent) run("agent.focus", { terminal: live.agent.address });
+    else if (live.tab) run("tab.select", { id: live.tab });
+  }
+
+  // The tasks waiting for an open agent (the runner, every FOLLOW_MS): each is typed into its
+  // terminal once it is idle, never while it works or asks something, one per turn. `hc send` itself
+  // waits for a draft the person is typing and refuses (`--if idle`) an agent that is not idle; then
+  // it is tried again after RESEND_MS. So is one that Herdr stopped at 30 s: hc was still waiting for the
+  // draft and typed nothing. A task leaves the queue only once hc says it was sent.
+  // When the tab was closed meanwhile, a new one is opened. Held while the flow is not active.
+  handOver(cx) {
+    const all = shared(AGENTS);
+    if (!all || typeof all !== "object" || !this.status) return;
+    const now = Date.now();
+    for (const [key, rec] of Object.entries(all)) {
+      if (HANDING.get(key) > now) continue;
+      if (!this.tabsRead()) return;
+      const project = this.status.projects.find((p) => (p.flows ?? []).some((f) => rowKey({ project: p.name, flow: f.id }) === key));
+      const flow = project?.flows.find((f) => rowKey({ project: project.name, flow: f.id }) === key);
+      if (flow?.error || (!flow && this.status.projects.some((p) => p.error))) continue; // not readable now
+      if (!flow || flow.status === "done") { this.setRecord(key, null); continue; }
+      const live = this.agentFor(key), task = rec.queue?.[0];
+      if (!task) {
+        if (!live) this.setRecord(key, null);
+        continue;
+      }
+      if (flow.status !== "active") continue;
+      const drop = () => { const r = this.record(key); if (r) this.setRecord(key, { ...r, queue: (r.queue ?? []).filter((q) => q !== task) }); };
+      if (!live) {
+        drop();
+        this.open({ project: project.name, flow: flow.id }, task, cx, true);
+        continue;
+      }
+      if (!live.agent || (live.agent.status !== "idle" && live.agent.status !== "done")) continue;
+      HANDING.set(key, now + SENDING_MS);
+      cx.spawn(async (cx) => {
+        await cx.sleep(0);
+        const r = await hc(["send", "--json", "--if", "idle", "--", live.agent.address, task]).catch(() => null);
+        if (r?.code === 0) drop();
+        // Sent: its status says working only a moment later.
+        HANDING.set(key, Date.now() + (r?.code === 0 ? SENT_MS : RESEND_MS));
+        this.changed(cx);
+      });
+    }
+  }
+
+  // `task` for the flow's agent. By the board itself (`auto`: a check, Approve, a merge): once a
+  // session for each flow and `once`, and without taking the screen; an agent whose tab is open gets
+  // it there (handOver()). Else, and for Continue, a new agent (open()).
+  launch(req, task, cx, auto, what = task) {
+    const key = rowKey(req), once = `${req.project}\0${req.flow}\0${what}`;
     if (auto) {
       if (this.launched.has(once)) return;
       this.launched.add(once);
+      if (this.agentFor(key) || !this.tabsRead()) {
+        const rec = this.record(key) ?? { tab: null, terminal: null, at: 0 }, queue = rec.queue ?? [];
+        if (!queue.includes(task)) this.setRecord(key, { ...rec, queue: [...queue, task] });
+        return;
+      }
     } else {
       // Continue: busy until the agent is asked for, and a second press within 10 s does nothing.
       if (this.busy.has(key) || pressedAgain(this.recent, once)) return;
       this.busy.set(key, "continue");
       this.mine?.add(key);
     }
+    this.open(req, task, cx, auto);
+  }
+
+  // A new agent (Claude Code) with `task` as its first message: in a space on this computer with a
+  // terminal in the project's repository, else in a new space there.
+  open(req, task, cx, auto) {
+    const key = rowKey(req);
+    // Recorded before the tab is there, so work that comes meanwhile waits for this agent.
+    this.setRecord(key, { tab: null, terminal: null, at: Date.now(), queue: this.record(key)?.queue ?? [] });
     cx.spawn(async (cx) => {
       try { await this.start(req, task, auto); } finally { if (!auto) { this.busy.delete(key); this.mine?.delete(key); } }
       this.changed(cx);
@@ -514,6 +625,8 @@ export default class Hub extends View {
 
   async start(req, task, auto) {
     const key = rowKey(req);
+    // No tab known: the work that waits (handOver()) gets one of its own.
+    const forget = () => { const queue = this.record(key)?.queue ?? []; this.setRecord(key, queue.length ? { tab: null, terminal: null, at: 0, queue } : null); };
     try {
       const project = this.status?.projects?.find((p) => p.name === req.project);
       const flow = project?.flows?.find((f) => f.id === req.flow);
@@ -522,11 +635,31 @@ export default class Hub extends View {
       const place = placeFor(project?.repos ?? [], spaces(), panes());
       if (!place.folder) throw new Error(`${req.project} has no repository folder`);
       const [name, args] = launchCommand(place, claude.run, task, flow?.title ?? req.flow, !auto);
-      run(name, args);
-      this.errors.delete(key);
+      const made = await this.openTab(name, args);
+      if (!made) forget();
+      else this.setRecord(key, { tab: made.tab, terminal: made.terminal, at: Date.now(), queue: this.record(key)?.queue ?? [] });
+      if (!auto) this.errors.delete(key); // else it may say why an earlier task has no agent
     } catch (e) {
+      forget();
       this.errors.set(key, `Couldn't start the agent: ${e?.message ?? e}`);
     }
+  }
+
+  // Opens the agent's tab through `herdr-app do`, which answers with its tab and terminal (run() gives
+  // nothing back). Where there is no `herdr-app` on the PATH, run() opens it, and null: it is not known.
+  async openTab(name, args) {
+    let r;
+    try {
+      r = await exec("herdr-app", ["do", name, JSON.stringify(args)]);
+    } catch (e) {
+      if (!/cannot run|not found|no such file|ENOENT/i.test(String(e?.message ?? e))) throw e;
+      run(name, args);
+      return null;
+    }
+    let made = null; // its JSON spans several lines, unlike hub's (readAnswer())
+    try { made = JSON.parse(r.stdout); } catch {}
+    if (r.code !== 0 || !made?.tab || !made.terminal) throw new Error(made?.error || String(r.stderr ?? "").trim() || "Herdr opened no tab");
+    return made;
   }
 
   openUrl(url, key, cx) {
@@ -645,10 +778,13 @@ export default class Hub extends View {
     const since = Date.parse(row.updated ?? "");
     // While its merge waits for the dialog, a row's Approve & merge is disabled.
     const asking = this.pending?.key === key;
+    const live = (row.actions ?? []).some((a) => a.type === "continue") ? this.agentFor(key) : null;
+    const starting = (a) => a.type === "continue" && Boolean(live) && !live.tab; // no tab to go to yet
+    const label = (a) => (a.type !== "continue" || !live ? ACTION_LABELS[a.type] : live.tab ? GO_LABEL : "Starting…");
     const buttons = (row.actions ?? []).filter((a) => ACTION_LABELS[a.type]).map((a) =>
-      C.button(t, `${a.type}-${key}`, ACTION_LABELS[a.type], (cx) => this.act(row, a, cx),
+      C.button(t, `${a.type}-${key}`, label(a), (cx) => this.act(row, a, cx),
         { place: "panel", kind: PRIMARY.has(a.type) ? "primary" : undefined, spin: busy === a.type, still: Boolean(busy),
-          off: asking && a.type === "approve-merge", tip: asking && a.type === "approve-merge" ? "Waiting for the merge dialog" : undefined }));
+          off: starting(a) || (asking && a.type === "approve-merge"), tip: asking && a.type === "approve-merge" ? "Waiting for the merge dialog" : undefined }));
     return v_flex().id(`row-${key}`).flex_none().p(10).gap(6).rounded(13).bg(t.surface).border_1().border_color(t.border)
       .child(h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
         .child(div().flex_1().min_w(0).truncate().child(where))

@@ -84,12 +84,22 @@ function waitingMessage(project, f, entries) {
   return null;
 }
 
+// The current part has its PR open and nothing for an agent to do on it: no event handed out that no
+// agent has handled (`unhandled`, from `hub status`). The flow waits for the merge, the user's step.
+function waitsForMerge(f) {
+  const p = (f.parts ?? []).find((x) => x.n === f.current_part);
+  return Boolean(p && p.state === "pr" && p.pr && !f.unhandled?.length);
+}
+
+// Only the buttons that have something to do for the flow as it is.
 function actionsOf(project, f, entries, extra = []) {
   const a = [...extra];
-  if (f.status === "active") a.push({ type: "continue" }, { type: "pause" });
+  // An approval: Resume would clear the wait without approving it, and the one file to read is the gate's.
+  const gate = a.find((x) => x.type === "approve")?.gate;
+  if (gate) return [...a, { type: "pause" }, { type: `open-${gate}` }];
+  if (f.status === "active") a.push(...(waitsForMerge(f) ? [] : [{ type: "continue" }]), { type: "pause" });
   else if (f.status === "paused") a.push({ type: "resume" });
-  // Resume would clear an approval wait without approving it: beside Approve, only Pause.
-  else if (f.status === "needs-you" || f.status === "blocked") a.push(...(a.some((x) => x.type === "approve") ? [] : [{ type: "resume" }]), { type: "pause" });
+  else if (f.status === "needs-you" || f.status === "blocked") a.push({ type: "resume" }, { type: "pause" });
   const parts = f.parts ?? [];
   const part = parts.find((p) => p.n === f.current_part && p.pr) ?? parts.find((p) => p.pr);
   const pr = entries.find((e) => e.pr)?.pr ?? part?.pr;

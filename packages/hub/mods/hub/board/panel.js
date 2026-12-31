@@ -113,6 +113,25 @@ export function launchCommand(place, argv, task, title, focus = true) {
   return ["space.new", { ...(place.folder ? { folder: place.folder } : {}), machine: "", argv, task, tab: name, focus }];
 }
 
+// What Continue is called while the flow's agent tab is open: it shows that tab.
+export const GO_LABEL = "Go to agent";
+
+// The agent of a flow, from its record in shared `hub.agents` (`{ tab, terminal, at, queue }`, the tab
+// the board opened for it): `{ tab, agent }`, or null when there is none: the tab was closed, or its
+// agent exited and left a shell. An agent reports its status some seconds after its tab opens, and
+// again after Herdr starts (`born`, when this module loaded), so for START_MS after either a tab
+// without one still counts, with `agent` null. `tab` is null while the tab is being opened.
+export const START_MS = 60000;
+export function agentOf(rec, spaceList, agentList, now = Date.now(), born = 0) {
+  if (!rec || typeof rec !== "object" || !Number.isFinite(rec.at)) return null;
+  const opening = now - rec.at < START_MS;
+  if (!rec.tab) return opening ? { tab: null, agent: null } : null;
+  if (!(spaceList ?? []).some((s) => !s.machine && (s.tabs ?? []).some((t) => t.id === rec.tab))) return null;
+  const agent = (agentList ?? []).find((a) => a.address === rec.terminal && a.tab === rec.tab);
+  if (agent) return { tab: rec.tab, agent };
+  return opening || now - born < START_MS ? { tab: rec.tab, agent: null } : null;
+}
+
 // The project names of a status answer, in order.
 export const projectNames = (status) => (status?.projects ?? []).map((p) => p.name);
 
