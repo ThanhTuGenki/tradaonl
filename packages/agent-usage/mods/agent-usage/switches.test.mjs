@@ -228,7 +228,7 @@ test("Agent Usage off blocks direct opens, refresh and a remote launch pending t
   assert.equal(mod.failed, null);
 });
 
-test("the Agent Usage block starts hidden until the status row checks the saved preference", () => {
+test("the Agent Usage widget block is hidden in the file (the status row keeps it hidden in tradaonl)", () => {
   const layout = JSON.parse(readFileSync(new URL("../../../../layouts/tradaonl.json", import.meta.url), "utf8"));
   const find = node => node.id === "usage-side" ? node : node.children?.map(find).find(Boolean);
   assert.equal(find(layout).hidden, true);

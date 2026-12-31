@@ -184,3 +184,19 @@ test("a live layout update that hides a shown watcher in the file is caught with
   await settle();
   assert.deepEqual(h.calls, [["layout.show", "hub-watch"]]);
 });
+
+test("the usage widget stays out of the sidebar: never shown, and hidden again if an older version showed it", async () => {
+  const block = find("usage-side");
+  assert.equal(block.hidden, true);
+  // Agent Usage installed and on: still not shown.
+  const h = setup(async () => "{}");
+  h.values[key] = { ...allOff, agent_usage: true, issues: false };
+  await h.syncBlocks();
+  assert.deepEqual(h.calls, []);
+  // A saved Show click from before: hidden.
+  block.hidden = false;
+  try {
+    await h.syncBlocks();
+    assert.deepEqual(h.calls, [["layout.hide", "usage-side"]]);
+  } finally { block.hidden = true; }
+});

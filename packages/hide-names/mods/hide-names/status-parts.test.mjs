@@ -1,7 +1,7 @@
 // Run with node --test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { quotaParts, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats } from "./status-parts.js";
+import { quotaParts, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats, usageEntry } from "./status-parts.js";
 
 const NOW = Date.parse("2026-12-30T10:00:00Z");
 const H = 3_600_000;
@@ -95,4 +95,13 @@ test("portsPart", () => {
 test("commissionsPart: done today, hidden without a figure", () => {
   assert.equal(commissionsPart(12), "✦ 12 today");
   for (const v of [0, null, undefined, NaN, "3"]) assert.equal(commissionsPart(v), null);
+});
+
+test("usageEntry: the quota opens Agent Usage; before a reading a Usage entry does; nothing without the package or with it off", () => {
+  const quota = [{ label: "7d", pct: 12, tone: "ok" }];
+  assert.equal(usageEntry(quota, true, true), "quota");
+  assert.equal(usageEntry([], true, true), "entry");
+  assert.equal(usageEntry(null, true, true), "entry");
+  assert.equal(usageEntry(quota, false, true), null);
+  assert.equal(usageEntry([], true, false), null);
 });

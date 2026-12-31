@@ -6,10 +6,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, notify, layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking } from "herdr";
+import { props, notify, layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking, appHome, readTextFile } from "herdr";
 import { importFeatures, followBlocks } from "./feature-blocks.js";
 import * as alias from "./alias.js";
-import { quotaParts, localStats, machinePart, devPorts, portsPart, commissionsPart } from "./status-parts.js";
+import { quotaParts, localStats, machinePart, devPorts, portsPart, commissionsPart, usageEntry } from "./status-parts.js";
 
 // Fantasy Glass: the quota, this computer's figures, the listening ports and the commissions done
 // today, drawn in the status row. A quota bar is 44 x 4, its color the tone's theme color.
@@ -79,6 +79,13 @@ export default class WorkspaceStatus extends View {
     });
     this.ports = null;
     this.pollPorts(cx);
+    // Agent Usage installed: the quota (or "Usage" before any reading) opens its dialog. Read once.
+    this.usage = false;
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      const manifest = await readTextFile(appHome() + "/mods/agent-usage/mod.json").catch(() => null);
+      if (manifest != null) { this.usage = true; cx.notify(); }
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -164,6 +171,10 @@ export default class WorkspaceStatus extends View {
     const machine = space?.machine ? (hidden ? alias.machine(space.machine) : space.machine) : "This computer";
     const branch = hidden ? alias.branch(space?.branch) : space?.branch;
     const quota = quotaParts(shared("agent-usage.limits"));
+    // The quota moved here from the sidebar's widget (Fantasy Glass). Without a reading yet, a muted
+    // "Usage" opens the dialog, whose collection publishes the readings drawn here.
+    const usage = usageEntry(quota, this.usage, (shared("tradaonl.features") ?? {}).agent_usage !== false);
+    const openUsage = (_e, cx) => { cx.stop_propagation(); run("mod.open", { name: "agent-usage" }); };
     const right = [
       machinePart(localStats(shared("machine-stats"), space?.machine || "")),
       portsPart(this.ports, space?.machine),
@@ -171,7 +182,11 @@ export default class WorkspaceStatus extends View {
     const done = commissionsPart(shared("commissions")?.doneToday);
     // names: no top border, which would cut straight under the sheet's rounded corners.
     return h_flex().size_full().min_w(0).overflow_hidden().px(14).gap(16).items_center().bg(t.chrome).text_size(11.8).text_color(t.muted)
-      .children(quota.map(q => this.quotaPill(t, q)))
+      .when(quota.length > 0, el => el.child(h_flex().id("quota").flex_none().gap(16).items_center()
+        .when(usage === "quota", el => el.cursor_pointer().tooltip("Agent Usage").on_click(openUsage))
+        .children(quota.map(q => this.quotaPill(t, q)))))
+      .when(usage === "entry", el => el.child(div().id("usage").flex_none().text_color(t.dim).cursor_pointer()
+        .hover(s => s.text_color(t.foreground)).tooltip("Agent Usage: no reading yet").on_click(openUsage).child("Usage")))
       .child(label(space?.machine ? "server" : "monitor", machine))
       .when(Boolean(space?.branch), el => el.child(label("branch", branch)))
       .child(h_flex().min_w(0).gap(6).items_center().child(div().size(6).rounded(3).flex_none().bg(t.dim)).child(div().flex_none().child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`))

@@ -20,6 +20,14 @@ export function quotaParts(limits, now = Date.now()) {
   return out;
 }
 
+/** What the status row offers for Agent Usage: "quota" (the figures, a click opens the dialog), "entry" (a
+ * muted "Usage" that opens it, before any reading), or null (the package missing or switched off: only
+ * the figures, if any were kept). */
+export function usageEntry(quota, installed, on) {
+  if (!installed || !on) return null;
+  return quota?.length ? "quota" : "entry";
+}
+
 // The collector publishes at least once a minute: older figures are an old sample (stats-row.js, STALE_MS).
 const STALE_MS = 3 * 60 * 1000;
 

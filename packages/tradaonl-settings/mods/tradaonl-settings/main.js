@@ -427,7 +427,7 @@ export default class TradaonlSettings extends View {
     }
     return v_flex().w_full().gap(22)
       .child(v_flex().w_full().child(heading(t, "Sidebar")).child(card(t, [
-        feature("agent_usage", "Agent Usage", "Show the widget and check usage limits."),
+        feature("agent_usage", "Agent Usage", "Check usage limits and show them in the status bar."),
         ...stats,
         feature("container_discovery", "Docker and DDEV in Spaces", "Find and control containers. Agent Usage has its own devcontainer setting."),
         feature("space_git", "Git state in Spaces", "Show each space's branch and ahead/behind, and keep spaces of one repo together. Runs Git as agents finish."),
