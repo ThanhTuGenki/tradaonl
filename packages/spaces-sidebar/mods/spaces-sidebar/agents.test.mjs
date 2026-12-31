@@ -764,3 +764,45 @@ test("a project row standing for a row-less space draws its container buttons, a
   assert.equal(menus[0][1].kids.length, 0);
   assert.deepEqual(JSON.parse(JSON.stringify(menus[0][1].stacks.map((s) => [s.id, s.acting]))), [["c1", "starting"], ["c2", null]]);
 });
+
+test("the agents' order is the drawn one: live agents before the idle line, and a project's row-less spaces as one list", () => {
+  const day = 86_400_000;
+  const list = [
+    agent("s1live", "s1", { status: "working" }), agent("s1a", "s1", { since: 1 * day }), agent("s1b", "s1", { since: 2 * day }),
+    agent("s2live", "s2", { status: "blocked" }), agent("s2a", "s2", { since: 3 * day }),
+    agent("namedA", "named", { since: 1 }), agent("namedB", "named", { since: 2 }), agent("namedLive", "named", { status: "working" }),
+  ];
+  const groups = bySpace(list, []);
+  const split = (l) => splitIdle(l, 10 * day);
+  // s1 and s2 are drawn under their project row with one idle line; "named" has its own row and fold.
+  const blocks = new Map([["s1", ["s1", "s2"]], ["s2", ["s1", "s2"]]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(agentOrder(groups, ["s1", "s2", "named"], blocks, split))),
+    ["s1live", "s2live", "s1a", "s1b", "s2a", "namedLive", "namedA", "namedB"]);
+  // Without the split (a host with none), the groups' order as before.
+  assert.deepEqual(JSON.parse(JSON.stringify(agentOrder(groups, ["named"]).slice(0, 3))), ["namedA", "namedB", "namedLive"]);
+});
+
+test("a project row draws no stack button a kept row already draws, but its menu keeps the space's stacks", () => {
+  const menus = [];
+  const panel = sidebarForRows(false, { names: { space: (s) => s, repo: (s) => s } });
+  panel.activity = new Map();
+  panel.stackButton = (w, own, _t, key) => `${key} of ${w.id}: ${own.map((s) => s.id).join(" ")}`;
+  panel.menu = (kind, target) => menus.push(target);
+  panel.project = () => null;
+  panel.acting = {};
+  // The same checkout: the named first space's row and the shown row-less member see the same stack.
+  panel.stackMap = { lead: [{ id: "web", dev: false }], quiet: [{ id: "web", dev: false }] };
+  const g = { top: "/work/app", repo: "r", name: "app", branch: "main" };
+  const lead = { w: { id: "lead", name: "Review", named: true }, g }, quiet = { w: { id: "quiet", name: "app", active: true }, g };
+  const n = { r: lead, kids: [quiet], members: ["quiet"], project: "repo:r", title: "app" };
+  const at = { node: "lead", kids: ["quiet"], depth: 0, first: true, last: true, closes: [] };
+  panel.gitTail = () => "git";
+  panel.pulls = new Map();
+  const buttons = (el) => el.children[0].children.filter((c) => typeof c === "string" && c.includes(" of "));
+  const row = panel.projectRow(n, [lead, quiet], {}, at, false, quiet, true, new Set(["web"]));
+  assert.deepEqual(buttons(row), []);
+  row.props.on_mouse_down_right();
+  assert.deepEqual(JSON.parse(JSON.stringify(menus[0].stacks.map((s) => s.id))), ["web"]);
+  // Not drawn elsewhere: the button is the project row's.
+  assert.deepEqual(buttons(panel.projectRow(n, [lead, quiet], {}, at, false, quiet, true, new Set())), ["stack of quiet: web"]);
+});

@@ -109,10 +109,19 @@ export function bySpace(list, all) {
 
 // The agent order (setAgentOrder()): every space's agents, the spaces in `order` (the order this
 // sidebar draws, which another screen's moves can leave apart from spaces()), then those of spaces
-// not listed there. Folded or not.
-export function agentOrder(groups, order) {
-  const seen = new Set(order);
-  return [...order, ...[...groups.keys()].filter((id) => !seen.has(id))].flatMap((id) => (groups.get(id) ?? []).map((a) => a.address));
+// not listed there. Folded or not. As drawn: `split(list)` (UnderSpaces.split(), splitIdle()) gives a
+// space's live agents, then the idle ones behind its idle line. `blocks`: space id -> the row-less
+// spaces of its project (rowsOf()), whose agents are one list: all their live agents, then the idle.
+export function agentOrder(groups, order, blocks = new Map(), split = (list) => ({ live: list, idle: [] })) {
+  const seen = new Set(order), done = new Set(), out = [];
+  for (const id of [...order, ...[...groups.keys()].filter((id) => !seen.has(id))]) {
+    if (done.has(id)) continue;
+    const ids = blocks.get(id) ?? [id];
+    for (const i of ids) done.add(i);
+    const { live, idle } = split(ids.flatMap((i) => groups.get(i) ?? []));
+    out.push(...live, ...idle);
+  }
+  return out.map((a) => a.address);
 }
 
 export class UnderSpaces {
@@ -204,10 +213,15 @@ export class UnderSpaces {
   }
 
   // `list`'s rows, two or more idle agents behind one line (fold `fold`).
-  folding(t, list, fold, pl) {
+  // `list`'s live agents and the idle ones behind a line (splitIdle()), as drawn and as ordered.
+  split(list) {
     // A lead whose helper needs you stays: folded, the helper's row and its mark would go with it.
     const waits = (a) => treeHere(this.all, a, this.byAddress).some((s) => kidStatus(s.t, this.listed) === "blocked");
-    const { live, idle, oldest } = splitIdle(list, this.now ?? Date.now(), waits);
+    return splitIdle(list, this.now ?? Date.now(), waits);
+  }
+
+  folding(t, list, fold, pl) {
+    const { live, idle, oldest } = this.split(list);
     if (!idle.length) return live.flatMap((a) => this.agentRows(t, a, pl));
     const open = this.idle.isOpen(fold);
     return [

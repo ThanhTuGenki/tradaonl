@@ -1016,6 +1016,7 @@ export default class Spaces extends View {
     // each machine's own order).
     const on = (r) => r.w.machine ?? "";
     this.blockOrder = new Map();
+    this.quietBlocks = new Map();
     this.drawnOrder = [...flat].sort((a, b) => (on(a) === on(b) ? 0 : !on(a) ? -1 : !on(b) ? 1 : on(a) < on(b) ? -1 : 1)).map((r) => r.w.id);
     this.targets ??= new Map();
     this.syncing ??= new Map();
@@ -1106,6 +1107,7 @@ export default class Spaces extends View {
         }
         // The spaces in the order drawn, for the agents' order (agentSpaces()).
         this.blockOrder?.set(n.r.w.id, [...quiet, ...kept].map((k) => k.w.id));
+        for (const k of quiet) this.quietBlocks?.set(k.w.id, quiet.map((q) => q.w.id));
       }
       const quietRows = quiet.length ? this.agentsUnder.rowsOf(t, quiet.map((k) => k.w.id), n.r.w.id, pl).map((el, j) => ({ el, w: n.r.w, key: `${n.r.w.id}-q${j}` })) : [];
       const rows = project
@@ -1125,7 +1127,9 @@ export default class Spaces extends View {
           const shown = quiet.find((k) => k.w.active) ?? null;
           // Its stack buttons are those of the space it stands for when that one has no row drawn.
           const bare = folded || Boolean(shown) || quiet.some((k) => k.w.id === n.r.w.id);
-          out.push({ el: this.projectRow(n, all, t, at, folded, shown, bare), reveal: (folded || Boolean(shown)) && all.some((k) => k.w.active) });
+          // Stacks a kept row already draws (the same checkout's, on a named first space's row) stay there.
+          const drawnStacks = new Set(kept.flatMap((k) => (this.stackMap?.[k.w.id] ?? []).map((s) => s.id)));
+          out.push({ el: this.projectRow(n, all, t, at, folded, shown, bare, drawnStacks), reveal: (folded || Boolean(shown)) && all.some((k) => k.w.active) });
           quietRows.forEach(({ el, w, key }, k) => {
             const end = last && k === quietRows.length - 1;
             out.push({ el: this.underRow(el, w, { ...at, first: false, last: end, closes: end ? closes : [] }, t, key), reveal: false });
@@ -1675,7 +1679,7 @@ export default class Spaces extends View {
   // first space's marks (its checkout's uncommitted files, ahead and behind) and the repo's open pull
   // requests, then a chevron that folds the spaces under it. A click selects the first space, a drag
   // moves the whole project, a right-click opens the first space's menu.
-  projectRow(n, all, t, at, folded, shown = null, bare = false) {
+  projectRow(n, all, t, at, folded, shown = null, bare = false, drawnStacks = new Set()) {
     const { w, g } = n.r;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "space" && o.id === at.node;
@@ -1691,8 +1695,10 @@ export default class Spaces extends View {
     const key = n.project;
     const target = shown ?? n.r;
     const tg = target.g;
-    // The containers of the space the row stands for, when it has no row of its own (`bare`), as row() draws them.
-    const own = bare ? this.stackMap?.[target.w.id] ?? [] : [];
+    // The containers of the space the row stands for, when it has no row of its own (`bare`): in its menu,
+    // and as buttons as row() draws them, but for those a kept row already draws (`drawnStacks`).
+    const stacksOf = bare ? this.stackMap?.[target.w.id] ?? [] : [];
+    const own = stacksOf.filter((s) => !drawnStacks.has(s.id));
     return v_flex()
       .relative()
       .id(`project-${w.id}`)
@@ -1719,7 +1725,7 @@ export default class Spaces extends View {
         this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === `project:${w.id}`) run("space.select", { id: w.id }); }))
-      .on_mouse_down("right", () => this.menu("space", { id: target.w.id, git: tg ? (tg.linked ? "linked" : "main") : null, nested: false, kids: shown ? [] : at.kids, open: this.project(target.w, tg), stacks: own.map((s) => ({ ...s, acting: this.acting?.[s.id] ?? null })), on: target.w.machine ?? null, local: !target.w.machine }))
+      .on_mouse_down("right", () => this.menu("space", { id: target.w.id, git: tg ? (tg.linked ? "linked" : "main") : null, nested: false, kids: shown ? [] : at.kids, open: this.project(target.w, tg), stacks: stacksOf.map((s) => ({ ...s, acting: this.acting?.[s.id] ?? null })), on: target.w.machine ?? null, local: !target.w.machine }))
       .child(h_flex()
         .gap(MARK_GAP)
         .items_center()
@@ -2053,7 +2059,8 @@ export default class Spaces extends View {
     const { list, fixed, at, position, follow } = drawn;
     this.activeAt = at;
     const tracker = this.statsScroll;
-    if (this.showAgents) setAgentOrder(agentOrder(this.agentsUnder.groups, this.agentSpaces() ?? sp.map((s) => s.id)));
+    if (this.showAgents) setAgentOrder(agentOrder(this.agentsUnder.groups, this.agentSpaces() ?? sp.map((s) => s.id), this.quietBlocks,
+      (list) => this.agentsUnder.split?.(list) ?? { live: list, idle: [] }));
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
     if (follow || active !== this.revealed || position !== this.revealedAt) {

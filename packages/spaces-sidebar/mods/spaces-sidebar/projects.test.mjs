@@ -186,3 +186,28 @@ test("the agents' order follows the drawn order: a row-less space after a named 
   assert.deepEqual(plain(drawnSpaces(["x", "a", "b", "c", "y"], new Map([["a", ["a", "c", "b"]]]))), ["x", "a", "c", "b", "y"]);
   assert.deepEqual(plain(drawnSpaces(["x", "y"], new Map())), ["x", "y"]);
 });
+
+test("section() tells the project row which stacks a kept row draws, and records the row-less spaces for the agents' order", () => {
+  const live = [
+    { id: "lead", name: "Review", named: true, folder: "/work/app" },
+    { id: "s2", name: "app", folder: "/work/app", active: true },
+    { id: "s3", name: "app", folder: "/work/app" },
+  ];
+  const g = { lead: checkout("/work/app", "main"), s2: checkout("/work/app", "main"), s3: checkout("/work/app", "main") };
+  const { panel, drawn } = sidebar(live, g, undefined, { lead: ["claude"], s2: ["codex"], s3: ["opus"] });
+  // Containers as arrange() would find them (it asks only while the stack timer runs).
+  const arrange = panel.arrange.bind(panel);
+  panel.arrange = () => {
+    const top = arrange();
+    panel.stackMap = Object.fromEntries(live.map((w) => [w.id, [{ id: `web-${w.id === "lead" ? "kept" : "same"}` }]]));
+    return top;
+  };
+  const seen = [];
+  panel.projectRow = (n, _all, _t, _at, _folded, shown, bare, drawnStacks) => {
+    seen.push([shown?.w.id ?? null, bare, [...drawnStacks]]);
+    return `project ${n.title}`;
+  };
+  assert.deepEqual(drawn(), ["project app", "    agent codex of s2", "    agent opus of s3", "  child lead plain", "    agent claude of lead"]);
+  assert.deepEqual(plain(seen), [["s2", true, ["web-kept"]]]);
+  assert.deepEqual(plain([...panel.quietBlocks]), [["s2", ["s2", "s3"]], ["s3", ["s2", "s3"]]]);
+});
