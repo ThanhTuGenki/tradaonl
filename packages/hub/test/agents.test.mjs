@@ -41,6 +41,7 @@ test("agentOf: the agent in the tab the board opened, one still starting, or non
 const MAIN = readFileSync(new URL("../mods/hub/main.js", import.meta.url), "utf8")
   .replace(/^import [\s\S]*?from "[^"]+";$/gm, "").replace("export default class ", "const Mod = class ");
 
+// `herdr-app do` answers over several lines, as Herdr 0.1.23 does.
 // The runner, with a flow, a Herdr of `tabs` and `agents`, and an `hc` and `herdr-app` that answer.
 function setup({ flows = [flow()], tabs = ["tb0"], agents = [], rec, send = { code: 0, stdout: "{}", stderr: "" }, opened = { space: "sp1", tab: "tb1", terminal: "t7" }, answers = {}, layout = "ready", exec } = {}) {
   const store = new Map(), spy = { exec: [], runs: [], hc: [] };
@@ -50,7 +51,7 @@ function setup({ flows = [flow()], tabs = ["tb0"], agents = [], rec, send = { co
     ...model, ...panel, ...ribbons, C: {}, div: () => ({}), svg: () => ({}), sh: async () => ({ code: 0, stdout: "" }),
     exec: exec ?? (async (cmd, args) => {
       spy.exec.push([cmd, args]);
-      if (cmd === "herdr-app") return { code: 0, stdout: JSON.stringify(opened), stderr: "" };
+      if (cmd === "herdr-app") return { code: 0, stdout: JSON.stringify(opened, null, 2) + "\n", stderr: "" };
       return { code: 0, stdout: answers[args?.[1]] ? JSON.stringify(answers[args[1]]) : "v1", stderr: "" };
     }),
     hc: async (args) => { spy.hc.push(args); if (world.send instanceof Error) throw world.send; return world.send; },
@@ -229,7 +230,7 @@ test("a spec approval, then a plan approval, each start the agent; a failed appr
 });
 
 test("a tab that fails to open says why and leaves no record; without herdr-app on the PATH Herdr opens it itself", async () => {
-  const t = setup({ exec: async () => ({ code: 1, stdout: '{"error":"no such space"}', stderr: "" }) });
+  const t = setup({ exec: async () => ({ code: 1, stdout: '{\n  "error": "no such space"\n}\n', stderr: "" }) });
   t.hub.continueFlow(t.row, t.cx);
   await t.settle();
   assert.equal(t.hub.errors.get(KEY), "Couldn't start the agent: no such space");

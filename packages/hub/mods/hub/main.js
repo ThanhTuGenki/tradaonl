@@ -646,9 +646,10 @@ export default class Hub extends View {
       run(name, args);
       return null;
     }
-    const { json, error } = readAnswer(r);
-    if (error || !json.tab || !json.terminal) throw new Error(error ?? "Herdr opened no tab");
-    return json;
+    let made = null; // its JSON spans several lines, unlike hub's (readAnswer())
+    try { made = JSON.parse(r.stdout); } catch {}
+    if (r.code !== 0 || !made?.tab || !made.terminal) throw new Error(made?.error || String(r.stderr ?? "").trim() || "Herdr opened no tab");
+    return made;
   }
 
   openUrl(url, key, cx) {
