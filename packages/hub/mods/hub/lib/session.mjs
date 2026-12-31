@@ -26,11 +26,47 @@ export const projectFolder = (p) => String(p).replace(/[^A-Za-z0-9]/g, "-");
 export const SESSION_DAYS = 30, SESSION_FILES = 80;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+// Where a session may have worked on the flow: inside one of the project's repositories, or in one of
+// the flow's own worktrees, `<home>/.herdr/worktrees/<repo folder name>/hub-<flow>-<n>` (build.md).
+// Whole path parts only: /w/app2 is not inside /w/app, and hub-01-x-two-1 is not 01-x's.
+export function inFlowPlace(cwd, flowId, repos, home) {
+  if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return false;
+  const c = path.resolve(cwd);
+  const inside = (dir) => c === dir || c.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+  for (const r of repos ?? []) {
+    const repo = path.resolve(String(r));
+    if (inside(repo)) return true;
+    const wts = path.join(home, ".herdr", "worktrees", path.basename(repo));
+    if (!inside(wts) || c === wts) continue;
+    const top = path.relative(wts, c).split(path.sep)[0];
+    if (top.startsWith(`hub-${flowId}-`) && /^\d+$/.test(top.slice(`hub-${flowId}-`.length))) return true;
+  }
+  return false;
+}
+
+// What a transcript line says the session did with a flow: only what the person typed (a prompt) or a
+// shell command the agent ran counts, never a tool's output or text the agent read, which could name
+// any flow. Returns the line's cwd when it names the flow, else null.
+function namesFlow(line, named) {
+  let d;
+  try { d = JSON.parse(line); } catch { return null; }
+  const c = d?.message?.content;
+  const said = [];
+  if (d?.type === "user" && typeof c === "string") said.push(c);
+  if (d?.type === "user" && Array.isArray(c)) for (const x of c) if (x?.type === "text" && typeof x.text === "string") said.push(x.text);
+  if (d?.type === "assistant" && Array.isArray(c)) {
+    for (const x of c) if (x?.type === "tool_use" && x.name === "Bash" && typeof x.input?.command === "string") said.push(x.input.command);
+  }
+  return said.some((t) => named.test(t)) ? (typeof d.cwd === "string" ? d.cwd : "") : null;
+}
+
 // The newest session that ran a hub command on this flow (`hub show <flow>`, `/hub continue <flow>`
-// and the like), in a folder of the project's repositories or of the flow's worktrees: `{ session,
-// cwd }`, or null. `cwd` is where it ran (the transcript says), for `claude --resume` to start there.
+// and the like) in a folder of the project's repositories or of the flow's worktrees: `{ session,
+// cwd }`, or null. `cwd` is where it ran (the transcript says), for `claude --resume` to start there;
+// a session whose cwd is not one of those places is skipped (inFlowPlace()).
 export function findSession(flowId, repos, { claudeHome, home, now = Date.now() } = {}) {
   const root = path.join(claudeHome, "projects");
+  // A first, cheap sift by folder name; the cwd check below is the one that decides.
   const prefixes = [
     ...(repos ?? []).map((r) => projectFolder(String(r).replace(/\/+$/, ""))),
     ...(repos ?? []).map((r) => projectFolder(path.join(home, ".herdr", "worktrees", path.basename(String(r).replace(/\/+$/, "")), `hub-${flowId}-`))),
@@ -60,9 +96,12 @@ export function findSession(flowId, repos, { claudeHome, home, now = Date.now() 
   for (const { file, session } of files.slice(0, SESSION_FILES)) {
     let text;
     try { text = fs.readFileSync(file, "utf8"); } catch { continue; }
-    if (!named.test(text)) continue;
-    const cwd = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(text)?.[1];
-    return { session, cwd: cwd ? JSON.parse(`"${cwd}"`) : null };
+    if (!text.includes(flowId)) continue;
+    for (const line of text.split("\n")) {
+      if (!line.includes(flowId)) continue;
+      const cwd = namesFlow(line, named);
+      if (cwd !== null && inFlowPlace(cwd, flowId, repos, home)) return { session, cwd: path.resolve(cwd) };
+    }
   }
   return null;
 }
