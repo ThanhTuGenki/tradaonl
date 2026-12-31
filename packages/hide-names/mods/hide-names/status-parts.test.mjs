@@ -2,6 +2,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { quotaParts, freshLimits, usageQuota, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats, usageEntry } from "./status-parts.js";
+import { deskInk, DESK_INK } from "./desk-ink.js";
+
+test("the row keeps light ink on the Glow desk under a light theme, and the theme's own elsewhere", () => {
+  const light = { foreground: "#111111", muted: "#444444", background: "#ffffff" };
+  assert.equal(deskInk(light, { desk: "glow" }, false).foreground, DESK_INK.foreground);
+  assert.equal(deskInk(light, { desk: "glow" }, false).background, "#ffffff");
+  assert.equal(deskInk(light, { desk: "plain" }, false), light);
+  assert.equal(deskInk(light, {}, false), light, "another layout has no desk");
+  assert.equal(deskInk(light, { desk: "glow" }, true), light, "the dark theme is Fantasy Glass already");
+});
 
 const NOW = Date.parse("2026-12-30T10:00:00Z");
 const H = 3_600_000;

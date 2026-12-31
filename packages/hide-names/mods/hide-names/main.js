@@ -6,9 +6,10 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, notify, layoutOptions, spaces, theme, run, window, shared, setShared, nextCommand, exec, checking, appHome, readTextFile, layout } from "herdr";
+import { props, notify, layoutOptions, settings, spaces, theme, run, window, shared, setShared, nextCommand, exec, checking, appHome, readTextFile, layout } from "herdr";
 import { importFeatures, followBlocks } from "./feature-blocks.js";
 import { usageQuota, localStats, machinePart, devPorts, portsPart, commissionsPart, usageEntry } from "./status-parts.js";
+import { deskInk } from "./desk-ink.js";
 
 // Fantasy Glass: the quota, this computer's figures, the listening ports and the commissions done
 // today, drawn in the status row. A quota bar is 44 x 4, its color the tone's theme color.
@@ -119,7 +120,8 @@ export default class WorkspaceStatus extends View {
   render(cx) {
     this.noteSpotifySwitch();
     if (this.manageFeatures) followBlocks(this, cx);
-    const t = theme();
+    // Fantasy Glass: light ink on the Glow desk, whatever the theme (deskInk()).
+    const t = deskInk(theme(), layoutOptions(), settings()?.dark);
     const space = spaces().find(s => s.active);
     this.checkUsage(cx);
     // The quota moved here from the sidebar's widget (Fantasy Glass), none while Agent Usage is off.

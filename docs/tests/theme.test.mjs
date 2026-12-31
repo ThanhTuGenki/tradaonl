@@ -44,7 +44,10 @@ test("the sidebar, the terminal and the panel are cards on the desk, the status 
     const card = find(layout, id);
     assert.deepEqual([card.background, card.border, card.radius], ["hover", { width: 1, color: "border" }, 14], id);
   }
-  assert.equal(find(layout, "main-card").corners.outside, "canvas");
+  // The terminals' card rounds itself (radius, no `corners`, whose outside color could not match the desk
+  // picture), and its 5 px padding keeps the square tab block inside the curve.
+  const mainCard = find(layout, "main-card");
+  assert.deepEqual([mainCard.radius, mainCard.padding, mainCard.corners], [14, 5, undefined]);
   assert.deepEqual(find(layout, "sheet").gap, 10);
 });
 

@@ -5,7 +5,9 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { checking, closeOverlay, focused, keys, layout, nextCommand, openOverlay, panes, props, run, shared, spaces, theme, window } from "herdr";
+import { checking, closeOverlay, focused, keys, layout, layoutOptions, nextCommand, openOverlay, panes, props, run, settings, shared, spaces, theme, window } from "herdr";
+
+import { deskInk } from "./desk-ink.js";
 import * as alias from "./alias.js";
 import * as C from "./controls.js";
 import * as H from "./history.js";
@@ -180,11 +182,12 @@ export default class BackForward extends View {
     const press = (e, cx) => this.mouseHistory(e, cx);
     const bindings = keys();
     // No fill: the status row sits on the desk (Fantasy Glass).
+    const ink = deskInk(t, layoutOptions(), settings()?.dark);
     return h_flex().size_full().px(6).gap(2).items_center()
       .on_mouse_down_out(press)
       .on_mouse_down("back", press)
       .on_mouse_down("forward", press)
-      .child(this.button(t, "back", "chevron-left", -1, "Back", available, bindings))
-      .child(this.button(t, "forward", "chevron-right", 1, "Forward", available, bindings));
+      .child(this.button(ink, "back", "chevron-left", -1, "Back", available, bindings))
+      .child(this.button(ink, "forward", "chevron-right", 1, "Forward", available, bindings));
   }
 }

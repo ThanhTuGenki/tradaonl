@@ -29,6 +29,7 @@ COPIES = {
     "git-guard.js": {"git-panel", "git-diff"},
     "git-path.js": {"git-panel", "git-diff", "tradaonl-settings"},
     "goodie.js": {"tabs-names", "pane-names"},
+    "desk-ink.js": {"hide-names", "back-and-forward", "quick-actions"},
     "syntax.js": {"file-editor", "git-diff"},
     "wrap.js": {"file-editor", "git-diff"},
     "sh.js": {"agent-usage", "file-editor", "file-explorer", "git-diff", "git-panel", "go-to-file", "mark-agents-unread", "project-search", "spaces-sidebar", "machine-stats", "pane-menu", "hub"},

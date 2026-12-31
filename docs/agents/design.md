@@ -96,6 +96,7 @@ The files that may hold hex colors, by mod:
 | `side-names`: `spaces.js`. `tabs-names`: `main.js` | Copied from the originals: the space colors, and the ink on a program's own background |
 | `holiday-goodies`: `goodies.js`, `mascots.js` | Pictures. A picture cannot follow the theme |
 | `issues`: `main.js` | `#ededed`, the color GitHub gives a new label |
+| `hide-names`: `desk-ink.js`, `back-and-forward`: `desk-ink.js`, `quick-actions`: `desk-ink.js` | Fantasy Glass's colors for the status row on the tradaonl layout's Glow desk, a dark picture whatever the theme: under a light theme the row draws light on dark (`deskInk()`) |
 | Every file | `#00000000`, which is no color |
 
 An SVG file may hold the colors of a brand or a picture. Every other SVG is drawn in `currentColor`.
@@ -287,7 +288,7 @@ When to use which:
   - the panels: Files, Search, Issues, Git, Databases
   - programs, services, places and formats: GitHub, Git, VS Code, Finder, Trash, Recycle Bin, Docker, DDEV, Claude Code, Codex, Copilot, Spotify, Herdr, Markdown, SQL, CSV, JSON, HTML, SVG, PDF, ID, URL
   - the names of keys: Enter, Esc, Cmd, Page Up
-- **A feature has one name**, the one in the README. Side panels have the short titles of the table above: the feature is "Git Panel" and its header reads "Git".
+- **A feature has one name**, the one in the README. Side panels have the short titles of the table above: the feature is "Git Panel" and its header reads "Git". One exception: its button on the tradaonl tab bar reads "Changes" (see the exceptions below).
 - **"…"** (one character, not three dots) ends every menu item and button that opens a small dialog, a large window or a picker, or that asks for more before it acts, also in a form that opens in place ("Edit…"). An icon-only button has it in its tooltip. An item that acts at once, or that opens a pane, a panel or a web page, has none. A button that opens a menu or a dropdown list has none. A dropdown button shows the current choice, without "…". A placeholder has it only in a "Go to…" field: "Go to a file, or name:12 for a line…", but "Filter rows".
 - **One word for one thing.** "description", not "body". "space", not "workspace". "Try again", not "Retry". "Show less", not "Show fewer". At the start of a message "Couldn't", not "Could not". An item in a menu and a button that do the same thing have the same words.
 - **Quotes around a name** are curly: Rename “notes.md”.
@@ -368,6 +369,7 @@ Four text marks are deliberate exceptions to "an icon is an SVG". Each sits in a
 | Tab row | Its buttons are icons unless "Toolbar labels" is on | Up to six buttons have to fit |
 | Status row | No line above it and no fill: it sits on the desk under the cards. It shows the quota and the figures only (no machine, branch, agents' count or palette hint) | The Fantasy Glass mockup; the sidebar's footer counts the agents |
 | Sidebar footer | "Settings" without "…", though it opens a large window | The mockup's, the owner's choice |
+| Tab bar | The Git panel's button (and its ⋯ menu item) reads "Changes", its header "Git" | The Fantasy Glass mockup and Herdr's own name for that place: the panel stands where Herdr's Changes panel is, and the button says what its count is |
 | Sidebar ornament, color marks | `ornament.svg` (an outlined diamond drawn at 8 px, its stroke 3 of 24 units, so 1 px) and `diamond.svg` (an outline at 70 % alpha around a filled diamond) in `spaces-sidebar` | The mockup's ◇ and ◈: marks, not icons, so not 24 × 24 with a 2 px stroke |
 | Fold chevrons in the spaces tree | Only under the pointer, or while folded | The mockup shows none at rest |
 | Notifications | A fixed card of 340×72 px | Herdr lets only its own `toast` mod grow with the text |

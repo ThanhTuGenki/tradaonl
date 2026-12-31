@@ -555,7 +555,7 @@ test("the launcher's tooltip has the key that is bound, and its label has none",
   const { mod } = setup();
   let icon;
   const status = (platform, bindings) => {
-    view(source("main"), { ...mod, formatShortcut, anyRunning: () => false, keys: () => bindings, window: () => ({ platform }),
+    view(source("main"), { ...mod, formatShortcut, layoutOptions: () => ({}), settings: () => ({}), deskInk: (t) => t, anyRunning: () => false, keys: () => bindings, window: () => ({ platform }),
       h_flex: mod.v_flex, U: { icon: name => name }, C: { icon: (_t, _id, _icon, tip, _action, o) => { icon = [tip, o.name]; return { text_color() {} }; } } }).statusView({});
     return icon;
   };

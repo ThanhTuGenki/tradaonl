@@ -17,6 +17,7 @@ The persistent history, the panel restore, the keys and the split into a tested 
 
 ## Behavior to preserve
 
+- **On the desk** (Fantasy Glass): the status block has no fill, since the tradaonl status row sits on the layout's desk. While the layout's `desk` option is `glow` (a dark picture whatever the theme) and the theme is light, the arrows take Fantasy Glass's colors (`deskInk()` in `desk-ink.js`, a file kept the same in `hide-names`, `back-and-forward` and `quick-actions`), so they stay readable; with Plain the theme's colors stay.
 - Plain Back/Forward follows the pointer over a terminal, including an unfocused terminal in a split. Mod panes have no terminal target. The editor, diff and other panels keep their own plain side clicks.
 - The status block also handles Option-only Back/Forward on press when the driver reports Option. Outside the block, `on_mouse_down_out` captures the press before panel handlers. Inside, the matching `on_mouse_down` handles it. Consume the chord even at a history boundary. Other modifier combinations pass through.
 - Only a change of tab or space adds a visit. A pane change or a panel change updates the current visit. A temporarily missing pane, for example when a layout terminal takes focus, preserves the last model pane. A layout without the panel ids preserves the last panel.
