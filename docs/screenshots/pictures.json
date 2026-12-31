@@ -133,8 +133,8 @@
     },
     "issues": {
       "cards": [
-        {"src": "raw/issues.png", "crop": [14, 74, 746, 1291], "at": [80, 130], "radius": 18},
-        {"src": "raw/issues.png", "crop": [1519, 74, 688, 1291], "at": [872, 70], "radius": 18}
+        {"src": "raw/issues.png", "crop": [24, 98, 731, 1243], "at": [80, 130], "radius": 18},
+        {"src": "raw/issues.png", "crop": [1516, 90, 688, 1259], "at": [872, 70], "radius": 18}
       ]
     },
     "ci-dash": {

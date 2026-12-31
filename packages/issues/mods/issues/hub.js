@@ -1,6 +1,7 @@
-// GitHub's issues, read with `gh` (its own login) in one GraphQL query per 100 issues, and the only
-// writes to GitHub: an issue's labels (addLabel, removeLabel, and createLabel for a label the
-// repository lacks) and its title and body (writeIssue). What they mean is data.js's.
+// GitHub's issues, read with `gh` (its own login) in one GraphQL query per 100 issues, its open pull
+// requests in one more (readPulls, which writes nothing), and the only writes to GitHub: an issue's
+// labels (addLabel, removeLabel, and createLabel for a label the repository lacks) and its title and
+// body (writeIssue). What they mean is data.js's, and pulls.js's for the pull requests.
 
 import { exec } from "herdr";
 
@@ -62,6 +63,42 @@ export async function readIssues(repo, root, on, go) {
     cursor = found.issues.pageInfo.endCursor;
   }
   return { nodes, total, own, labels };
+}
+
+// The open pull requests, the last changed first, at most 100: what the list and an unfolded card show,
+// and what each waits for. `search` is GitHub's own answer to "whose review is asked for":
+// `review-requested:@me` counts a request to a team the login is in, which `reviewRequests` doesn't say.
+// Only the names of failed checks are wanted, but GraphQL can't filter: the first 100 checks come.
+const PULLS = `query($owner:String!,$name:String!,$asked:String!){viewer{login}
+search(query:$asked,type:ISSUE,first:100){nodes{... on PullRequest{number}}}
+repository(owner:$owner,name:$name){nameWithOwner defaultBranchRef{name}
+pullRequests(first:100,states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount
+nodes{number title url body createdAt updatedAt
+author{login} authorAssociation isDraft
+headRefName baseRefName isCrossRepository headRepository{name owner{login}}
+additions deletions changedFiles reviewDecision mergeable
+comments{totalCount}
+reviewRequests(first:20){nodes{requestedReviewer{__typename ... on User{login} ... on Bot{login} ... on Mannequin{login} ... on Team{combinedSlug}}}}
+latestReviews(first:20){nodes{author{login} state}}
+statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}
+closingIssuesReferences(first:20){nodes{number url repository{nameWithOwner}}}
+}}}}`;
+
+// { nodes, total, own, viewer, asked, defaultBranch }: the pull requests as GitHub answers them, how many are
+// open in all, the repository's name as GitHub has it now, the login that read them, the numbers of those
+// whose review is asked of that login or of a team it is in, and the repository's default branch (for the
+// launch guard when the remote's HEAD is not known). One query: it reads, and writes nothing.
+export async function readPulls(repo, root, on) {
+  const { owner, name, host } = parts(repo);
+  // `-f`, never `-F` (see readIssues).
+  const args = ["api", "graphql", "--hostname", host, "-f", `query=${PULLS}`, "-f", `owner=${owner}`, "-f", `name=${name}`,
+    "-f", `asked=repo:${owner}/${name} is:pr is:open review-requested:@me`];
+  const r = await exec("gh", args, { cwd: root, on, timeout: TIMEOUT });
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `gh exited ${r.code}`);
+  const data = JSON.parse(r.stdout)?.data, found = data?.repository;
+  if (!found?.pullRequests) throw new Error("GitHub returned no pull requests");
+  return { nodes: found.pullRequests.nodes.filter(Boolean), total: found.pullRequests.totalCount, own: found.nameWithOwner,
+    viewer: data.viewer?.login ?? null, asked: (data.search?.nodes ?? []).map(n => n?.number).filter(Number.isInteger), defaultBranch: found.defaultBranchRef?.name ?? null };
 }
 
 // A repository as repoOf() writes it, for `gh api`: its host, and what its REST addresses start with.

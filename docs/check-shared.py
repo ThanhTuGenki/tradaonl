@@ -32,7 +32,7 @@ COPIES = {
     "desk-ink.js": {"hide-names", "back-and-forward", "quick-actions"},
     "syntax.js": {"file-editor", "git-diff"},
     "wrap.js": {"file-editor", "git-diff"},
-    "sh.js": {"agent-usage", "file-editor", "file-explorer", "git-diff", "git-panel", "go-to-file", "mark-agents-unread", "project-search", "spaces-sidebar", "machine-stats", "pane-menu", "hub", "ci-dash"},
+    "sh.js": {"agent-usage", "file-editor", "file-explorer", "git-diff", "git-panel", "go-to-file", "mark-agents-unread", "project-search", "spaces-sidebar", "machine-stats", "pane-menu", "hub", "ci-dash", "issues"},
     "stats-row.js": {"machine-stats", "spaces-sidebar"},
     # The icons stats-row.js draws: svg() reads a mod's pictures from its own folder.
     **{f"stat-{name}.svg": {"machine-stats", "spaces-sidebar"} for name in ("cpu", "gpu", "ram", "disk", "power", "temp")},

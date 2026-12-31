@@ -9,6 +9,7 @@ PHYS=$(cd "$(dirname "$DEMO")" && pwd -P)/$(basename "$DEMO")
 A=$PHYS/home/.config/herdr-app                          # the sandbox's app home
 D=$PHYS/home/Developer                                  # its fake projects
 R=$D/herdr-app                                          # the demo copy of this repository
+SCALE=${HERDR_SHOTS_SCALE:-1}                           # the display's pixels a point: 2 on a Retina display
 
 # Python (with Pillow) and the real programs are found with your own HOME and PATH.
 export REAL_HOME="${REAL_HOME:-$HOME}" REAL_PATH="${REAL_PATH:-$PATH}"
@@ -49,11 +50,11 @@ e = json.load(open(sys.argv[1])).get("stage.error")
 if e: print("stage:", e, "in", sys.argv[2][:160], file=sys.stderr)' "$A/shared.json" "$1"
 }
 
-# zoom <n>: the app's zoom (it applies live).
+# zoom <n>: the app's zoom (it applies live), as on a display of one pixel a point.
 zoom() {
-  py - "$A/settings.json" "$1" <<'P'
+  py - "$A/settings.json" "$1" "$SCALE" <<'P'
 import json, sys
-p, z = sys.argv[1], float(sys.argv[2])
+p, z = sys.argv[1], float(sys.argv[2]) / float(sys.argv[3])
 d = json.load(open(p)); d["zoom"] = z; json.dump(d, open(p, "w"), indent=2)
 P
   nap 1.5; draw 3

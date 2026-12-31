@@ -182,6 +182,7 @@ export async function editIssue(repo, number, change, base, root, on) {
 // Who GitHub says belongs to a repository (an issue's `authorAssociation`). Anyone else is an
 // outsider, also someone who once had a commit merged: what they write is read before an agent gets it.
 const INSIDE = ["OWNER", "MEMBER", "COLLABORATOR"];
+export const isOutsider = association => !INSIDE.includes(association);
 
 // `own` is the repository the issues are in, as GitHub names it now (it may have been renamed).
 function normalize(n, own) {
@@ -197,7 +198,7 @@ function normalize(n, own) {
     created: Date.parse(n.createdAt),
     updated: Date.parse(n.updatedAt),
     author: n.author?.login ?? null,
-    outsider: !INSIDE.includes(n.authorAssociation),
+    outsider: isOutsider(n.authorAssociation),
     comments: n.comments.totalCount,
     assignees: n.assignees.nodes.map(a => a.login),
     labels,
@@ -348,10 +349,18 @@ export const isWaiting = i => isBlocked(i) || hasOpenSubIssues(i) || inProgress(
 // The agent must get what the person can read, and no more. So what a Markdown view hides or
 // can't draw goes too, as far as `uncomment` and UNSEEN know it.
 export function forAgent(repo, i, most = Infinity, trusted = true) {
-  const clean = s => s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").replace(UNSEEN, "");
-  const body = uncomment(clean(i.body)).trim();
-  const text = body.length > most ? `${body.slice(0, most).trimEnd()}\n\n${trusted ? CUT : CUT_UNREAD}` : body;
-  return [`${forgeName(repo)} issue ${repoName(repo)}#${i.number}: ${clean(i.title)}\n${i.url}`, text || "(No description.)"].join("\n\n");
+  return withBody(`${forgeName(repo)} issue ${repoName(repo)}#${i.number}: ${clean(i.title)}\n${i.url}`, i.body, most, trusted);
+}
+
+// A text without control characters and what draws nothing (forAgent).
+export const clean = s => s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").replace(UNSEEN, "");
+
+// `head`, made by the caller from cleaned parts, then a description as forAgent() gives it: what a
+// person can't see left out, cut at `most` with CUT or CUT_UNREAD. A pull request's text is made so too.
+export function withBody(head, body, most = Infinity, trusted = true) {
+  const text = uncomment(clean(body ?? "")).trim();
+  const cut = text.length > most ? `${text.slice(0, most).trimEnd()}\n\n${trusted ? CUT : CUT_UNREAD}` : text;
+  return [head, cut || "(No description.)"].join("\n\n");
 }
 
 export const CUT = "(The description is cut here. Read the rest at the address above.)";

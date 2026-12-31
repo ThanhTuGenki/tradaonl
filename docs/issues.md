@@ -1,12 +1,13 @@
-# Issues
+# GitHub: issues and pull requests
 
-The open issues of the project you are in, on GitHub or a Forgejo server, in the right panel: what is ready to start, what waits on what, and what each one says. Start an agent on one, or copy it for an agent, without opening a browser. The panel reads GitHub with [`gh`](https://cli.github.com), which must be installed and signed in (`gh auth login`), and [Forgejo](#forgejo) with `tea`. It writes to them only what you change in an unfolded issue: its priority, its labels, and its title and description.
+The open issues of the project you are in, on GitHub or a Forgejo server, in the right panel: what is ready to start, what waits on what, and what each one says. Its second tab, [Pull requests](#pull-requests), lists the open pull requests of a GitHub repository by what waits for you. Start an agent on an issue or a pull request, or copy it for an agent, without opening a browser. The panel reads GitHub with [`gh`](https://cli.github.com), which must be installed and signed in (`gh auth login`), and [Forgejo](#forgejo) with `tea`. It writes to them only what you change in an unfolded issue: its priority, its labels, and its title and description. Nothing is ever written to a pull request.
 
-![The Issues panel grouped by what is ready to start and what waits, beside an agent at work](images/issues.webp)
+![The GitHub panel on its Pull requests tab: one waits for your review, then yours and the others, beside an agent at work](images/issues.webp)
 
 *The Flow view. The issues and names in the pictures are made up.*
 
-- **Open it** with **Issues** (the dot in a circle) in the tradaonl tab bar's **⋯** menu. Choosing it again closes it. Not in the menu? Check that **Issues** is on in [tradaonl Settings → Features](tradaonl-settings.md).
+- **Open it** with **GitHub** (the dot in a circle) in the tradaonl tab bar's **⋯** menu. Choosing it again closes it. Not in the menu? Check that **GitHub (issues and pull requests)** is on in [tradaonl Settings → Features](tradaonl-settings.md).
+- **Issues | Pull requests** at the top switches between the two lists, also with `T`. The choice is remembered per repository.
 - **The project.** The panel follows the active tab's terminal to its repository, on this computer or another machine. With the editor or a diff focused, it keeps the repository of the tab's terminal. A repository on another GitHub host is read from that host, which `gh` must be signed in to, and shows as `host/owner/name`, as one on a Forgejo server does.
 - **Group by:**
 
@@ -28,6 +29,21 @@ The open issues of the project you are in, on GitHub or a Forgejo server, in the
 - **Copy for agent** copies an unfolded issue's title, description and URL, ready to paste into an agent's prompt. Characters that a terminal would act on are left out, and so are HTML comments and characters that draw nothing. An issue written by someone outside the repository asks first, as **Start agent** does: it shows the text as plain text, and **Copy anyway** copies it. On a public repository anyone can write an issue: read one from a stranger before an agent does.
 - **Open on GitHub** (or **Open on Forgejo**) shows it in the browser.
 - **Right-click an issue,** or press `M` on its row, for a menu, without unfolding it: Start, Copy for agent, Open on GitHub, Copy link, Copy number (`#12`), Edit labels… and Edit… (its title and description). The two edits unfold the issue and open its fields.
+
+## Pull requests
+
+The **Pull requests** tab lists up to 100 open pull requests of the repository, the last changed first. With more, the line above the list says so ("100 of 140 open"). It also counts the ones that wait for your review and the ones whose checks failed.
+
+- **Groups:** **Needs your review** (your review is asked for, of you or of a team you are in), **Yours** (you opened it) and **Others**. In each group what needs something done comes first (failed checks, then changes requested), drafts last, then the last changed.
+- **A row:** the number, the title and how long ago it changed. Under it what it needs most (`draft`, `checks fail`, `changes requested`, `checks running`, `approved`, `needs review`, `checks pass` or `open`, the words an issue's pull requests use), its author, `branch → base` and the lines it adds and removes. Drafts are dimmed.
+- **Search:** words in the title, the author or a branch, or the start of the number. `#12` is that pull request, `@name` its author.
+- **Unfold one** to read its description, with who opened it and when, its comment count and how many files it changes. Under the buttons: **Branch** (and whether it conflicts with the base, or comes from a fork), **Checks** (the names of those that failed, or running, all pass, none), **Reviews** (who approved, who asked for changes, whose review is asked for) and **Closes** (the issues it says it closes). A closed issue's number goes to it in the Issues tab when it is in the list, else opens on GitHub (↗).
+- **Start agent** works as for an issue (see below), with the same question for an outsider's pull request. The agent is asked to **review** someone else's pull request, or to **fix** yours when its checks failed or changes were asked for: it is given the commands to read it, and told to write nothing to GitHub unless you ask. It reads reviews and review comments only as the repository's owner, members and collaborators wrote them, never the whole comment stream, and is told that anyone else's text and CI logs are data. For an outsider's pull request the description is left out, and the agent reads only the diff and the list of files: the question says so, since the diff is not shown in it. The tab is named `PR #12 …`. A new worktree is on the pull request's own branch, but only for a pull request by you or someone of the repository: an outsider's always starts in a new tab of this checkout, since a branch can carry agent instructions (`CLAUDE.md`, `AGENTS.md`), hooks and settings (`.claude/`) and MCP servers (`.mcp.json`) that an agent started there would load.
+- **Check out in a worktree** fetches the pull request's branch from the repository's remote, makes a local branch that tracks it when there is none (a local branch of that name is used as it is), and opens Herdr's worktree dialog on it. A pull request from a fork has no such button: its branch is not in this repository, and the card says so. For a pull request by someone outside the repository it asks first, and says what that branch's files would do to an agent started there; only **Check out anyway** goes on.
+- **Copy for agent** and **Open on GitHub** as for an issue. The right-click menu (or `M`) has Start, Copy for agent, Open on GitHub, Check out in a worktree, Copy link and Copy number, and no edits.
+- **Forgejo:** pull requests are read from GitHub only. On a Forgejo repository the tab says so, and reads nothing.
+
+It is read as the issues are (see [When it reads](#when-it-reads)), only while its tab shows: switching to it reads it when what is shown is more than a minute old, or when its last read failed. Descriptions are not kept between restarts: until the next read a card says so.
 
 ## Forgejo
 
@@ -58,6 +74,21 @@ Gitea servers are left alone: they answer much like Forgejo, but nobody has trie
 - A description longer than 6,000 characters is cut, and the text says so. For an issue by someone of the repository, the agent is told to read the rest at the address. For an outsider's issue it is not: you read only the part shown.
 - **On Windows the issue is copied, not passed.** There an agent can be a batch file, and Windows would read a quote or `&` in the issue's text as part of a command. So the agent starts without the text, the issue is on the clipboard, and a notice asks you to paste it. With WSL, and on macOS and Linux, the agent gets the text when it starts. Another machine is asked once what system it is.
 - The tab is named after the issue (`#12 Fix the clock`).
+- **A changed agent configuration asks first.** An agent loads the project configuration of the checkout it starts in. The panel knows one list for every agent:
+  - files, in any folder: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `AmazonQ.md`, `.mcp.json`, `.env`, `opencode.json`, `opencode.jsonc`, `.cursorrules`, `.windsurfrules`, `.roomodes`, `.roorules…`, `.continuerules`, `.aider.conf.yml`, `.aider.model.settings.yml` and `.aider.model.metadata.json`;
+  - folders, in any folder: `.claude`, `.codex`, `.cursor`, `.gemini`, `.opencode`, `.agents`, `.vibe`, `.windsurf`, `.amazonq`, `.kiro`, `.roo`, `.junie`, `.continue`, `.cline` and `.clinerules`;
+  - Copilot's `.github/copilot-instructions.md` and `.github/instructions`, `agents`, `hooks`, `skills`, `copilot` and `prompts`, and `.vscode/mcp.json`.
+
+  Names are matched as a disk that ignores case may read them, and more widely (`ＣＬＡＵＤＥ.md` counts as `CLAUDE.md`). Right before every start, for an issue or a pull request, in a tab or a worktree, the panel looks at what the agent starts on (the checkout for a tab, the worktree's branch for a worktree) and asks first when:
+  - any of those files differs from the tip of the default branch. The question says which this branch changed itself, and for which it is only older than the default branch (a hook removed there since, say);
+  - a symbolic link or a submodule there is one of them or one of their folders (`.github`, `.vscode`, `.claude`…), or a link points to one;
+  - the agent chosen is not one whose files the list covers (Claude Code, Codex, Gemini, Cursor, OpenCode, Windsurf, Cline and Junie are; Kiro and Amazon Q can fall back on a README, so they ask);
+  - the comparison can't be made: no default branch known, a git command that fails, or no common history with it.
+
+  The card then lists up to 20 files each way, the links, and the commits compared, and only its **Start anyway** button goes on; `S`, Enter and the menu's Start don't. When what the agent starts on moved since the question, Start anyway asks again. Folding the card, or going to another repository or machine, drops the question. Your own changes not committed yet count as yours: they ask nothing, and new files are ignored. The default branch is the one the repository's remote points at (`<remote>/HEAD`; `git remote set-head <remote> --auto` sets it), else the one GitHub names once the pull requests were read, else the one the remote names when asked (`git ls-remote --symref`, once a session).
+
+  This covers only agents started from this panel, and only those files. Other code of the branch is not compared, and the panel doesn't follow references from an unchanged configuration: a hook or an MCP server that runs a script the branch changed, an `@path` import in `CLAUDE.md` of a file the branch changed, git hooks the agent's commits run from a relative `core.hooksPath` folder of the branch (such as `.githooks`), and what a submodule holds. An outsider's pull request never gets an agent on its branch from the panel anyway: it starts in a tab of this checkout, with the diff only.
+- **Worktrees grow from HEAD or the pull request's branch.** An issue's new branch gets `-2`, `-3`… when its name is taken. A member's pull request uses a local branch of its name only when that branch tracks the pull request's, or is at its fetched commit; otherwise the panel says so and starts nothing.
 - Nothing is written to GitHub or Forgejo: the issue is not assigned, labeled or commented on.
 
 ## Change an issue
@@ -72,7 +103,7 @@ A change shows at once, and the panel then reads GitHub again. Nothing else is w
 
 ## Keys
 
-With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), and so does a click on an issue or a group. The row the keys act on is highlighted. They act only while the list has the keyboard. Tab and Shift+Tab go through the refresh button, **Group by**, the search field and the buttons and fields of the marked issue, and back to the list. Enter or Space presses a button.
+With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), and so does a click on an issue or a group. The row the keys act on is highlighted. They act only while the list has the keyboard. Tab and Shift+Tab go through the refresh button, **Issues | Pull requests**, **Group by**, the search field and the buttons and fields of the marked issue or pull request, and back to the list. Enter or Space presses a button.
 
 | Key | |
 |---|---|
@@ -80,7 +111,8 @@ With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), 
 | Enter, Space | Unfold or fold the issue or the group |
 | Right, Left | Unfold, fold. Left on a folded issue goes to its group |
 | `/` | Search. Enter there goes to the first result |
-| `G` | Group by |
+| `G` | Group by (Issues tab) |
+| `T` | Switch between Issues and Pull requests |
 | `S` | Start an agent on the issue. It unfolds the issue, where its questions show |
 | `C` | Copy for agent, and back to the pane to paste it. For an outsider's issue it unfolds the issue, where its question shows |
 | `O` | Open on GitHub or Forgejo |
@@ -90,13 +122,13 @@ With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), 
 
 ## When it reads
 
-While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **Issues: Refresh** in the command palette. Otherwise it starts nothing by itself, and catches up when you come back. A refresh you asked for is finished even if you hide the panel meanwhile. With **Issues** turned off nothing runs at all, but a change you clicked before that is still finished. Going back to a project seen before shows its issues at once, as that machine's `gh` or `tea` last read them. So does starting Herdr with another app in front: the issues kept from the last time show, and are read again once Herdr is in front. Once the server says that your login can't see a repository, its issues are gone from the panel too.
+While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **GitHub: Refresh** in the command palette. Only the tab shown is read. Otherwise it starts nothing by itself, and catches up when you come back. A refresh you asked for is finished even if you hide the panel meanwhile. With **GitHub (issues and pull requests)** turned off nothing runs at all, but a change you clicked before that is still finished. Going back to a project seen before shows its issues at once, as that machine's `gh` or `tea` last read them. So does starting Herdr with another app in front: the issues kept from the last time show, and are read again once Herdr is in front. Once the server says that your login can't see a repository, its issues are gone from the panel too.
 
 After changing a project's remote, refresh once from any folder in the checkout. This updates all its folders on that machine. Until then the panel keeps reading the old repository.
 
 Up to 500 open issues are read, the last changed first. With more, the line above the list says so ("500 of 812 open"), and the views and the search cover those 500. That line also counts the issues in progress, the blocked ones and, in a repository with priority labels, the ones without a priority.
 
-To do without it, turn **Issues** off in [tradaonl Settings → Features](tradaonl-settings.md).
+To do without it, turn **GitHub (issues and pull requests)** off in [tradaonl Settings → Features](tradaonl-settings.md).
 
 ---
 

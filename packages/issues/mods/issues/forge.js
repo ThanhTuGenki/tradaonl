@@ -26,6 +26,8 @@ export const keepLogin = forgejo.keepLogin;
 // The one that a change begun now goes out with, for each of its steps below. Undefined for GitHub: `gh` has its own.
 export const loginOf = forgejo.loginOf;
 
+// Pull requests are read from GitHub only: null for a Forgejo repository.
+export const readPulls = (repo, ...rest) => forgejo.is(repo) ? null : hub.readPulls(repo, ...rest);
 export const readIssues = (repo, ...rest) => forgeOf(repo).readIssues(repo, ...rest);
 export const readIssue = (repo, ...rest) => forgeOf(repo).readIssue(repo, ...rest);
 export const writeIssue = (repo, ...rest) => forgeOf(repo).writeIssue(repo, ...rest);

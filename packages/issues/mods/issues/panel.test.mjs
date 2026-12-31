@@ -602,7 +602,7 @@ async function editable({ labels = ["P1"], names = [], body = "Old body", fail =
   const read = app.exec;
   p.writes = [];
   app.exec = async (cmd, args, o) => {
-    if (args[0] !== "api" || args[1] === "graphql") return read(cmd, args, o);
+    if (args[0] !== "api" || args[1] === "graphql" || args.some(a => /\/commits\/|^user$/.test(a))) return read(cmd, args, o);
     app.calls.push(Object.assign([...args], { on: o.on }));
     assert.deepEqual(args.slice(1, 3), ["--hostname", app.host]);
     const x = args.indexOf("-X"), field = k => args.find(a => a.startsWith(`${k}=`))?.slice(k.length + 1);
@@ -1084,7 +1084,7 @@ test("the controls are built in the order they are drawn, only when drawn, and d
   const built = async () => { app.drawn = []; app.built = new Map(); await draw(); const b = app.built; app.drawn = app.built = null; return b; };
   const having = (map, call) => [...map].filter(([, calls]) => calls.has(call)).map(([id]) => id);
   panel.expand(1, cx); await settle(); await draw();
-  const above = ["issues-refresh", "group-by", `group-${panel.rows()[0].g.id}`], values = ["set-1-1", "set-1-none", "labels-1"];
+  const above = ["issues-refresh", "issues-tabs-issues", "issues-tabs-pulls", "group-by", `group-${panel.rows()[0].g.id}`], values = ["set-1-1", "set-1-none", "labels-1"];
   const card = await built();
   assert.deepEqual([...card.keys()], [...above, "start-agent-1", "copy-1", "edit-1", "gh-1", ...values]);
   // The priority the issue has takes no click, and is not disabled.
@@ -1121,10 +1121,10 @@ test("Tab goes through the header, the search field and the row the keyboard is 
   const around = async () => { const seen = []; while (seen.at(-1) !== "list" && seen.length < 30) seen.push(await tab()); return seen; };
   panel.expand(1, cx); await settle();
   go(1);
-  assert.deepEqual(await around(), ["issues-refresh", "group-by", "search", "start-agent-1", "copy-1", "edit-1", "gh-1",
+  assert.deepEqual(await around(), ["issues-refresh", "issues-tabs-issues", "issues-tabs-pulls", "group-by", "search", "start-agent-1", "copy-1", "edit-1", "gh-1",
     "set-1-0", "set-1-1", "set-1-2", "set-1-3", "set-1-none", "labels-1", "list"]);
   go(2);
-  assert.deepEqual(await around(), ["issues-refresh", "group-by", "search", "by-2-#1", "list"]);
+  assert.deepEqual(await around(), ["issues-refresh", "issues-tabs-issues", "issues-tabs-pulls", "group-by", "search", "by-2-#1", "list"]);
 
   // Copied from a button that Tab reached: the keyboard goes to the pane, as after the key.
   go(1);
@@ -1223,6 +1223,9 @@ test("Start agent asks once which agent and where, keeps the answer, and the arr
   panel.choose(one, cx); await settle();
   Object.assign(panel.choosing, { agent: "agy", place: "worktree" });
   panel.chosen(one, cx); await settle();
+  // Antigravity is not an agent whose configuration the launch guard knows: it asks first.
+  assert.deepEqual([app.commands.length, panel.configAsk?.found.why], [0, "Antigravity is not one whose configuration files the panel knows, so it can't tell what it would load."]);
+  panel.configAnyway(one, cx); await settle();
   const [[kind, spec]] = app.commands.splice(0);
   assert.deepEqual([kind, spec.mod, spec.kind, spec.props.space, spec.props.folder, spec.props.branch, spec.props.tab, spec.props.argv.slice(0, 2)],
     ["overlay", "worktree", "dialog", "s1", "/a", "issue-1-fix-the-clock", "#1 Fix the clock", ["agy", "-i"]]);
@@ -1418,6 +1421,26 @@ test("S starts an agent on the row's issue, in its unfolded card", async () => {
   assert.deepEqual([panel.expanded.has(3), panel.choosing?.number, app.commands], [true, 3, []]);
   press("ㄴ", { is_held: true });
   assert.equal(panel.choosing?.number, 3, "once a press");
+});
+
+test("the launch guard's question: only Start anyway goes on, not S, the menu's Start or Enter", async () => {
+  const { panel, cx, press, draw } = await keyboard();
+  panel.startWith = claude; panel.handle.focus();
+  app.configDiff["def0001 c0ffee0"] = ["CLAUDE.md"];
+  const started = () => app.commands.filter(c => c[0] === "tab.new").length;
+  press("home"); press("down");
+  press("s"); await settle();
+  assert.deepEqual([started(), panel.configAsk?.number], [0, 3]);
+  app.texts = []; await draw();
+  assert.ok(app.texts.includes("Start anyway")); app.texts = null;
+  press("s"); await settle();
+  panel.act({ source: JSON.stringify([null, "me/a"]), number: 3, op: "start" }, cx); await settle();
+  assert.deepEqual([started(), panel.configAsk?.number], [0, 3], "they ask again, they don't confirm");
+  press("enter"); await settle();
+  assert.deepEqual([started(), panel.configAsk], [0, null], "Enter folds the card, and the question goes");
+  press("s"); await settle();
+  panel.configAnyway(panel.issues.find(i => i.number === 3), cx); await settle();
+  assert.equal(started(), 1);
 });
 
 test("no folder, and a folder in no repository, are said as an empty list is, not as an error", async () => {

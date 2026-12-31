@@ -2,7 +2,7 @@
 // Which service a repository is on, and what is read from and written to a Forgejo server through `tea`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { app, data, forge, menu, open, settle, stored } from "../../../../docs/tests/issues-host.mjs";
+import { app, data, forge, menu, open, pulls, settle, stored } from "../../../../docs/tests/issues-host.mjs";
 
 const { fetchIssues, isDenied, forAgent, setPriority, addPriority, createLabel, editIssue } = data;
 const { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoName, keepLogin } = forge;
@@ -495,11 +495,27 @@ test("the panel shows and changes the issues of a Forgejo repository, and names 
   assert.deepEqual([it.repo, it.issues.map(i => i.number), it.error], [REPO, [7], null]);
   assert.ok((await says()).includes("git.example.com/me/a"));
   it.expand(7, cx); await settle();
-  assert.ok((await says()).every(t => !t.includes("forgejo:") && !t.includes("GitHub")));
+  // The panel's own name is GitHub, whatever the service: nothing else says GitHub.
+  assert.ok((await says()).every(t => !t.includes("forgejo:") && (t === "GitHub" || !t.includes("GitHub"))));
   it.toggleLabel(it.issues[0], { name: "bug", color: "#aaaaaa" }, cx); await settle();
   assert.deepEqual([names(s.issues[0]), it.issues[0].names], [[], []]);
   it.issueMenu({ id: "p" }, it.issues[0]);
   assert.ok(menu.rows(app.commands.at(-1)[1].props.menu).some(r => r.label === "Open on Forgejo"));
+});
+
+test("on Forgejo the launch guard compares the agent configuration with the default branch of the repository's remote", async () => {
+  const { panel: it, cx } = await panel({ issues: [issue(7)], remotes: { home: "https://git.example.com/me/a.git" } });
+  it.startWith = { agent: "claude", name: "Claude Code", place: "tab" };
+  const start = async () => { it.launch(it.issues[0], cx); await settle(); return app.commands.splice(0).filter(c => c[0] === "tab.new").length; };
+  // A feature branch with the default branch's configuration starts (review N2), on the remote that is the repository, whatever its name.
+  app.commitsOf = { HEAD: "f00d001", "refs/remotes/home/HEAD": "def0001" };
+  assert.equal(await start(), 1);
+  assert.deepEqual(app.diffs.splice(0), ["def0001 f00d001"]);
+  app.configDiff["def0001 f00d001"] = ["AGENTS.md"];
+  assert.equal(await start(), 0);
+  assert.deepEqual(it.configAsk.found.paths, ["AGENTS.md"]);
+  // A server in a folder, written with %2F: the remote is still found.
+  assert.equal(pulls.remoteFor("forgejo:git.example.com%2Fgit/me/a", "o\thttps://git.example.com/git/me/a.git (fetch)\n"), "o");
 });
 
 test("an exclusive label shows without the one it replaced, also before the next read", async () => {
@@ -653,4 +669,15 @@ test("the mod writes nothing to Forgejo but an issue's labels, title and body, a
   assert.deepEqual(writes.sort(), ["DELETE /issues/${number}/labels/${encodeURIComponent(by)}", "PATCH /issues/${number}", "POST /issues/${number}/labels", "POST /labels"]);
   assert.equal(source.match(/\.write\(/g).length, 4, "no other write");
   assert.equal(source.match(/"-X"/g).length, 1, "and no other way to write");
+});
+
+test("on a Forgejo repository the Pull requests tab reads nothing and says pull requests are read from GitHub only", async () => {
+  const { panel: it, cx, says } = await panel({ labels: [], issues: [issue(7)] });
+  it.setTab("pulls", cx); await settle();
+  const texts = await says();
+  assert.ok(texts.includes("Pull requests are read from GitHub only"));
+  assert.ok(!texts.some(t => /Loading/.test(t)), "nothing stays loading");
+  assert.equal(it.loading, false);
+  it.setTab("issues", cx); await settle();
+  assert.ok((await says()).includes("git.example.com/me/a"));
 });

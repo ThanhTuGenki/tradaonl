@@ -27,7 +27,7 @@ const definitions = [
     variant: { mod: "git-panel", label: "Changes", width: 86, toggle: "toggle-git" } },
   { id: "search", group: "more", mod: "project-search", label: "Search", icon: "mods/workspace-chrome/search.svg", width: 78, open: "project-search.open" },
   { id: "database", group: "more", mod: "database-explorer", label: "Databases", icon: "mods/database-explorer/database.svg", width: 102, toggle: "toggle-database" },
-  { id: "issues", group: "more", mod: "issues", label: "Issues", icon: "mods/issues/issues.svg", width: 74 },
+  { id: "issues", group: "more", mod: "issues", label: "GitHub", icon: "mods/issues/issues.svg", width: 78 },
   { id: "ci", group: "more", mod: "ci-dash", label: "CI", icon: "mods/ci-dash/ci.svg", width: 52, toggle: "toggle-ci" },
   { id: "extensions", group: "more", mod: "extensions", label: "Extensions", icon: "mods/extensions/extensions.svg", width: 102 },
   { id: "hub", group: "more", mod: "hub", label: "Hub", icon: "mods/hub/hub.svg", width: 60 },

@@ -81,6 +81,7 @@ if [ "\$1 \$2" = "run view" ]; then
 fi
 case " \$* " in
   *" -q .url "*) echo https://github.com/example/herdr-app; exit ;;
+  " api graphql "*"pullRequests("*" owner=example "*) cat $DEMO/gh/pulls.json; exit ;;
   " api graphql "*" owner=example "*) cat $DEMO/gh/issues.json; exit ;;
   *" repos/example/herdr-app/actions/runs?"*) cat $DEMO/gh/actions-runs.json; exit ;;
   *" repos/example/herdr-app/actions/workflows?"*) cat $DEMO/gh/actions-workflows.json; exit ;;
@@ -128,10 +129,10 @@ cat > "$A/data/quick-actions.json" <<'X'
 X
 # The pictures' own settings (settings.json in this folder), with a font the fake home has, one zoom to start from,
 # and nothing that makes a sound or reports.
-py - "$SHOTS/settings.json" "$A/settings.json" <<'P'
+py - "$SHOTS/settings.json" "$A/settings.json" "$SCALE" <<'P'
 import json, sys
 d = json.load(open(sys.argv[1]))
-d.update({"zoom": 1.3, "font": "JetBrains Mono", "font_size": 14, "font_weight": 400, "terminal_line_height": 1.3,
+d.update({"zoom": 1.3 / float(sys.argv[3]), "font": "JetBrains Mono", "font_size": 14, "font_weight": 400, "terminal_line_height": 1.3,
           "appearance": "dark", "telemetry": False, "sounds": {"enabled": False}})
 json.dump(d, open(sys.argv[2], "w"), indent=2)
 P
@@ -143,10 +144,11 @@ cat > "$A/shared.json" <<'X'
 {"layout":"tradaonl","workspace.panels":["files","changes","search"],"frame.welcomed":"finished","agents.sort":"priority","tradaonl.features":{"holiday_goodies":false}}
 X
 # 2220x1410 on a display of one pixel a point: pictures.json's boxes are in that window's pixels.
+# On a Retina display (HERDR_SHOTS_SCALE=2) the window is half that in points, and `zoom` halves.
 # It opens with only its corner on screen, at the desktop's bottom right, out of the pointer's way:
 # a pointer over the window leaves hover marks in the shots. (scene.sh then minimizes it.)
 at=$(/usr/bin/osascript -e 'tell application "Finder" to get bounds of window of desktop' 2>/dev/null | awk -F', ' 'NF == 4 { print $3 - 120 ".0," $4 - 90 ".0" }' || true)
-printf '{"state":"windowed","bounds":[%s,2220.0,1410.0]}\n' "${at:-60.0,40.0}" > "$A/window.json"
+printf '{"state":"windowed","bounds":[%s,%s,%s]}\n' "${at:-60.0,40.0}" "$(py -c "print(2220 / $SCALE)")" "$(py -c "print(1410 / $SCALE)")" > "$A/window.json"
 # The mods read nothing while Herdr is not the active app, and some nothing while its window is not
 # visible. The sandbox is never the active app for long, and its window stays minimized, which
 # Herdr reports as not visible: its copies are told that it is both.
@@ -543,6 +545,38 @@ nodes = [{"number": n, "title": title, "url": f"https://github.com/example/herdr
 json.dump({"data": {"repository": {"nameWithOwner": "example/herdr-app", "labels": {"nodes": [{"name": l} for l in colors]},
            "issues": {"totalCount": len(nodes), "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}, open(out, "w"))
 P
+# Its Pull requests tab's, read as robin: one whose review is asked of robin, two of robin's (checks
+# failed; approved), two by others (one a draft). #42 and #59 are the ones the issues above name.
+py - "$DEMO/gh/pulls.json" "$now" <<'P'
+import json, sys
+from datetime import datetime, timezone
+out, now = sys.argv[1], int(sys.argv[2])
+u = "https://github.com/example/herdr-app"
+at = lambda hours: datetime.fromtimestamp(now - hours * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+run = lambda name, conclusion: {"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion}
+checks = {"SUCCESS": [run("Unit tests", "SUCCESS"), run("Lint", "SUCCESS")], "FAILURE": [run("Unit tests", "FAILURE"), run("Lint", "SUCCESS")]}
+# number, title, author, branch, draft, review, checks, hours since it changed, +, -, files, comments, asks a review of, reviewed by, closes
+rows = [
+    (61, "Export the shown usage range as CSV", "jun", "feat/usage-export", False, "REVIEW_REQUIRED", "SUCCESS", 1, 182, 24, 6, 2, ["robin"], [], 49),
+    (62, "Keep the caret while a file is reloaded", "robin", "fix/keep-caret", False, "REVIEW_REQUIRED", "FAILURE", 3, 64, 18, 3, 1, ["noor"], [], 38),
+    (59, "Show both initials of a one-word name", "robin", "fix/initials", False, "APPROVED", "SUCCESS", 6, 21, 4, 2, 3, [], [("mika", "APPROVED")], 57),
+    (42, "Editor minimap", "noor", "feat/editor-minimap", False, "REVIEW_REQUIRED", "FAILURE", 9, 412, 37, 11, 5, ["mika"], [], 58),
+    (63, "Say what each panel reads on another machine", "mika", "docs/remote-reads", True, None, "SUCCESS", 30, 96, 12, 4, 0, [], [], 44),
+]
+nodes = [{"number": n, "title": t, "url": f"{u}/pull/{n}", "body": "", "createdAt": at(h + 48), "updatedAt": at(h),
+          "author": {"login": who}, "authorAssociation": "MEMBER", "isDraft": draft,
+          "headRefName": b, "baseRefName": "main", "isCrossRepository": False, "headRepository": {"name": "herdr-app", "owner": {"login": "example"}},
+          "additions": adds, "deletions": dels, "changedFiles": files, "reviewDecision": review, "mergeable": "MERGEABLE",
+          "comments": {"totalCount": comments},
+          "reviewRequests": {"nodes": [{"requestedReviewer": {"__typename": "User", "login": r}} for r in asks]},
+          "latestReviews": {"nodes": [{"author": {"login": r}, "state": s} for r, s in reviewed]},
+          "statusCheckRollup": {"state": c, "contexts": {"nodes": checks[c]}},
+          "closingIssuesReferences": {"nodes": [{"number": i, "url": f"{u}/issues/{i}", "repository": {"nameWithOwner": "example/herdr-app"}}]}}
+         for n, t, who, b, draft, review, c, h, adds, dels, files, comments, asks, reviewed, i in rows]
+json.dump({"data": {"viewer": {"login": "robin"}, "search": {"nodes": [{"number": 61}]},
+           "repository": {"nameWithOwner": "example/herdr-app", "defaultBranchRef": {"name": "main"},
+                          "pullRequests": {"totalCount": len(nodes), "nodes": nodes}}}}, open(out, "w"))
+P
 # CI Dash's: the repository's GitHub Actions runs (one running, one failed, some passed), its
 # workflows and two artifacts, as `gh api repos/example/herdr-app/actions/…` answers.
 py - "$DEMO/gh" "$now" <<'P'
@@ -573,7 +607,8 @@ json.dump({"total_count": len(arts), "artifacts": [{"id": i, "name": n, "size_in
            "workflow_run": {"id": run, "head_branch": b}} for i, n, size, run, b, m in arts]}, open(out + "/actions-artifacts.json", "w"))
 P
 mkdir -p "$A/data/issues"
-printf '{\n  "views": "{\\"example/herdr-app\\":\\"flow\\"}"\n}\n' > "$A/data/issues/store.json"
+# Flow for the Issues tab, and the Pull requests tab shown: the issues picture is of that tab.
+printf '{\n  "views": "{\\"example/herdr-app\\":\\"flow\\"}",\n  "tabs": "{\\"example/herdr-app\\":\\"pulls\\"}"\n}\n' > "$A/data/issues/store.json"
 
 # ---- usage: a year of fake sessions, so that the sidebar's widget has something to say from the start ----
 node "$SHOTS/gen-usage.mjs" "$DEMO/home"

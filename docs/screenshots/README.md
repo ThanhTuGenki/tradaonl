@@ -12,7 +12,7 @@ docs/screenshots/retake.sh
 
 It takes about ten minutes. It builds the sandbox from nothing (deleting the last one), starts it, sets the scene, takes the shots, closes it, and frames the shots into `docs/images/`. The sandbox's window opens in a corner of the screen and is minimized at once: your own Herdr is not touched, and can stay open.
 
-It needs macOS, Herdr installed with `herdr-app` and `hc` on the `PATH`, `python3` with [Pillow](https://python-pillow.org), `node`, `rg`, `git`, `rsync`, `cwebp` (`brew install webp`) and Go 1.26 or newer, which the database step uses to build herdr-db. The shots are 2220×1410, taken on a display of one pixel a point: on a Retina display a shot has twice the pixels, and the boxes in `pictures.json` no longer fit.
+It needs macOS, Herdr installed with `herdr-app` and `hc` on the `PATH`, `python3` with [Pillow](https://python-pillow.org), `node`, `rg`, `git`, `rsync`, `cwebp` (`brew install webp`) and Go 1.26 or newer, which the database step uses to build herdr-db. The shots are 2220×1410, taken on a display of one pixel a point: on a Retina display a shot has twice the pixels, and the boxes in `pictures.json` no longer fit. There, set `HERDR_SHOTS_SCALE=2` for every script: the window is then 1110×705 points and each zoom half, which gives the same 2220×1410 shots. Herdr may move the window to fit the display, under the pointer: look for a hover mark, and shoot again once the pointer is away from the window.
 
 Then look at what changed (`git status docs/images`) before committing: the times, figures and commit IDs differ from run to run. The graph uses sample authors and subjects. Keep some subjects short enough to show their IDs.
 
