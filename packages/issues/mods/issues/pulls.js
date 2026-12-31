@@ -169,12 +169,51 @@ export function forPullAgent(repo, p, most = Infinity, trusted = true) {
   return withBody(`${lines.join("\n")}\n\nDescription:`, p.body, most, trusted);
 }
 
-// The agent configuration an agent loads from the folder it starts in: instructions, hooks, settings and
-// MCP servers, at the top and in any folder below (`**/` also matches none). As git pathspecs, case ignored
-// (a `claude.md` is read as `CLAUDE.md` on a disk that ignores case). The launch guard (main.js,
-// configCheck()) compares them between the repository's default branch and what an agent starts on.
-export const AGENT_CONFIG = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".mcp.json", ".github/copilot-instructions.md", ".claude/**", ".codex/**", ".cursor/**", ".gemini/**"]
-  .map(p => `:(glob,icase)**/${p}`);
+// The project configuration coding agents load from the folder they start in: instructions, rules, hooks,
+// settings and MCP servers, in any folder. One list for every agent. Files, then folders, then the two kinds
+// under one folder (`.github/…`, `.vscode/…`). The launch guard (main.js, configCheck()) compares them
+// between the repository's default branch and what an agent starts on.
+const CONFIG_FILES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".mcp.json", "opencode.json", "opencode.jsonc",
+  ".cursorrules", ".windsurfrules", ".aider.conf.yml"];
+const CONFIG_DIRS = [".claude", ".codex", ".cursor", ".gemini", ".opencode", ".agents", ".vibe", ".windsurf", ".amazonq", ".kiro", ".roo", ".junie", ".continue",
+  ".clinerules"];   // Cline's rules are a file or a folder
+const CONFIG_UNDER = { ".github": { files: ["copilot-instructions.md"], dirs: ["instructions", "agents", "hooks"] }, ".vscode": { files: ["mcp.json"], dirs: [] } };
+
+// The agents (`knownAgents()` keys) whose project configuration is all in that list. Any other agent asks
+// before it starts (configCheck()): the panel can't say what it would load.
+export const COVERED_AGENTS = new Set(["claude", "codex", "gemini", "opencode", "cursor", "copilot", "cline", "roo", "kiro", "q", "amazonq", "junie", "continue", "aider", "windsurf", "vibe"]);
+
+// The list as git pathspecs, case ignored (a `claude.md` is read as `CLAUDE.md` on a disk that ignores case),
+// at the top and in any folder below (`**/` also matches none). A folder is matched as an entry too, not only
+// what is in it: a symbolic link or a submodule in its place is an entry with no files under it.
+export const AGENT_CONFIG = [
+  ...CONFIG_FILES,
+  ...CONFIG_DIRS.flatMap(d => [d, `${d}/**`]),
+  ...Object.entries(CONFIG_UNDER).flatMap(([top, { files, dirs }]) => [...files.map(f => `${top}/${f}`), ...dirs.flatMap(d => [`${top}/${d}`, `${top}/${d}/**`])]),
+].map(p => `:(glob,icase)**/${p}`);
+
+// Is `path` (a repository path, or where a symbolic link points) one of the list, or in one of its folders?
+// By the names of its parts, case ignored; `..` and `.` parts say nothing.
+export function isConfigPath(path) {
+  const parts = String(path).replace(/\\/g, "/").split("/").filter(p => p && p !== "." && p !== "..").map(p => p.toLowerCase());
+  const lower = list => list.map(n => n.toLowerCase());
+  const files = lower(CONFIG_FILES), dirs = lower(CONFIG_DIRS);
+  if (parts.length && files.includes(parts.at(-1))) return true;
+  return parts.some((p, k) => {
+    if (dirs.includes(p)) return true;
+    const under = CONFIG_UNDER[p], next = parts[k + 1];
+    return !!under && next !== undefined && (lower(under.dirs).includes(next) || (k + 2 === parts.length && lower(under.files).includes(next)));
+  });
+}
+
+// What `git ls-tree -r -z <commit>` says, for the launch guard: its symbolic links (mode 120000) and
+// submodules (160000), as [{ mode, oid, path }].
+export function linksOf(listing) {
+  return listing.split("\0").filter(Boolean).flatMap(entry => {
+    const m = /^(120000|160000) \w+ ([0-9a-f]+)\t(.*)$/s.exec(entry);
+    return m ? [{ mode: m[1], oid: m[2], path: m[3] }] : [];
+  });
+}
 
 // A branch name no local branch has (`taken`): the name, else `-2`, `-3`… after it. A new worktree for an
 // issue then always grows from the checkout's HEAD, which was checked, never from a branch that was there.

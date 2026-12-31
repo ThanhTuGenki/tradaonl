@@ -1223,6 +1223,9 @@ test("Start agent asks once which agent and where, keeps the answer, and the arr
   panel.choose(one, cx); await settle();
   Object.assign(panel.choosing, { agent: "agy", place: "worktree" });
   panel.chosen(one, cx); await settle();
+  // Antigravity is not an agent whose configuration the launch guard knows: it asks first.
+  assert.deepEqual([app.commands.length, panel.configAsk?.found.why], [0, "Antigravity is not one whose configuration files the panel knows, so it can't tell what it would load."]);
+  panel.configAnyway(one, cx); await settle();
   const [[kind, spec]] = app.commands.splice(0);
   assert.deepEqual([kind, spec.mod, spec.kind, spec.props.space, spec.props.folder, spec.props.branch, spec.props.tab, spec.props.argv.slice(0, 2)],
     ["overlay", "worktree", "dialog", "s1", "/a", "issue-1-fix-the-clock", "#1 Fix the clock", ["agy", "-i"]]);

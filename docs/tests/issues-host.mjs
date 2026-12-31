@@ -105,7 +105,7 @@ export async function open({ kept = {}, ...state } = {}) {
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
     asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux",
     pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null,
-    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null }, state);
+    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null, trees: {}, blobs: {}, realGit: null }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
     // What a machine's system says it is: `app.uname`, or no such program when that is null.
@@ -113,19 +113,27 @@ export async function open({ kept = {}, ...state } = {}) {
     if (cmd === "tea") throw new Error("tea: no such program");
     // The launch guard (main.js, configCheck()). `app.commitsOf`: what a ref is (a branch is `oid-<name>`
     // unless it says otherwise; anything else isn't there). `app.configDiff["<a> <b>"]`: the agent
-    // configuration paths that differ between two commits (`app.diffs` lists the pairs asked), and
-    // `app.ownEdits` those changed and not committed. `app.gitBroken` names a git command that fails.
+    // configuration paths a branch at b changed since it left a (`git diff a...b`; `app.diffs` lists the
+    // pairs asked), and `app.ownEdits` those changed and not committed. `app.trees[commit]`: the symbolic
+    // links and submodules at a commit, as `git ls-tree -r -z` lists them, and `app.blobs[oid]` where a link
+    // points. `app.gitBroken` names a git command that fails. `app.realGit(args)`, when set, answers the
+    // guard's git commands from a real repository instead.
     const fail = stderr => ({ code: 128, stdout: "", stderr });
     if (cmd === "git" && app.gitBroken === args[0]) return fail(`fatal: ${args[0]} broke`);
+    const guard = ["diff", "ls-tree", "cat-file"].includes(args[0]) || (args[0] === "rev-parse" && args[1] === "--verify") || args[0] === "remote";
+    if (cmd === "git" && app.realGit && guard) return app.realGit(args);
+    if (args[0] === "ls-tree") return { code: 0, stdout: app.trees[args.at(-1)] ?? "", stderr: "" };
+    if (args[0] === "cat-file") return app.blobs[args.at(-1)] !== undefined ? { code: 0, stdout: app.blobs[args.at(-1)], stderr: "" } : fail("fatal: Not a valid object name");
     if (args[0] === "rev-parse" && args[1] === "--verify") {
       const ref = args[3].replace(/\^\{commit\}$/, ""), oid = app.commitsOf[ref] ?? (ref.startsWith("refs/heads/") ? `oid-${ref.slice(11)}` : null);
       return oid ? { code: 0, stdout: `${oid}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "" };
     }
     if (args[0] === "diff" && args.includes("--name-only")) {
       const at = args.indexOf("--"), revs = args.slice(4, at);
-      if (revs.length === 1) return { code: 0, stdout: app.ownEdits.map(p => `${p}\n`).join(""), stderr: "" };
-      app.diffs.push(revs.join(" "));
-      return { code: 0, stdout: (app.configDiff[revs.join(" ")] ?? []).map(p => `${p}\n`).join(""), stderr: "" };
+      if (revs.length === 1 && !revs[0].includes("...")) return { code: 0, stdout: app.ownEdits.map(p => `${p}\n`).join(""), stderr: "" };
+      const pair = revs.join(" ").replace("...", " ");
+      app.diffs.push(pair);
+      return { code: 0, stdout: (app.configDiff[pair] ?? []).map(p => `${p}\n`).join(""), stderr: "" };
     }
     if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2].endsWith("@{upstream}")) {
       const up = app.upstreams[args[2].replace("@{upstream}", "")];

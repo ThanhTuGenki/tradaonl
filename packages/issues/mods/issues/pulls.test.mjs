@@ -3,7 +3,10 @@
 // agent gets, the worktree, the reads and their races, and that nothing is written to GitHub.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { app, menu, node, open, pr, pulls, settle, stored } from "../../../../docs/tests/issues-host.mjs";
 
 const { normalizePull, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failedChecks } = pulls;
@@ -170,7 +173,7 @@ test("the Pull requests tab writes nothing to GitHub: its read is one GraphQL qu
   assert.doesNotMatch(source("main.js"), /exec\("gh"|"-X"|mutation|--method|"push"|"pr", "(merge|review|comment|edit|close|ready)"/);
   // The git commands of a worktree: a fetch, a new local branch, and reads.
   const git = [...source("main.js").matchAll(/(?:exec\("git", |git\()\["([a-z-]+)"/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(git)].sort(), ["diff", "for-each-ref", "remote", "rev-parse", "show-ref"]);
+  assert.deepEqual([...new Set(git)].sort(), ["cat-file", "diff", "for-each-ref", "ls-tree", "remote", "rev-parse", "show-ref"]);
   assert.deepEqual([...source("pulls.js").matchAll(/\[\["?([a-z]+)"?, |\["(branch)", "--track"/g)].map(m => m[1] ?? m[2]), ["fetch", "branch"]);
 });
 
@@ -508,11 +511,14 @@ test("the launch guard: an unchanged agent configuration starts at once, a chang
   const ask = () => p.panel.configAsk;
   assert.deepEqual(await start(), ["#3 t3"]);
   assert.deepEqual(app.diffs.splice(0), [DIFF], "the default branch's commit against HEAD's");
-  const diff = app.calls.find(c => c[0] === "diff" && c[4] === "def0001");
+  const diff = app.calls.find(c => c[0] === "diff" && c[4] === "def0001...c0ffee0");
+  assert.ok(diff, "three dots: what the branch changed since it left the default branch");
   assert.deepEqual(diff.slice(diff.indexOf("--") + 1), pulls.AGENT_CONFIG);
-  for (const name of ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".mcp.json", ".github/copilot-instructions.md", ".claude/**", ".codex/**", ".cursor/**", ".gemini/**"]) {
-    assert.ok(pulls.AGENT_CONFIG.includes(`:(glob,icase)**/${name}`), name);
-  }
+  const files = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".mcp.json", "opencode.json", "opencode.jsonc", ".cursorrules", ".windsurfrules", ".aider.conf.yml",
+    ".github/copilot-instructions.md", ".vscode/mcp.json"];
+  const dirs = [".claude", ".codex", ".cursor", ".gemini", ".opencode", ".agents", ".vibe", ".windsurf", ".amazonq", ".kiro", ".roo", ".junie", ".continue", ".clinerules",
+    ".github/instructions", ".github/agents", ".github/hooks"];
+  assert.deepEqual([...pulls.AGENT_CONFIG].sort(), [...files, ...dirs.flatMap(d => [d, `${d}/**`])].map(p => `:(glob,icase)**/${p}`).sort(), "a folder as an entry too: a link or a submodule in its place");
   // Each kind of change asks, and nothing starts.
   for (const path of ["CLAUDE.md", ".claude/settings.json", ".mcp.json", "packages/x/AGENTS.md"]) {
     app.configDiff[DIFF] = [path];
@@ -596,6 +602,100 @@ test("a worktree launch is checked on what the worktree will hold, not on the la
   p.panel.setTab("issues", p.cx); await settle();
   p.panel.begin(p.panel.issues[0], p.cx); await settle();
   assert.deepEqual([startedOf(), app.diffs.splice(0), workingTree()], [["worktree issue-3-t3"], [DIFF], 0]);
+});
+
+test("Start anyway reads the launched commit again: one that moved since the question asks once more", async () => {
+  const p = await open({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })] });
+  const issue = p.panel.issues[0], ask = () => p.panel.configAsk;
+  // A finding.
+  app.configDiff[DIFF] = ["CLAUDE.md"];
+  p.panel.begin(issue, p.cx); await settle();
+  app.commitsOf.HEAD = "c0ffee1"; app.configDiff["def0001 c0ffee1"] = ["CLAUDE.md"];
+  p.panel.configAnyway(issue, p.cx); await settle();
+  assert.deepEqual([startedOf(), ask()?.found.to], [[], "HEAD (c0ffee1)"]);
+  p.panel.configAnyway(issue, p.cx); await settle();
+  assert.deepEqual(startedOf(), ["#3 t3"]);
+  // No default branch: its key holds the commit too.
+  app.commitsOf = { HEAD: "c0ffee1" };
+  p.panel.begin(issue, p.cx); await settle();
+  app.commitsOf.HEAD = "c0ffee2";
+  p.panel.configAnyway(issue, p.cx); await settle();
+  assert.deepEqual([startedOf(), ask()?.found.to], [[], "HEAD (c0ffee2)"]);
+  p.panel.configAnyway(issue, p.cx); await settle();
+  assert.deepEqual(startedOf(), ["#3 t3"]);
+});
+
+test("agents whose configuration the list doesn't cover ask; links and submodules into the configuration ask", async () => {
+  assert.ok(["claude", "codex", "gemini", "opencode", "copilot"].every(k => pulls.COVERED_AGENTS.has(k)));
+  assert.ok(!pulls.COVERED_AGENTS.has("agy"));
+  for (const path of ["CLAUDE.md", "docs/AGENTS.override.md", "x/.claude/hooks/a.sh", ".claude", ".github/hooks/h.json", ".github/instructions", ".vscode/mcp.json", "a/.CLINERULES", "../.kiro/steering/x.md"]) {
+    assert.ok(pulls.isConfigPath(path), path);
+  }
+  for (const path of ["README.md", ".github/workflows/ci.yml", ".github/copilot-instructions.md/x", ".vscode/settings.json", "src/claude.ts", "agents/x.md"]) {
+    assert.ok(!pulls.isConfigPath(path), path);
+  }
+  const p = await open({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })] });
+  const issue = p.panel.issues[0], start = async () => { p.panel.begin(issue, p.cx); await settle(); return startedOf(); };
+  app.trees.c0ffee0 = ["100644 blob aaa\tREADME.md", "120000 blob b01\tdocs/link", "120000 blob b02\ttools/settings", "160000 commit c03\tvendor/lib"].map(e => `${e}\0`).join("");
+  app.blobs = { b01: "../README.md", b02: "../.claude/settings.json" };
+  assert.deepEqual(await start(), []);
+  assert.deepEqual([p.panel.configAsk.found.paths, p.panel.configAsk.found.links], [[], ["tools/settings → ../.claude/settings.json (symbolic link)"]]);
+  app.trees.c0ffee0 = "160000 commit c03\t.codex\0";
+  assert.deepEqual(await start(), []);
+  assert.deepEqual(p.panel.configAsk.found.links, [".codex (submodule)"]);
+  app.trees.c0ffee0 = "120000 blob b01\tdocs/link\x00160000 commit c03\tvendor/lib\0";
+  assert.deepEqual(await start(), ["#3 t3"], "a link and a submodule elsewhere");
+  app.gitBroken = "cat-file";
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.configAsk.found.why, /^git cat-file failed/);
+});
+
+// A real repository in a folder of its own, with git's own variables and the person's settings left out.
+function scratch() {
+  const dir = mkdtempSync(join(tmpdir(), "issues-guard-"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  Object.assign(env, { HOME: dir, XDG_CONFIG_HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" });
+  const git = (args, input) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8", input }).trim();
+  const write = (path, text) => { mkdirSync(join(dir, dirname(path)), { recursive: true }); writeFileSync(join(dir, path), text); };
+  const run = args => { const r = spawnSync("git", args, { cwd: dir, env, encoding: "utf8" }); return { code: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? String(r.error ?? "") }; };
+  git(["init", "-q", "-b", "main"]);
+  return { dir, git, write, run };
+}
+
+test("the launch guard on a real repository: what a branch changed since it left the default branch, its links and submodules", async () => {
+  const r = scratch(), git = (...args) => r.git(args);
+  const publish = () => { git("update-ref", "refs/remotes/origin/main", "main"); git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"); };
+  r.write("CLAUDE.md", "one\n"); r.write("README.md", "r\n");
+  git("add", "-A"); git("commit", "-qm", "one");
+  git("remote", "add", "origin", "https://github.com/me/a.git");
+  git("branch", "old");
+  r.write("CLAUDE.md", "two\n"); git("commit", "-qam", "the default branch changes its instructions");
+  publish();
+  const p = await open({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })], realGit: r.run });
+  const issue = p.panel.issues[0], start = async () => { p.panel.begin(issue, p.cx); await settle(); return startedOf(); };
+  const found = () => p.panel.configAsk?.found;
+  assert.deepEqual(await start(), ["#3 t3"], "on the default branch");
+  // A branch older than that change: it changed nothing itself.
+  git("checkout", "-q", "old");
+  assert.deepEqual(await start(), ["#3 t3"]);
+  // A branch that changes AGENTS.md, then merges the default branch: still its own change.
+  git("checkout", "-q", "-b", "feat");
+  r.write("sub/AGENTS.md", "mine\n"); git("add", "sub/AGENTS.md"); git("commit", "-qm", "agents");
+  git("merge", "-q", "--no-edit", "main");
+  assert.deepEqual(await start(), []);
+  assert.deepEqual(found().paths, ["sub/AGENTS.md"]);
+  // A symbolic link into the configuration, and a submodule in place of a configuration folder.
+  git("checkout", "-q", "-b", "links", "main");
+  const target = r.git(["hash-object", "-w", "--stdin"], ".claude/settings.json");
+  git("update-index", "--add", "--cacheinfo", `120000,${target},tools/settings`);
+  git("update-index", "--add", "--cacheinfo", `160000,${r.git(["rev-parse", "main"])},.codex`);
+  git("commit", "-qm", "links");
+  assert.deepEqual(await start(), []);
+  assert.deepEqual([found().paths, found().links], [[".codex"], [".codex (submodule)", "tools/settings → .claude/settings.json (symbolic link)"]]);
+  // No merge base with the default branch: it asks.
+  git("checkout", "-q", "--orphan", "lone"); git("commit", "-qm", "alone");
+  assert.deepEqual(await start(), []);
+  assert.match(found().why, /^git diff failed/);
 });
 
 test("a worktree's destination: an issue's branch name that is taken gets a number, a pull request's local branch must be its own", async () => {
