@@ -33,7 +33,7 @@ Each project's settings are in `~/hub/projects/<project>/project.md`. `hub proje
 
 Open it with **Hub** in the tradaonl tab bar's **⋯** menu. Choosing it again closes it. The flows under NEEDS YOU are also cards in [Commissions](commissions.md), where **Approve & merge…** opens the same merge dialog.
 
-- **Header:** the title in gold, the project dropdown (all projects, or one) and Refresh, which reads everything again. The icon spins while it reads. Under it, how many flows need you and how many run ("2 need you · 1 running"), in the projects shown.
+- **Header:** the title in gold, the project dropdown (all projects, or one) and Refresh, which reads everything again. The icon spins while it reads. Under it, how many flows need you and how many are under RUNNING, paused ones too ("2 need you · 1 running"), in the projects shown.
 - **NEEDS YOU:** flows waiting for an approval, a question, a blocked step, a pull request ready to merge, or a comment that needs you.
 - **RUNNING:** flows the agents are working on, and the paused ones, with what they wait for (CI, a mergeable state).
 - **QUICK ITEMS:** small things noted for later (`hub item add`).

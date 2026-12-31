@@ -300,6 +300,19 @@ test("each ribbon on the board has its word and color", () => {
   assert.deepEqual([texts(ribbon)[1], call(ribbon, "text_color")[0]], ["Ready to merge", "ansi2"]);
 });
 
+// The section reaches the card: an active flow held by a stranger's comment is under NEEDS YOU.
+test("an active flow under NEEDS YOU for an untrusted comment reads Needs you, not Running", () => {
+  const check = { flows: [{ project: "demo", flow: "01-x", part: 1, pr: 7, facts: null, events: [{ type: "comment", key: "c1", trusted: false, login: "eve" }] }] };
+  const root = board({ projects: [projectOf([flowOf()])] }, check);
+  assert.deepEqual(all(root).filter((n) => n.tag[1] === "heading").map((n) => n.tag[2]), ["section-needs"]);
+  assert.deepEqual(texts(byId(root, "row-demo/01-x").kids[1]), ["[sparkle]", "Needs you"]);
+});
+
+test("a card with no date shows no age", () => {
+  const card = byId(board({ projects: [projectOf([{ id: "01-x", error: "flow.json: bad" }])] }), "row-demo/01-x");
+  assert.deepEqual(texts(card.kids[0]), ["demo"]);
+});
+
 test("quick items stay 26 px rows and the section headings stay C.heading", () => {
   const root = board({ projects: [projectOf([flowOf()], [{ id: "i1", text: "Buy milk", done: false }])] });
   const item = byId(root, "item-demo#i1");
