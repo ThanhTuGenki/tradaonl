@@ -304,7 +304,12 @@ test("show --json lists the dispatched events no agent has logged as handled", {
   setup();
   setGh(pr({ statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }], comments: [{ id: "c1", author: { login: "carol" }, authorAssociation: "MEMBER", body: "nit" }] }));
   run(["pr-check", "--claim", "--json"]);
-  const show = () => run(["show", "01", "--json"]).json().unhandled;
+  const show = () => {
+    const unhandled = run(["show", "01", "--json"]).json().unhandled;
+    // the board's status has the same list, for its Continue button
+    assert.deepEqual(run(["status", "--json"]).json().projects[0].flows[0].unhandled, unhandled);
+    return unhandled;
+  };
   assert.deepEqual(show(), ["ci:bbb", "comment:c1"]);
   assert.equal(run(["log", "01", "handled ci:bbb: fixed the test", "--undo", "revert it"]).code, 0);
   assert.deepEqual(show(), ["comment:c1"]);

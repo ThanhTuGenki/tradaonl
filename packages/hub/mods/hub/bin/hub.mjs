@@ -183,8 +183,11 @@ function statusCmd(flags) {
   else projects = [currentProject(flags)];
   const out = projects.map((p) => {
     if (p.error) return p;
-    const flows = listFlows(p.name).map((e) =>
-      e.error ? { id: e.id, error: e.error } : { ...e.flow, dir: flowDir(p.name, e.flow.id) });
+    const flows = listFlows(p.name).map((e) => {
+      if (e.error) return { id: e.id, error: e.error };
+      const dir = flowDir(p.name, e.flow.id);
+      return { ...e.flow, dir, unhandled: unhandledEvents(e.flow, dir) }; // the board's Continue at a PR
+    });
     return { ...p, items: listItems(p.name), flows };
   });
   const text = out.map((p) => {

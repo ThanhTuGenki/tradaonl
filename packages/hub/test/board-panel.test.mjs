@@ -210,12 +210,12 @@ const withText = (root, s) => all(root).filter((n) => n.kids.includes(s));
 const MAIN = readFileSync(new URL("../mods/hub/main.js", import.meta.url), "utf8")
   .replace(/^import [^;]*;$/gm, "").replace("export default class ", "const Mod = class ");
 
-function board(status, prCheck = { flows: [] }, platform = "macos") {
+function board(status, prCheck = { flows: [] }, platform = "macos", herdr = {}) {
   const host = {
     div: () => el("div"), svg, v_flex: () => el("v_flex"), h_flex: () => el("h_flex"), Popover: { new: () => el("Popover") },
     theme: () => THEME, props: () => ({}), layout: () => null, shared: () => null, window: () => ({ platform }),
     C, localStorage: { getItem: () => null, setItem() {} },
-    ...model, ...panelHelpers, ...ribbons,
+    ...model, ...panelHelpers, ...ribbons, ...herdr,
   };
   const mod = runInNewContext(`${MAIN}\nnew Mod()`, { View: class {}, ...host });
   Object.assign(mod, { status, prCheck, statusError: null, checkError: null, statusRun: null, checkingPrs: false,
@@ -306,6 +306,17 @@ test("an active flow under NEEDS YOU for an untrusted comment reads Needs you, n
   const root = board({ projects: [projectOf([flowOf()])] }, check);
   assert.deepEqual(all(root).filter((n) => n.tag[1] === "heading").map((n) => n.tag[2]), ["section-needs"]);
   assert.deepEqual(texts(byId(root, "row-demo/01-x").kids[1]), ["[sparkle]", "Needs you"]);
+});
+
+test("Continue reads Go to agent while the flow's agent tab is open", () => {
+  const status = { projects: [projectOf([flowOf()])] };
+  const herdr = (address) => ({
+    shared: (k) => (k === "hub.agents" ? { "demo/01-x": { tab: "tb1", terminal: "t7", at: 0, queue: [] } } : null),
+    spaces: () => [{ id: "s", machine: null, tabs: [{ id: "tb1" }] }], agents: () => [{ address, tab: "tb1", status: "idle" }],
+  });
+  const words = (h) => texts(byId(board(status, { flows: [] }, "macos", h), "row-demo/01-x")).filter((s) => ["Continue", "Go to agent"].includes(s));
+  assert.deepEqual(words(herdr("t7")), ["Go to agent"]);
+  assert.deepEqual(words({}), ["Continue"]);
 });
 
 test("a card with no date shows no age", () => {
