@@ -32,3 +32,26 @@ test("the root background names theme colors, so the light theme gets a light on
   const { colors } = read("themes/fantasy-glass.json");
   for (const stop of background.gradient) assert.ok(stop in colors, `${stop} is a color of the theme`);
 });
+
+test("the sidebar, the terminal and the panel are cards on the desk, the status row under them all", () => {
+  const layout = read("layouts/tradaonl.json");
+  const find = (n, id) => (n.id === id ? n : (n.children ?? []).map((c) => find(c, id)).find(Boolean));
+  assert.equal(layout.type, "column");
+  assert.deepEqual(layout.children.map((c) => c.id), ["body", "status-row"]);
+  const body = find(layout, "body");
+  assert.deepEqual([body.padding, body.gap, body.children.map((c) => c.id)], [10, 10, ["sidebar", "work"]]);
+  for (const id of ["sidebar", "panel"]) {
+    const card = find(layout, id);
+    assert.deepEqual([card.background, card.border, card.radius], ["hover", { width: 1, color: "border" }, 14], id);
+  }
+  assert.equal(find(layout, "main-card").corners.outside, "canvas");
+  assert.deepEqual(find(layout, "sheet").gap, 10);
+});
+
+test("the desk option's glow is the mockup's picture, shipped with tradaonl Settings", () => {
+  const { options } = read("layouts/tradaonl.json");
+  assert.equal(options.desk.default, "glow");
+  const image = options.desk.set.glow.root.background.image;
+  assert.match(image, /^mods\/tradaonl-settings\//);
+  assert.ok(readFileSync(new URL(`../../packages/tradaonl-settings/${image}`, import.meta.url)).length > 1000);
+});

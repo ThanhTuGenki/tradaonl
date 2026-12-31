@@ -179,7 +179,8 @@ export default class BackForward extends View {
     // Inside, the same gesture goes through the block's own button handlers.
     const press = (e, cx) => this.mouseHistory(e, cx);
     const bindings = keys();
-    return h_flex().size_full().bg(t.chrome).px(6).gap(2).items_center()
+    // No fill: the status row sits on the desk (Fantasy Glass).
+    return h_flex().size_full().px(6).gap(2).items_center()
       .on_mouse_down_out(press)
       .on_mouse_down("back", press)
       .on_mouse_down("forward", press)

@@ -187,8 +187,8 @@ export default class QuickActions extends View {
     const name = "Quick Actions: click to open the list…";
     const bound = keys().find((k) => k.section === "global" && k.action === `mod.open:${MOD}`)?.keys;
     const tip = bound ? `${name} (${formatShortcut(bound, window()?.platform === "macos")})` : name;
+    // No fill: the status row sits on the desk (Fantasy Glass).
     return h_flex().id("qa-status").size_full().items_center().justify_center()
-      .bg(t.chrome)
       .child(C.icon(t, "qa-open", U.icon("actions"), tip, () => run("mod.open", { name: MOD }), { place: "status", name })
         .text_color(this.busy || anyRunning() ? t.working : t.muted));
   }
