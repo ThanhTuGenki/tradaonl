@@ -6,7 +6,7 @@ What your agents are waiting on, as cards in one panel: their questions, their d
 
 ## Open it
 
-Click **Commissions** (the sparkle), after Editor on the tradaonl tab bar, or press **Ctrl+Cmd+C** (**Alt+C** on Windows). The same button or key closes it. The button's badge counts the cards waiting in every space, also while the panel is closed. In a narrow window, or with Toolbar labels off, the button is an icon and keeps the count as a small badge on it. When the window is too narrow even for that, it moves into the tab bar's **⋯** menu with the other panels: the menu shows the count beside **Commissions**, and **⋯** carries it too, so the waiting count never leaves the bar. Point at a badge for its count in words.
+Click **Commissions** (the sparkle), first on the tradaonl tab bar, or press **Ctrl+Cmd+C** (**Alt+C** on Windows). The same button or key closes it. The button's badge counts the cards waiting in every space, also while the panel is closed. In a narrow window, or with Toolbar labels off, the button is an icon and keeps the count as a small badge on it. When the window is too narrow even for that, it moves into the tab bar's **⋯** menu with the other panels: the menu shows the count beside **Commissions**, and **⋯** carries it too, so the waiting count never leaves the bar. Point at a badge for its count in words.
 
 The panel's header says how many cards wait and how many you answered today. **This space | All** chooses between the cards of the space you are in and every card. Hub's cards have no space, so they show under **All** only. **Done N** at the foot opens today's answers; the count starts again at midnight. With nothing waiting the panel says "Nothing waiting for you".
 

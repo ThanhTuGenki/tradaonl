@@ -25,7 +25,7 @@ The surfaces:
 | Small dialog | Every other dialog: a name, a question, a form, the failed CI run. The player of Spotify Mini, a popup, takes only the form field from the small dialog, in colors of its own |
 | Picker | A popup with a search field over a list: Go To, Go to File, the Git branch picker, the file and commit picker of Git Diff. The list of Quick Actions is a picker inside a large window |
 | Context menu | A right-click menu, and every other menu except the list of a dropdown button |
-| Status row | The row under the sheet |
+| Status row | The row at the bottom of the window, under the cards |
 | Sidebar | The usage widget, Spaces, Agents and the row at the foot |
 
 ## Text sizes
@@ -80,7 +80,7 @@ Use theme colors only. Write no hex color, `rgb()` or color name outside the fil
 | `t.raised` | Secondary buttons, dropdown buttons, the box of a segmented control in a panel |
 | `t.background` | The inside of a field, apart from the filter field and the commit message |
 | `t.border`, `t.input` | Lines, the track of the bars in the sidebar, and the border of cards, badges, the filter field and the commit message. The border of the other fields, checkboxes and secondary buttons, and the track of a switch that is off |
-| `t.chrome` | The sidebar and the status row |
+| `t.chrome` | Surfaces without a card of their own. In the tradaonl layout the sidebar and the panel are glass cards (`t.hover` fill, `t.border` line, radius 14) and the status row has no fill: all three sit on the desk |
 | Portraits | The ring and the dot of an agent's portrait use the status colors: `t.working`, `t.blocked`, `t.done`, `t.ansi2` for success, `t.idle` at rest. A portrait never has a color of its own |
 
 The `fantasy-glass` theme (`themes/fantasy-glass.json`) is the dark half of the layout's theme (`paper` is the light half). Its hex values live in that file and in the layout, nowhere else: gold `t.accent` `#cdb27a`, rose `t.blocked` `#d88a8a`, `t.working` `#d9b878`, sky `t.done` `#93aed8`, green `t.ansi2` `#93c4a8`, violet `t.ansi5` `#b9a6e0`. A Commissions card's ribbon has the color of its kind: Question `t.accent`, Decision `t.done`, Approval `t.blocked`, Approve plan (Hub) `t.ansi5`, Ready to merge (Hub) `t.ansi2`, Needs you (Hub) `t.muted`, always with its word beside it. The card the keys act on has a `t.accent` border.
@@ -319,7 +319,7 @@ Four text marks are deliberate exceptions to "an icon is an SVG". Each sits in a
 | ✎ (pencil) | Spaces Sidebar, a row's tail: `✎3`, the files not committed, in `t.working` (`spaces-sidebar/main.js`) | A sign before a count, like `↑2` |
 | ❖ (Hub) | Spaces Sidebar, a Hub worktree's tail, in `t.ansi5` (`spaces-sidebar/main.js`); Commissions, the header of a Hub card (`HUB_MARK` in `commissions/main.js`) | One mark for Hub in both places, beside the word "Hub" or the PR |
 | ☾ (moon) | Spaces Sidebar, the idle fold under a space: "☾ 3 idle · oldest 9d" (`idle.js`, drawn in `agents.js`) | A sign before a count in a line of words |
-| ✦ (sparkle) | Status row: "✦ 12 today", the Commissions answered today (`commissionsPart()` in `hide-names/status-parts.js`) | The sparkle of Commissions as a character, in a line of text |
+| ✦ (sparkle) | Status row: "✦ 12 done today", the Commissions answered today (`commissionsPart()` in `hide-names/status-parts.js`) | The sparkle of Commissions as a character, in a line of text |
 
 ## Empty, loading and error
 
@@ -366,7 +366,10 @@ Four text marks are deliberate exceptions to "an icon is an SVG". Each sits in a
 | Git Diff | Line backgrounds at 25%, and a second tint for changed words | A changed word has to stand out in a changed line |
 | File Editor | The marks of changed lines are on a strip right of the text | Herdr lets no mod draw beside a line |
 | Tab row | Its buttons are icons unless "Toolbar labels" is on | Up to six buttons have to fit |
-| Status row | No line above it. It keeps the branch | A straight line would cut under the round corners of the sheet |
+| Status row | No line above it and no fill: it sits on the desk under the cards. It shows the quota and the figures only (no machine, branch, agents' count or palette hint) | The Fantasy Glass mockup; the sidebar's footer counts the agents |
+| Sidebar footer | "Settings" without "…", though it opens a large window | The mockup's, the owner's choice |
+| Sidebar ornament, color marks | `ornament.svg` (an outlined diamond drawn at 8 px, its stroke 3 of 24 units, so 1 px) and `diamond.svg` (an outline at 70 % alpha around a filled diamond) in `spaces-sidebar` | The mockup's ◇ and ◈: marks, not icons, so not 24 × 24 with a 2 px stroke |
+| Fold chevrons in the spaces tree | Only under the pointer, or while folded | The mockup shows none at rest |
 | Notifications | A fixed card of 340×72 px | Herdr lets only its own `toast` mod grow with the text |
 | Panes without the keyboard | A veil of 0.3, where core has 0.15 | The owner's choice, set in the layout |
 | Spotify Mini, player | Its own colors in place of those of `theme()`, under every theme: dark green with light text, Spotify's green for the border of the control that has the keyboard (a light one on the two green buttons), `#ff9b9b` for every error and for the border of a field with an error. For Apple Music, a dark red-grey with Music's red. Under a light theme its two fields are light with dark text | The owner chose Spotify's colors for the whole player. Herdr draws the cursor, the placeholder and the selection of a field in the theme's colors, and a mod cannot change them |

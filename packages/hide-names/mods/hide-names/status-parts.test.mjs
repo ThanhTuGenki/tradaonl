@@ -93,7 +93,7 @@ test("portsPart", () => {
 });
 
 test("commissionsPart: done today, hidden without a figure", () => {
-  assert.equal(commissionsPart(12), "✦ 12 today");
+  assert.equal(commissionsPart(12), "✦ 12 done today");
   for (const v of [0, null, undefined, NaN, "3"]) assert.equal(commissionsPart(v), null);
 });
 

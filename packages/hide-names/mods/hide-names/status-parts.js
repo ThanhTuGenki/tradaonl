@@ -95,5 +95,6 @@ export function devPorts(out) {
 export const portsPart = (n, machine = null) =>
   (!machine && Number.isInteger(n) && n > 0 ? `${n} ${n === 1 ? "port" : "ports"}` : null);
 
-/** "✦ 12 today": commissions done today (shared `commissions.doneToday`). */
-export const commissionsPart = (n) => (Number.isFinite(n) && n > 0 ? `✦ ${n} today` : null);
+/** "✦ 12 done today": commissions done today (shared `commissions.doneToday`), in the Commissions
+ * panel's words ("3 waiting · 12 done today"); none at 0. */
+export const commissionsPart = (n) => (Number.isFinite(n) && n > 0 ? `✦ ${n} done today` : null);

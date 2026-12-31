@@ -14,7 +14,7 @@ const flat = tools => [...tools.main, ...tools.more];
 test("panelTools splits definitions into main and more", () => {
   const issues = { id: "issues", content: { mod: "issues" } }, database = { id: "database", content: { mod: "database-explorer" } };
   const tools = panelTools({ children: [issues, search, database, changes, files] }, null);
-  assert.deepEqual(tools.main.map(b => [b.id, b.group, b.label, b.width]), [["files", "main", "Files", 64], ["changes", "main", "Git", 54]]);
+  assert.deepEqual(tools.main.map(b => [b.id, b.group, b.label, b.width]), [["files", "main", "Files", 64], ["changes", "main", "Changes", 86]]);
   assert.deepEqual(tools.more.map(b => [b.id, b.group, b.open]), [
     ["search", "more", "project-search.open"], ["database", "more", undefined], ["issues", "more", undefined]]);
   assert.deepEqual(tools.enabled, new Set(["files", "changes", "search", "database", "issues"]));
@@ -90,10 +90,10 @@ test("Herdr's Changes keeps its own label and does not qualify for the Git short
   assert.notEqual(main[1].mod, "git-panel");
 });
 
-test("Issues stands after Git, only while its block shows its mod and is not hidden", () => {
+test("Issues stands after Changes (the Git panel), only while its block shows its mod and is not hidden", () => {
   const issues = { id: "issues", content: { mod: "issues" } }, database = { id: "database", content: { mod: "database-explorer" } };
   const tools = panelTools({ children: [files, changes, database, search, issues] }, null);
-  assert.deepEqual(flat(tools).map(b => b.label), ["Files", "Git", "Search", "Databases", "Issues"]);
+  assert.deepEqual(flat(tools).map(b => b.label), ["Files", "Changes", "Search", "Databases", "Issues"]);
   assert.ok(tools.enabled.has("issues"), "a space's choice of it is restored");
   for (const child of [{ ...issues, hidden: true }, { id: "issues", content: { mod: "other" } }]) {
     const off = panelTools({ children: [files, child] }, ["files", "issues"]);
@@ -123,15 +123,15 @@ test("a tooltip has the key that is bound to what its button does, and Herdr's o
     .map(([section, keys, action]) => ({ section, keys, action }));
   const tips = (children, bindings) => flat(panelTools({ children })).map(b => tipOf(b.label, b.toggle, bindings));
   const database = { id: "database", content: { mod: "database-explorer" } };
-  assert.deepEqual(tips([files, changes, search, database], bindings), ["Files", "Git (⌃⌘G)", "Search", "Databases (⌃⌘D)"]);
-  assert.deepEqual(tips([changes, database], []), ["Git", "Databases"]);
+  assert.deepEqual(tips([files, changes, search, database], bindings), ["Files", "Changes (⌃⌘G)", "Search", "Databases (⌃⌘D)"]);
+  assert.deepEqual(tips([changes, database], []), ["Changes", "Databases"]);
   assert.deepEqual(tips([{ id: "changes", content: { mod: "changes" } }], bindings), ["Changes"]);
 });
 
 test("Hub stands after Extensions, only while its block shows its mod", () => {
   const extensions = { id: "extensions", content: { mod: "extensions" } }, hub = { id: "hub", type: "block", content: { mod: "hub" } };
   const tools = panelTools({ children: [hub, files, changes, search, extensions] }, null);
-  assert.deepEqual(flat(tools).map(b => [b.label, b.width]), [["Files", 64], ["Git", 54], ["Search", 78], ["Extensions", 102], ["Hub", 60]]);
+  assert.deepEqual(flat(tools).map(b => [b.label, b.width]), [["Files", 64], ["Changes", 86], ["Search", 78], ["Extensions", 102], ["Hub", 60]]);
   assert.equal(tools.more.at(-1).icon, "mods/hub/hub.svg");
   assert.ok(tools.enabled.has("hub"), "a space's choice of it is restored");
   for (const child of [{ ...hub, hidden: true }, { id: "hub", content: { mod: "other" } }]) {
@@ -222,13 +222,15 @@ const fitInput = (room, extra = {}) => {
   return { room, main: tools.main, more: tools.more, editor: true, labels: true, count: () => 0, ...extra };
 };
 
-test("at a wide width Editor, Files and Git show as pills with labels", () => {
+test("at a wide width Files and Changes show as pills with labels; Editor heads the more group of ⋯", () => {
   const fit = fitPanels(fitInput(600));
   assert.equal(fit.mode, "labels");
   assert.deepEqual(fit.pills.map(b => b.id), ["files", "changes"]);
   assert.deepEqual(fit.popup, []);
-  assert.equal(fit.editor, true);
+  assert.equal(fit.editor, false, "the mockup's bar has no Editor");
+  assert.deepEqual(fit.tail.map(b => [b.id, b.group]), [["editor", "more"]]);
   assert.equal(fit.more, true);
+  assert.deepEqual(fitPanels(fitInput(600, { editor: false })).tail, []);
 });
 
 test("a little narrower they keep to icons", () => {
