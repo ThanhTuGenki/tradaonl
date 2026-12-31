@@ -37,52 +37,28 @@
       ],
       "set": {
         "4": {
-          "main-card": {
-            "background": "canvas"
-          },
           "main": {
-            "background": "canvas",
             "content": {
               "pane": {
-                "gap": 4,
-                "border": {
-                  "width": 1,
-                  "color": "border"
-                }
+                "gap": 4
               }
             }
           }
         },
         "8": {
-          "main-card": {
-            "background": "canvas"
-          },
           "main": {
-            "background": "canvas",
             "content": {
               "pane": {
-                "gap": 8,
-                "border": {
-                  "width": 1,
-                  "color": "border"
-                }
+                "gap": 8
               }
             }
           }
         },
         "12": {
-          "main-card": {
-            "background": "canvas"
-          },
           "main": {
-            "background": "canvas",
             "content": {
               "pane": {
-                "gap": 12,
-                "border": {
-                  "width": 1,
-                  "color": "border"
-                }
+                "gap": 12
               }
             }
           }
@@ -367,15 +343,15 @@
                         {
                           "id": "main",
                           "type": "block",
-                          "background": "border",
+                          "background": "background",
                           "content": {
                             "tab": "active",
                             "pane": {
-                              "gap": 1,
+                              "gap": 2,
                               "background": "background",
                               "border": {
                                 "width": 1,
-                                "color": "background"
+                                "color": "border"
                               },
                               "focus": {
                                 "width": 1,
@@ -393,17 +369,14 @@
                                 },
                                 "program_background": true,
                                 "height": 32
-                              }
+                              },
+                              "radius": 10
                             }
                           }
                         }
                       ],
                       "radius": 14,
-                      "padding": 5,
-                      "border": {
-                        "width": 1,
-                        "color": "border"
-                      }
+                      "padding": 5
                     },
                     {
                       "id": "panel",

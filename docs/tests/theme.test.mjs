@@ -48,6 +48,9 @@ test("the sidebar, the terminal and the panel are cards on the desk, the status 
   // picture), and its 5 px padding keeps the square tab block inside the curve.
   const mainCard = find(layout, "main-card");
   assert.deepEqual([mainCard.radius, mainCard.padding, mainCard.corners], [14, 5, undefined]);
+  // Each pane is a rounded frame inside it (radius 10 nests in 14 less 5 px of padding), on the card's own color.
+  const pane = find(layout, "main").content.pane;
+  assert.deepEqual([pane.radius, pane.border, pane.corners, find(layout, "main").background], [10, { width: 1, color: "border" }, undefined, "background"]);
   assert.deepEqual(find(layout, "sheet").gap, 10);
 });
 
