@@ -314,9 +314,12 @@ test("Continue reads Go to agent while the flow's agent tab is open", () => {
     shared: (k) => (k === "hub.agents" ? { "demo/01-x": { tab: "tb1", terminal: "t7", at: 0, queue: [] } } : null),
     spaces: () => [{ id: "s", machine: null, tabs: [{ id: "tb1" }] }], agents: () => [{ address, tab: "tb1", status: "idle" }],
   });
-  const words = (h) => texts(byId(board(status, { flows: [] }, "macos", h), "row-demo/01-x")).filter((s) => ["Continue", "Go to agent"].includes(s));
+  const words = (h) => texts(byId(board(status, { flows: [] }, "macos", h), "row-demo/01-x")).filter((s) => ["Continue", "Go to agent", "Starting…"].includes(s));
   assert.deepEqual(words(herdr("t7")), ["Go to agent"]);
   assert.deepEqual(words({}), ["Continue"]);
+  // while the tab is being opened there is nothing to go to yet
+  const opening = { ...herdr("t7"), shared: (k) => (k === "hub.agents" ? { "demo/01-x": { tab: null, terminal: null, at: Date.now(), queue: [] } } : null) };
+  assert.deepEqual(words(opening), ["Starting…"]);
 });
 
 test("a card with no date shows no age", () => {

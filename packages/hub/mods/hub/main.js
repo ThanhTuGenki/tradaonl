@@ -92,8 +92,9 @@ const CARDS = `${MOD}.cards`, REQUEST = `${MOD}.request`;
 // so it outlives a reload and a restart, as the tabs do.
 const AGENTS = `${MOD}.agents`;
 let BORN = Date.now(); // when this module loaded: agents report again some seconds after a start
-const HANDING = new Map(); // row key -> when handOver() may act for it again (Infinity: it is sending)
-const SENT_MS = 10000, RESEND_MS = 30000;
+const HANDING = new Map(); // row key -> when handOver() may act for it again
+// SENDING_MS is past the 30 s after which Herdr stops hc(): a send whose copy closed is over by then.
+const SENT_MS = 10000, RESEND_MS = 30000, SENDING_MS = 60000;
 
 // One runner. The panel and the headless watcher (props `{ headless: true }`, the 0 px `hub-watch`
 // block, which starts with the window) share this module, so they share the board (BOARD, through
@@ -474,7 +475,14 @@ export default class Hub extends View {
   // when the flow's current part waits on its PR (asked of `hub show --json`).
   continueFlow(row, cx) {
     const key = rowKey(row), live = this.agentFor(key);
-    if (live) return this.goTo(live);
+    if (live) {
+      this.errors.delete(key);
+      return this.goTo(live);
+    }
+    if (!this.tabsRead()) {
+      this.errors.set(key, "Herdr is still reading this computer's tabs. Try again in a moment.");
+      return this.changed(cx);
+    }
     const flow = this.status?.projects?.find((p) => p.name === row.project)?.flows?.find((f) => f.id === row.flow);
     if (!needsEvents(flow)) return this.launch(row, continueTask(row.flow), cx, false);
     if (this.busy.has(key)) return;
@@ -529,6 +537,9 @@ export default class Hub extends View {
     return rec ? agentOf(rec, spaces(), agents(), Date.now(), BORN) : null;
   }
 
+  // Until this computer's tabs are read, every tab would look closed.
+  tabsRead() { return machines().find((m) => m.name === null)?.layout === "ready"; }
+
   goTo(live) {
     if (live.agent) run("agent.focus", { terminal: live.agent.address });
     else if (live.tab) run("tab.select", { id: live.tab });
@@ -537,7 +548,8 @@ export default class Hub extends View {
   // The tasks waiting for an open agent (the runner, every FOLLOW_MS): each is typed into its
   // terminal once it is idle, never while it works or asks something, one per turn. `hc send` itself
   // waits for a draft the person is typing and refuses (`--if idle`) an agent that is not idle; then
-  // it is tried again after RESEND_MS. A send that broke off may have arrived, so it is not repeated.
+  // it is tried again after RESEND_MS. So is one that Herdr stopped at 30 s: hc was still waiting for the
+  // draft and typed nothing. A task leaves the queue only once hc says it was sent.
   // When the tab was closed meanwhile, a new one is opened. Held while the flow is not active.
   handOver(cx) {
     const all = shared(AGENTS);
@@ -545,8 +557,7 @@ export default class Hub extends View {
     const now = Date.now();
     for (const [key, rec] of Object.entries(all)) {
       if (HANDING.get(key) > now) continue;
-      // Before this computer's tabs are read, every tab would look closed.
-      if (machines().find((m) => m.name === null)?.layout !== "ready") return;
+      if (!this.tabsRead()) return;
       const project = this.status.projects.find((p) => (p.flows ?? []).some((f) => rowKey({ project: p.name, flow: f.id }) === key));
       const flow = project?.flows.find((f) => rowKey({ project: project.name, flow: f.id }) === key);
       if (flow?.error || (!flow && this.status.projects.some((p) => p.error))) continue; // not readable now
@@ -564,19 +575,13 @@ export default class Hub extends View {
         continue;
       }
       if (!live.agent || (live.agent.status !== "idle" && live.agent.status !== "done")) continue;
-      HANDING.set(key, Infinity);
+      HANDING.set(key, now + SENDING_MS);
       cx.spawn(async (cx) => {
         await cx.sleep(0);
-        let wait = SENT_MS; // its status says working only a moment later
-        try {
-          const r = await hc(["send", "--json", "--if", "idle", "--", live.agent.address, task]);
-          if (r.code === 0) drop();
-          else wait = RESEND_MS;
-        } catch (e) {
-          drop();
-          this.errors.set(key, `Couldn't hand the work to the agent: ${e?.message ?? e}`);
-        }
-        HANDING.set(key, Date.now() + wait);
+        const r = await hc(["send", "--json", "--if", "idle", "--", live.agent.address, task]).catch(() => null);
+        if (r?.code === 0) drop();
+        // Sent: its status says working only a moment later.
+        HANDING.set(key, Date.now() + (r?.code === 0 ? SENT_MS : RESEND_MS));
         this.changed(cx);
       });
     }
@@ -590,8 +595,8 @@ export default class Hub extends View {
     if (auto) {
       if (this.launched.has(once)) return;
       this.launched.add(once);
-      if (this.agentFor(key)) {
-        const rec = this.record(key), queue = rec.queue ?? [];
+      if (this.agentFor(key) || !this.tabsRead()) {
+        const rec = this.record(key) ?? { tab: null, terminal: null, at: 0 }, queue = rec.queue ?? [];
         if (!queue.includes(task)) this.setRecord(key, { ...rec, queue: [...queue, task] });
         return;
       }
@@ -618,6 +623,8 @@ export default class Hub extends View {
 
   async start(req, task, auto) {
     const key = rowKey(req);
+    // No tab known: the work that waits (handOver()) gets one of its own.
+    const forget = () => { const queue = this.record(key)?.queue ?? []; this.setRecord(key, queue.length ? { tab: null, terminal: null, at: 0, queue } : null); };
     try {
       const project = this.status?.projects?.find((p) => p.name === req.project);
       const flow = project?.flows?.find((f) => f.id === req.flow);
@@ -627,10 +634,11 @@ export default class Hub extends View {
       if (!place.folder) throw new Error(`${req.project} has no repository folder`);
       const [name, args] = launchCommand(place, claude.run, task, flow?.title ?? req.flow, !auto);
       const made = await this.openTab(name, args);
-      this.setRecord(key, made && { tab: made.tab, terminal: made.terminal, at: Date.now(), queue: this.record(key)?.queue ?? [] });
+      if (!made) forget();
+      else this.setRecord(key, { tab: made.tab, terminal: made.terminal, at: Date.now(), queue: this.record(key)?.queue ?? [] });
       this.errors.delete(key);
     } catch (e) {
-      this.setRecord(key, null);
+      forget();
       this.errors.set(key, `Couldn't start the agent: ${e?.message ?? e}`);
     }
   }
@@ -768,11 +776,13 @@ export default class Hub extends View {
     const since = Date.parse(row.updated ?? "");
     // While its merge waits for the dialog, a row's Approve & merge is disabled.
     const asking = this.pending?.key === key;
-    const label = (a) => (a.type === "continue" && this.agentFor(key) ? GO_LABEL : ACTION_LABELS[a.type]);
+    const live = (row.actions ?? []).some((a) => a.type === "continue") ? this.agentFor(key) : null;
+    const starting = (a) => a.type === "continue" && Boolean(live) && !live.tab; // no tab to go to yet
+    const label = (a) => (a.type !== "continue" || !live ? ACTION_LABELS[a.type] : live.tab ? GO_LABEL : "Starting…");
     const buttons = (row.actions ?? []).filter((a) => ACTION_LABELS[a.type]).map((a) =>
       C.button(t, `${a.type}-${key}`, label(a), (cx) => this.act(row, a, cx),
         { place: "panel", kind: PRIMARY.has(a.type) ? "primary" : undefined, spin: busy === a.type, still: Boolean(busy),
-          off: asking && a.type === "approve-merge", tip: asking && a.type === "approve-merge" ? "Waiting for the merge dialog" : undefined }));
+          off: starting(a) || (asking && a.type === "approve-merge"), tip: asking && a.type === "approve-merge" ? "Waiting for the merge dialog" : undefined }));
     return v_flex().id(`row-${key}`).flex_none().p(10).gap(6).rounded(13).bg(t.surface).border_1().border_color(t.border)
       .child(h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
         .child(div().flex_1().min_w(0).truncate().child(where))

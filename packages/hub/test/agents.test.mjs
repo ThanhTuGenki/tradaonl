@@ -62,7 +62,7 @@ function setup({ flows = [flow()], tabs = ["tb0"], agents = [], rec, send = { co
     checking: () => false, appHome: () => "/app", home: () => "/home/me", props: () => ({}), theme: () => ({}), layout: () => null, window: () => null,
     localStorage: { getItem: () => null, setItem() {} },
   };
-  const mod = runInNewContext(`${MAIN};\n({ make: () => new Mod(), lead: (h) => { LEADER = h; }, born: (n) => { BORN = n; } })`, { View: class {}, ...host });
+  const mod = runInNewContext(`${MAIN};\n({ make: () => new Mod(), lead: (h) => { LEADER = h; }, later: (ms) => { for (const [k, v] of HANDING) HANDING.set(k, v - ms); }, born: (n) => { BORN = n; } })`, { View: class {}, ...host });
   const hub = mod.make();
   mod.born(0);
   const status = { projects: [{ name: "p", github: "o/r", auto_merge: true, repos: ["/w/p"], items: [], flows }] };
@@ -74,7 +74,7 @@ function setup({ flows = [flow()], tabs = ["tb0"], agents = [], rec, send = { co
   const settle = async () => { while (jobs.length) await jobs.shift(); };
   const opens = () => spy.exec.filter(([c]) => c === "herdr-app").map(([, a]) => [a[1], JSON.parse(a[2])]);
   const record = () => store.get("hub.agents")?.[KEY] ?? null;
-  return { hub, spy, store, world, cx, settle, opens, record, row: { project: "p", flow: "01-x" } };
+  return { later: mod.later, hub, spy, store, world, cx, settle, opens, record, row: { project: "p", flow: "01-x" } };
 }
 
 test("Continue with no agent opens a tab, shows it and remembers it", async () => {
@@ -146,7 +146,7 @@ test("two tasks go one at a time: the second waits for the agent's next turn to 
   assert.deepEqual(t.record().queue, ["b"]);
 });
 
-test("a send hc refuses is tried again later; one that broke off is not, and says so", async () => {
+test("a send hc refuses, or that times out behind the person's draft, is tried again later", async () => {
   const t = setup({ tabs: ["tb0", "tb1"], agents: [AGENT()], rec: { queue: [TASK] }, send: { code: 1, stdout: "", stderr: "not idle" } });
   t.hub.handOver(t.cx);
   await t.settle();
@@ -157,8 +157,12 @@ test("a send hc refuses is tried again later; one that broke off is not, and say
   const u = setup({ tabs: ["tb0", "tb1"], agents: [AGENT()], rec: { queue: [TASK] }, send: new Error("timed out") });
   u.hub.handOver(u.cx);
   await u.settle();
-  assert.deepEqual(u.record().queue, []); // it may have arrived: never typed twice
-  assert.match(u.hub.errors.get(KEY), /timed out/);
+  assert.deepEqual(u.record().queue, [TASK]); // Herdr's hc() stops at 30 s, before hc typed anything
+  u.world.send = { code: 0, stdout: "{}", stderr: "" };
+  u.later(61000);
+  u.hub.handOver(u.cx);
+  await u.settle();
+  assert.deepEqual([u.spy.hc.length, u.record().queue], [2, []]);
 });
 
 test("work left when the tab closed opens a new tab, in the background", async () => {
@@ -241,4 +245,44 @@ test("a tab that fails to open says why and leaves no record; without herdr-app 
   assert.equal(u.spy.runs.length, 1);
   assert.equal(u.spy.runs[0][0], "tab.new");
   assert.equal(u.record(), null); // its tab is not known
+});
+
+test("a send cut off when its copy closed is tried again by the next one", async () => {
+  const t = setup({ tabs: ["tb0", "tb1"], agents: [AGENT()], rec: { queue: [TASK] } });
+  t.hub.handOver({ ...t.cx, spawn() {} }); // cancelled: it never goes on
+  t.hub.handOver(t.cx);
+  await t.settle();
+  assert.equal(t.spy.hc.length, 0); // it could still be sending
+  t.later(61000);
+  t.hub.handOver(t.cx);
+  await t.settle();
+  assert.deepEqual([t.spy.hc.length, t.record().queue], [1, []]);
+});
+
+test("before this computer's tabs are read, work waits and Continue opens nothing", async () => {
+  for (const [rec, queue] of [[{ queue: ["old"] }, ["old", TASK]], [undefined, [TASK]]]) {
+    const t = setup({ tabs: [], layout: "unavailable", rec });
+    t.hub.launch(t.row, TASK, t.cx, true);
+    t.hub.handOver(t.cx);
+    await t.settle();
+    assert.deepEqual([t.opens(), t.record().queue, t.record().tab], [[], queue, rec ? "tb1" : null]);
+    t.hub.continueFlow(t.row, t.cx);
+    await t.settle();
+    assert.deepEqual([t.opens(), t.record().queue], [[], queue]);
+    assert.match(t.hub.errors.get(KEY), /still reading/);
+  }
+  // Read, with no tab for the flow: the waiting work opens one.
+  const t = setup({ layout: "loading" });
+  t.hub.launch(t.row, TASK, t.cx, true);
+  t.world.layout = "ready";
+  t.hub.handOver(t.cx);
+  await t.settle();
+  assert.deepEqual(t.opens().map(([, a]) => a.task), [TASK]);
+});
+
+test("a tab that fails to open for one task keeps the ones after it", async () => {
+  const t = setup({ rec: { queue: ["a", "b"] }, exec: async () => ({ code: 1, stdout: '{"error":"no"}', stderr: "" }) });
+  t.hub.handOver(t.cx);
+  await t.settle();
+  assert.deepEqual(t.record().queue, ["b"]);
 });
