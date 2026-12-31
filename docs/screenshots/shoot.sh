@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers
+#   diff images editor guides split files search goto issues ci-dash switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -154,6 +154,16 @@ s_issues() {
   h layout.select '{"stack":"panel-body","child":"issues"}'; h layout.resize '{"id":"panel","px":430}'
   nap 2; draw 6; nap 3; draw 4
   shot issues
+  h layout.select '{"stack":"panel-body","child":"files"}'
+}
+
+# CI Dash's Runs, from the gh stub's runs (build.sh): one running, one failed, some passed.
+# (`ci` is the Git panel's failed check, below.)
+s_ci-dash() {
+  zoom 1.6; h layout.hide '{"id":"sidebar"}'; h layout.show '{"id":"ci"}'; h layout.show '{"id":"panel"}'
+  h layout.select '{"stack":"panel-body","child":"ci"}'; h layout.resize '{"id":"panel","px":430}'
+  nap 2; draw 6; nap 3; draw 4
+  shot ci-dash
   h layout.select '{"stack":"panel-body","child":"files"}'
 }
 
@@ -506,7 +516,7 @@ PY
 
 steps=("$@")
 if [ ${#steps[@]} -eq 0 ]; then
-  steps=(diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools)
+  steps=(diff images editor guides split files search goto issues ci-dash switcher git sidebar stats agents window usage review history ci tools)
   # The Spotify step only when Spotify Mini is shipped.
   if compgen -G "$REPO/packages/*/mods/spotify-mini/mod.json" >/dev/null; then steps+=(spotify); fi
   steps+=(settings panes database providers)

@@ -77,6 +77,13 @@
       {"crop": [872, 70, 688, 980], "at": [806, 96], "width": 430}
     ]
   },
+  "ci-dash": {
+    "caption": "Watch the runs, start a workflow and fetch its artifacts.",
+    "shots": [
+      {"crop": [80, 130, 731, 900], "at": [578, 150], "width": 480},
+      {"crop": [872, 70, 688, 980], "at": [806, 96], "width": 430}
+    ]
+  },
   "tradaonl-settings": {
     "caption": "Choose features, external apps and usage settings.",
     "shots": [

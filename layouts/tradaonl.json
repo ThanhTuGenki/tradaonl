@@ -444,6 +444,14 @@
                               }
                             },
                             {
+                              "id": "ci",
+                              "type": "block",
+                              "hidden": true,
+                              "content": {
+                                "mod": "ci-dash"
+                              }
+                            },
+                            {
                               "id": "extensions",
                               "type": "block",
                               "content": {

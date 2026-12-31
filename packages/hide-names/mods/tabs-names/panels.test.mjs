@@ -287,3 +287,21 @@ test("the icon's badge gives its line height in px too", () => {
   const source = readFileSync(new URL("./main.js", import.meta.url), "utf8");
   assert.match(source, /line_height\(small \? "13px" : "15px"\)/);
 });
+
+test("CI stands after Issues, with its own icon and Ctrl+Cmd+A, only while its block shows CI Dash", () => {
+  const { tipOf } = functionsFrom(new URL("./main.js", import.meta.url), { View: class {}, formatShortcut, window: () => ({ platform: "macos" }) }, ["tipOf"]);
+  const issues = { id: "issues", content: { mod: "issues" } }, ci = { id: "ci", type: "block", content: { mod: "ci-dash" } };
+  const tools = panelTools({ children: [ci, files, changes, issues] }, null);
+  assert.deepEqual(tools.more.map(b => [b.id, b.label, b.icon, b.toggle]), [["issues", "Issues", "mods/issues/issues.svg", undefined], ["ci", "CI", "mods/ci-dash/ci.svg", "toggle-ci"]]);
+  assert.ok(tools.enabled.has("ci"), "a space's choice of it is restored");
+  const bindings = [{ section: "global", keys: "ctrl-cmd-a", action: "tabs-names.toggle-ci" }];
+  assert.equal(tipOf("CI", "toggle-ci", bindings), "CI (⌃⌘A)");
+  for (const child of [{ ...ci, hidden: true }, { id: "ci", content: { mod: "other" } }]) {
+    const off = panelTools({ children: [files, child] }, ["files", "ci"]);
+    assert.deepEqual(flat(off).map(b => b.id), ["files"]);
+  }
+  const keys = JSON.parse(readFileSync(new URL("../../../../keys.json", import.meta.url), "utf8"));
+  const windows = JSON.parse(readFileSync(new URL("../../../../keys.windows.json", import.meta.url), "utf8"));
+  assert.equal(keys["layout:tradaonl"]["ctrl-cmd-a"], "tabs-names.toggle-ci");
+  assert.equal(windows["layout:tradaonl"]["alt-shift-a"], "tabs-names.toggle-ci");
+});

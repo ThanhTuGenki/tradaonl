@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const key = "tradaonl.features";
-// Every optional block off but Issues, which the tests that use it turn on or off themselves.
-const allOff = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, commissions: false, hub: false };
+// Every optional block off (CI Dash too) but Issues, which the tests that use it turn on or off themselves.
+const allOff = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, commissions: false, hub: false, ci_dash: false };
 const layout = JSON.parse(readFileSync(new URL("../../../../layouts/tradaonl.json", import.meta.url), "utf8"));
 
 function setup(readTextFile) {
@@ -47,7 +47,7 @@ test("late migration cannot overwrite a change or an active layout switch", asyn
 test("the status block shows only installed, enabled features and hides them without editing the layout file", async () => {
   const h = setup(async path => path.includes("/spotify-mini/") ? null : "{}");
   assert.equal(h.find(layout, "status").content.props.manageFeatures, true);
-  h.values[key] = { agent_usage: false, issues: false, commissions: false, hub: false };
+  h.values[key] = { agent_usage: false, issues: false, commissions: false, hub: false, ci_dash: false };
   await h.syncBlocks();
   assert.deepEqual(h.calls, [["layout.show", "database"], ["layout.show", "machine-stats"]]);
   const block = h.find(layout, "machine-stats");
@@ -119,7 +119,7 @@ test("watch only for missing enabled packages, and release the watch on disable"
     return pending;
   };
   // tradaonl: no Spotify Mini block in the layout, so Databases (hidden by default) is the missing package.
-  h.values[key] = { machine_stats: false, agent_usage: false, issues: false, commissions: false, hub: false };
+  h.values[key] = { machine_stats: false, agent_usage: false, issues: false, commissions: false, hub: false, ci_dash: false };
   h.followBlocks(owner, cx);
   h.followBlocks(owner, cx);
   await new Promise(resolve => setImmediate(resolve));
@@ -135,7 +135,7 @@ test("the Commissions and Hub watchers are hidden in the file and shown once the
   for (const id of ["commissions-watch", "hub-watch"]) assert.equal(find(id).hidden, true, id);
   // Installed and on (the default: no switch is false).
   const h = setup(async path => /\/(commissions|hub)\//.test(path) ? "{}" : null);
-  h.values[key] = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, issues: false };
+  h.values[key] = { agent_usage: false, machine_stats: false, database_explorer: false, spotify_mini: false, issues: false, ci_dash: false };
   await h.syncBlocks();
   assert.deepEqual(h.calls, [["layout.show", "commissions-watch"], ["layout.show", "hub-watch"]]);
   // Not installed: nothing is shown, and the check reports a missing package to wait for.
@@ -148,7 +148,7 @@ test("the Commissions and Hub watchers are hidden in the file and shown once the
   block.hidden = false;
   try {
     const off = setup(async () => "{}");
-    off.values[key] = { ...allOff, issues: false, commissions: false, hub: false };
+    off.values[key] = { ...allOff, issues: false, commissions: false, hub: false, ci_dash: false };
     await off.syncBlocks();
     assert.deepEqual(off.calls, [["layout.hide", "hub-watch"]]);
   } finally { block.hidden = true; }
@@ -217,4 +217,22 @@ test("the status row's quota poll: a 0 px headless copy of the widget, shown whi
     await off.syncBlocks();
     assert.deepEqual(off.calls, [["layout.hide", "usage-watch"]]);
   } finally { watch.hidden = true; }
+});
+
+test("CI Dash: hidden in the file, shown once installed and on, hidden again when switched off", async () => {
+  const block = find("ci");
+  assert.equal(block.hidden, true);
+  assert.equal(block.content.mod, "ci-dash");
+  assert.equal(block.content.props, undefined, "no props: it draws bare inside the sheet");
+  const h = setup(async path => path.includes("/ci-dash/") ? "{}" : null);
+  h.values[key] = { ...allOff, issues: false, ci_dash: true };
+  await h.syncBlocks();
+  assert.deepEqual(h.calls, [["layout.show", "ci"]]);
+  block.hidden = false;
+  try {
+    const off = setup(async () => "{}");
+    off.values[key] = { ...allOff, issues: false, ci_dash: false };
+    await off.syncBlocks();
+    assert.deepEqual(off.calls, [["layout.hide", "ci"]]);
+  } finally { block.hidden = true; }
 });

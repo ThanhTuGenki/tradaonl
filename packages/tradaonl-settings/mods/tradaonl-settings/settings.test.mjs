@@ -365,7 +365,7 @@ test("Features switches share choices across layouts and keep the interval throu
     toggle: (_t, id, label, on, click) => controls.set(id, { on, click }),
     segmented: (_t, id, choices, value, click) => controls.set(id, { choices, value, click }),
   });
-  const keys = ["machine_stats", "spotify_mini", "agent_usage", "container_discovery", "agent_tasks", "issues", "holiday_goodies"];
+  const keys = ["machine_stats", "spotify_mini", "agent_usage", "container_discovery", "agent_tasks", "issues", "ci_dash", "holiday_goodies"];
   mod.available = { ...Object.fromEntries(keys.map(k => [k, true])), music_player: true };
   mod.platform = "macos";
   mod.features({});
@@ -376,6 +376,7 @@ test("Features switches share choices across layouts and keep the interval throu
   // Each feature is under the part of the window it shows in.
   assert.deepEqual(groups.map(group => group.slice(0, 3)), [["Sidebar", "Agent Usage", "Machine Stats"], ["Right panel", "Issues", "Database Explorer"],
     ["Tabs and pane headers", "Toolbar labels", "Holiday Goodies"], ["Status bar", "Music player", "Music app"]]);
+  assert.equal(groups[1][3], "CI Dash", "CI Dash after Database Explorer, as its button follows Issues");
   // The labels are no feature: their switch has a key of its own, and is on at first.
   assert.equal(controls.get("toolbar-labels").on, true);
   controls.get("toolbar-labels").click();

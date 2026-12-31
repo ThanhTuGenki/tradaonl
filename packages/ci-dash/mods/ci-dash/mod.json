@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "CI",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "CI: Refresh",
+      "command": "ci-dash.refresh",
+      "group": "CI",
+      "words": "github actions workflow runs reload"
+    }
+  ]
+}
