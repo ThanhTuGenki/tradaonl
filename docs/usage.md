@@ -1,6 +1,6 @@
 # Agent Usage
 
-Open **Agent Usage** from the command palette, click the widget above Spaces or press Cmd+Shift+U (Alt+Shift+U with the Windows keymap). By default, the dashboard shows how long your limits may last and which projects used tokens on this computer and connected machines.
+Open **Agent Usage** from the command palette, click the limits in the status bar (or **Usage** there before the first reading) or press Cmd+Shift+U (Alt+Shift+U with the Windows keymap). By default, the dashboard shows how long your limits may last and which projects used tokens on this computer and connected machines.
 
 [Setup by agent](#what-works-out-of-the-box) · [Settings](#settings) · [Forecasts](#will-it-last) · [Sidebar](#the-sidebar-widget) · [Keys](#keys) · [Data sources](#where-the-figures-come-from)
 
@@ -276,6 +276,8 @@ The calendar shows the last twelve months, busiest day, active days and longest 
 If Codex briefly reports a later reset and then returns to the original window, the temporary window is omitted. A dashed outline marks a week that ended early. Hover to see how long it lasted and how early it reset.
 
 ## The sidebar widget
+
+The tradaonl layout doesn't show the widget: its status bar shows Claude's 5-hour and weekly limits and Codex's, read in the background as the widget reads them (every minute, Codex every 5 minutes, while Herdr is in front), and a click there opens Agent Usage. Layouts that place the widget (`agent-usage` with `{ "role": "side" }`) get what follows.
 
 Each subscription gets a row for its most urgent limit. Click the readings to open the dashboard or the compact list in [Simple mode](#simple-mode). The widget starts at 62 px, grows to 84 px for three rows and reaches 144 px for six. Extra rows scroll. A custom height stays in place.
 

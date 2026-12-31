@@ -8,7 +8,25 @@ export const quotaTone = (pct) => (pct >= 80 ? "blocked" : pct >= 50 ? "working"
 // A reading counts while it has a figure and its window has not reset since.
 const live = (x, now) => Number.isFinite(x?.pct) && !(x.resets > 0 && x.resets <= now);
 
-/** [{ label, pct, tone }] from shared `agent-usage.limits`: Claude 5h, Claude 7d, Codex. */
+/** The limits the status row reads: the dashboard's (`agent-usage.limits`) or the background poll's
+ * (`agent-usage.polled`), whichever was published later, agent by agent. An agent the newer one lacks
+ * keeps the other's reading. Each `at` is when its publisher read the figures. */
+export function freshLimits(dashboard, polled) {
+  const d = dashboard && typeof dashboard === "object" ? dashboard : null;
+  const p = polled && typeof polled === "object" ? polled : null;
+  if (!p) return d;
+  if (!d) return p;
+  const [newer, older] = (p.at ?? 0) >= (d.at ?? 0) ? [p, d] : [d, p];
+  return { ...d, claude: newer.claude ?? older.claude ?? null, codex: newer.codex ?? older.codex ?? null };
+}
+
+/** The status row's quota: quotaParts() of freshLimits(), or none while Agent Usage is switched off
+ * (`on` false), whatever readings are kept. */
+export function usageQuota(dashboard, polled, on, now = Date.now()) {
+  return on ? quotaParts(freshLimits(dashboard, polled), now) : [];
+}
+
+/** [{ label, pct, tone }] from the limits (freshLimits()): Claude 5h, Claude 7d, Codex. */
 export function quotaParts(limits, now = Date.now()) {
   if (!limits || typeof limits !== "object") return [];
   const out = [];
@@ -18,6 +36,14 @@ export function quotaParts(limits, now = Date.now()) {
   const codex = limits.codex;
   add("Codex", live(codex?.week, now) ? codex.week : codex?.short);
   return out;
+}
+
+/** What the status row offers for Agent Usage: "quota" (the figures, a click opens the dialog), "entry" (a
+ * muted "Usage" that opens it, before any reading), or null (the package missing or switched off: only
+ * the figures, if any were kept). */
+export function usageEntry(quota, installed, on) {
+  if (!installed || !on) return null;
+  return quota?.length ? "quota" : "entry";
 }
 
 // The collector publishes at least once a minute: older figures are an old sample (stats-row.js, STALE_MS).
@@ -69,5 +95,6 @@ export function devPorts(out) {
 export const portsPart = (n, machine = null) =>
   (!machine && Number.isInteger(n) && n > 0 ? `${n} ${n === 1 ? "port" : "ports"}` : null);
 
-/** "✦ 12 today": commissions done today (shared `commissions.doneToday`). */
-export const commissionsPart = (n) => (Number.isFinite(n) && n > 0 ? `✦ ${n} today` : null);
+/** "✦ 12 done today": commissions done today (shared `commissions.doneToday`), in the Commissions
+ * panel's words ("3 waiting · 12 done today"); none at 0. */
+export const commissionsPart = (n) => (Number.isFinite(n) && n > 0 ? `✦ ${n} done today` : null);

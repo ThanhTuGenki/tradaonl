@@ -4,15 +4,23 @@ import { platform } from "os";
 import { appHome, layout, readTextFile, run, shared, setShared, watchFolder } from "herdr";
 
 const KEY = "tradaonl.features";
+// [preference, block id, mod, shown]. `shown: false`: kept hidden whatever the preference, and hidden
+// again if an earlier version showed it (a saved Show click outlives the file's `hidden`). The usage
+// widget (`usage-side`) is one since Fantasy Glass: the quota is in the status row, the sidebar is one
+// tree. The block stays in the file, hidden, for other layouts' sake and older homes. The status row's
+// quota keeps fresh through `usage-watch`, a 0 px copy of the widget that draws nothing and polls.
 const blocks = [
   ["database_explorer", "database", "database-explorer"],
   ["spotify_mini", "spotify-status", "spotify-mini"],
   ["machine_stats", "machine-stats", "machine-stats"],
-  ["agent_usage", "usage-side", "agent-usage"],
+  ["agent_usage", "usage-side", "agent-usage", false],
+  ["agent_usage", "usage-watch", "agent-usage"],
   ["issues", "issues", "issues"],
   ["commissions", "commissions-watch", "commissions"],
   ["hub", "hub-watch", "hub"],
 ];
+// Whether the block should show now: supported here, its preference not false, and not kept hidden.
+const wanted = (prefs, key, shown, supported = true) => supported && shown !== false && prefs?.[key] !== false;
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -58,13 +66,13 @@ export async function syncBlocks() {
   const prefs = shared(KEY);
   if (!prefs) return false;
   const tree = layout();
-  const missing = await Promise.all(blocks.map(async ([key, id, mod]) => {
+  const missing = await Promise.all(blocks.map(async ([key, id, mod, shown]) => {
     const block = find(tree, id);
     const supported = key !== "spotify_mini" || mac;
-    const on = supported && prefs[key] !== false;
+    const on = wanted(prefs, key, shown, supported);
     if (block?.content?.mod !== mod || Boolean(block.hidden) !== on) return;
     const manifest = await readTextFile(appHome() + "/mods/" + mod + "/mod.json").catch(() => null);
-    if (shared("layout") !== name || (supported && shared(KEY)?.[key] !== false) !== on) return;
+    if (shared("layout") !== name || wanted(shared(KEY), key, shown, supported) !== on) return;
     if (manifest == null) return on;
     // A panel turned off while it is the one shown gives its place to Files (else the stack's first).
     const stack = on ? null : stackShowing(layout(), id);
@@ -84,8 +92,8 @@ export function followBlocks(owner, cx) {
   // whether a block's visibility is off its preference: once syncBlocks has fixed it the signature
   // changes once more and the next check finds nothing to do, so this never loops.
   const tree = layout();
-  const signature = JSON.stringify(blocks.map(([key, id, mod]) => {
-    const block = find(tree, id), on = prefs[key] !== false;
+  const signature = JSON.stringify(blocks.map(([key, id, mod, shown]) => {
+    const block = find(tree, id), on = wanted(prefs, key, shown);
     return [on, block?.content?.mod === mod, block?.content?.mod === mod && Boolean(block.hidden) === on];
   }));
   if (signature === owner.featureSignature) return;

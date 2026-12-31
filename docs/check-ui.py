@@ -39,6 +39,7 @@ COLOR_FILES = {
     "spaces-sidebar/appearance.js": None, "spaces-sidebar/colors.js": None, "spaces-sidebar/marks.js": None,
     "agent-usage/main.js": None, "spotify-mini/views.js": None, "git-panel/writer-claude.js": None,
     "side-names/spaces.js": None, "tabs-names/main.js": None,
+    "hide-names/desk-ink.js": None, "back-and-forward/desk-ink.js": None, "quick-actions/desk-ink.js": None,
     "holiday-goodies/goodies.js": None, "holiday-goodies/mascots.js": None,
     "issues/main.js": ("#ededed",),
 }

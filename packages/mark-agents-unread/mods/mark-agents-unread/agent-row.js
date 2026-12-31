@@ -258,6 +258,18 @@ function fold(t, a, subs, { folded, forced }, listed) {
 
 const NO_HELPERS = { folded: false, forced: false };
 
+// The shown agent's row. In the spaces tree (`unified`), the Fantasy Glass card: a 1 px border, rose
+// while it needs you, else gold, over a faint gold fill; in the list, the flat `t.selected`.
+function selectedLook(el, t, a, unified) {
+  if (!a.focused) return el;
+  if (!unified) return el.bg(t.selected);
+  return el.bg(t.accent + "14").border_1().border_color((a.status === "blocked" ? t.blocked : t.accent) + "55");
+}
+
+// In the spaces tree the helpers' chevron shows only under the pointer, or folded (the mockup has none
+// at rest); the list keeps it.
+const showsFold = (hovered, helpers, unified) => !unified || hovered || helpers.folded || helpers.forced;
+
 function helperName(k, hidden) {
   const name = k.name || k.template;
   return name ? (hidden ? alias.label(name, k.program?.name) : name) : k.program?.name || (hidden ? "Helper" : k.address);
@@ -328,7 +340,7 @@ export function agentRow(t, a, o) {
     .rounded(7)
     .flex_none()
     .items_center()
-    .when(a.focused, (el) => el.bg(t.selected))
+    .when(a.focused, (el) => selectedLook(el, t, a, unified))
     .hover((s) => s.bg(t.hover))
     .cursor_pointer()
     // Herdr draws an empty box for an empty tooltip.
@@ -349,7 +361,7 @@ export function agentRow(t, a, o) {
       .when(full && Boolean(more), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${more}`))))
     .when(Boolean(machine), (el) => el.child(div().text_size(10).text_color(t.dim).child(machine)))
     .when(Boolean(chip), (el) => el.child(chip))
-    .when(subs.length > 0, (el) => el.child(fold(t, a, subs, helpers, listed)))
+    .when(subs.length > 0 && showsFold(hovered, helpers, unified), (el) => el.child(fold(t, a, subs, helpers, listed)))
     .when(hovered, (el) => el.child(pin()))
     .when(hovered && closable, (el) => el.child(close()))
     .when(!hovered && Boolean(when), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration(now - when))))
@@ -393,7 +405,7 @@ function twoLines(t, a, o, line2, handoff, mod) {
     .rounded(7)
     .flex_none()
     .items_center()
-    .when(a.focused, (el) => el.bg(t.selected))
+    .when(a.focused, (el) => selectedLook(el, t, a, unified))
     .hover((s) => s.bg(t.hover))
     .cursor_pointer()
     .when(Boolean(tip), (el) => el.tooltip(tip))
@@ -412,7 +424,7 @@ function twoLines(t, a, o, line2, handoff, mod) {
           .child(full && more ? `${name} · ${more}` : name))
         .when(Boolean(machine), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(machine)))
         .when(Boolean(chip), (el) => el.child(chip))
-        .when(subs.length > 0, (el) => el.child(fold(t, a, subs, helpers, listed)))
+        .when(subs.length > 0 && showsFold(hovered, helpers, unified), (el) => el.child(fold(t, a, subs, helpers, listed)))
         .when(hovered, (el) => el.child(tool("pin", `mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`, isPinned ? "Unpin" : "Pin to the top", () => pins.toggle(a))))
         .when(hovered && closable, (el) => el.child(tool("close", "mods/pane/close.svg", "Close", () => run("pane.close", { pane: a.pane })))))
       .child(line2))

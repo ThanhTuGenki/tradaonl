@@ -25,7 +25,7 @@ The surfaces:
 | Small dialog | Every other dialog: a name, a question, a form, the failed CI run. The player of Spotify Mini, a popup, takes only the form field from the small dialog, in colors of its own |
 | Picker | A popup with a search field over a list: Go To, Go to File, the Git branch picker, the file and commit picker of Git Diff. The list of Quick Actions is a picker inside a large window |
 | Context menu | A right-click menu, and every other menu except the list of a dropdown button |
-| Status row | The row under the sheet |
+| Status row | The row at the bottom of the window, under the cards |
 | Sidebar | The usage widget, Spaces, Agents and the row at the foot |
 
 ## Text sizes
@@ -80,7 +80,7 @@ Use theme colors only. Write no hex color, `rgb()` or color name outside the fil
 | `t.raised` | Secondary buttons, dropdown buttons, the box of a segmented control in a panel |
 | `t.background` | The inside of a field, apart from the filter field and the commit message |
 | `t.border`, `t.input` | Lines, the track of the bars in the sidebar, and the border of cards, badges, the filter field and the commit message. The border of the other fields, checkboxes and secondary buttons, and the track of a switch that is off |
-| `t.chrome` | The sidebar and the status row |
+| `t.chrome` | Surfaces without a card of their own. In the tradaonl layout the sidebar and the panel are glass cards (`t.hover` fill, `t.border` line, radius 14) and the status row has no fill: all three sit on the desk |
 | Portraits | The ring and the dot of an agent's portrait use the status colors: `t.working`, `t.blocked`, `t.done`, `t.ansi2` for success, `t.idle` at rest. A portrait never has a color of its own |
 
 The `fantasy-glass` theme (`themes/fantasy-glass.json`) is the dark half of the layout's theme (`paper` is the light half). Its hex values live in that file and in the layout, nowhere else: gold `t.accent` `#cdb27a`, rose `t.blocked` `#d88a8a`, `t.working` `#d9b878`, sky `t.done` `#93aed8`, green `t.ansi2` `#93c4a8`, violet `t.ansi5` `#b9a6e0`. A Commissions card's ribbon has the color of its kind: Question `t.accent`, Decision `t.done`, Approval `t.blocked`, Approve plan (Hub) `t.ansi5`, Ready to merge (Hub) `t.ansi2`, Needs you (Hub) `t.muted`, always with its word beside it. The card the keys act on has a `t.accent` border.
@@ -96,6 +96,7 @@ The files that may hold hex colors, by mod:
 | `side-names`: `spaces.js`. `tabs-names`: `main.js` | Copied from the originals: the space colors, and the ink on a program's own background |
 | `holiday-goodies`: `goodies.js`, `mascots.js` | Pictures. A picture cannot follow the theme |
 | `issues`: `main.js` | `#ededed`, the color GitHub gives a new label |
+| `hide-names`: `desk-ink.js`, `back-and-forward`: `desk-ink.js`, `quick-actions`: `desk-ink.js` | Fantasy Glass's colors for the status row on the tradaonl layout's Glow desk, a dark picture whatever the theme: under a light theme the row draws light on dark (`deskInk()`) |
 | Every file | `#00000000`, which is no color |
 
 An SVG file may hold the colors of a brand or a picture. Every other SVG is drawn in `currentColor`.
@@ -208,6 +209,7 @@ The list of Quick Actions uses this frame, field, row colors and footer. The hei
 | A row or a block that lights under the pointer | `rounded(7)`. On the rail: 26 px, `rounded(6)` (core) |
 | State of an agent | The mark of `status()` in `agent-row.js`, everywhere in the sidebar. On a two-line agent row, the ring of `portrait()` there takes its place, with the state in words as its label and tooltip |
 | Helper rows under an agent | 22 px, the tree lines in `t.accent` + `33` |
+| Project row and its child rows (not core) | The project row is a space row: 30 px, the name in the serif. A child row (a worktree, or a space under its project row) is 22 px, a 13 px branch icon in the mark's slot (a folder icon for a space outside Git), 13 px text in `t.muted` (`t.foreground` when shown) |
 
 ## Controls
 
@@ -286,7 +288,7 @@ When to use which:
   - the panels: Files, Search, Issues, Git, Databases
   - programs, services, places and formats: GitHub, Git, VS Code, Finder, Trash, Recycle Bin, Docker, DDEV, Claude Code, Codex, Copilot, Spotify, Herdr, Markdown, SQL, CSV, JSON, HTML, SVG, PDF, ID, URL
   - the names of keys: Enter, Esc, Cmd, Page Up
-- **A feature has one name**, the one in the README. Side panels have the short titles of the table above: the feature is "Git Panel" and its header reads "Git".
+- **A feature has one name**, the one in the README. Side panels have the short titles of the table above: the feature is "Git Panel" and its header reads "Git". One exception: its button on the tradaonl tab bar reads "Changes" (see the exceptions below).
 - **"…"** (one character, not three dots) ends every menu item and button that opens a small dialog, a large window or a picker, or that asks for more before it acts, also in a form that opens in place ("Edit…"). An icon-only button has it in its tooltip. An item that acts at once, or that opens a pane, a panel or a web page, has none. A button that opens a menu or a dropdown list has none. A dropdown button shows the current choice, without "…". A placeholder has it only in a "Go to…" field: "Go to a file, or name:12 for a line…", but "Filter rows".
 - **One word for one thing.** "description", not "body". "space", not "workspace". "Try again", not "Retry". "Show less", not "Show fewer". At the start of a message "Couldn't", not "Could not". An item in a menu and a button that do the same thing have the same words.
 - **Quotes around a name** are curly: Rename “notes.md”.
@@ -318,7 +320,7 @@ Four text marks are deliberate exceptions to "an icon is an SVG". Each sits in a
 | ✎ (pencil) | Spaces Sidebar, a row's tail: `✎3`, the files not committed, in `t.working` (`spaces-sidebar/main.js`) | A sign before a count, like `↑2` |
 | ❖ (Hub) | Spaces Sidebar, a Hub worktree's tail, in `t.ansi5` (`spaces-sidebar/main.js`); Commissions, the header of a Hub card (`HUB_MARK` in `commissions/main.js`) | One mark for Hub in both places, beside the word "Hub" or the PR |
 | ☾ (moon) | Spaces Sidebar, the idle fold under a space: "☾ 3 idle · oldest 9d" (`idle.js`, drawn in `agents.js`) | A sign before a count in a line of words |
-| ✦ (sparkle) | Status row: "✦ 12 today", the Commissions answered today (`commissionsPart()` in `hide-names/status-parts.js`) | The sparkle of Commissions as a character, in a line of text |
+| ✦ (sparkle) | Status row: "✦ 12 done today", the Commissions answered today (`commissionsPart()` in `hide-names/status-parts.js`) | The sparkle of Commissions as a character, in a line of text |
 
 ## Empty, loading and error
 
@@ -365,13 +367,17 @@ Four text marks are deliberate exceptions to "an icon is an SVG". Each sits in a
 | Git Diff | Line backgrounds at 25%, and a second tint for changed words | A changed word has to stand out in a changed line |
 | File Editor | The marks of changed lines are on a strip right of the text | Herdr lets no mod draw beside a line |
 | Tab row | Its buttons are icons unless "Toolbar labels" is on | Up to six buttons have to fit |
-| Status row | No line above it. It keeps the branch | A straight line would cut under the round corners of the sheet |
+| Status row | No line above it and no fill: it sits on the desk under the cards. It shows the quota and the figures only (no machine, branch, agents' count or palette hint) | The Fantasy Glass mockup; the sidebar's footer counts the agents |
+| Sidebar footer | "Settings" without "…", though it opens a large window | The mockup's, the owner's choice |
+| Tab bar | The Git panel's button (and its ⋯ menu item) reads "Changes", its header "Git" | The Fantasy Glass mockup and Herdr's own name for that place: the panel stands where Herdr's Changes panel is, and the button says what its count is |
+| Sidebar ornament, color marks | `ornament.svg` (an outlined diamond drawn at 8 px, its stroke 3 of 24 units, so 1 px) and `diamond.svg` (an outline at 70 % alpha around a filled diamond) in `spaces-sidebar` | The mockup's ◇ and ◈: marks, not icons, so not 24 × 24 with a 2 px stroke |
+| Fold chevrons in the spaces tree | Only under the pointer, or while folded | The mockup shows none at rest |
 | Notifications | A fixed card of 340×72 px | Herdr lets only its own `toast` mod grow with the text |
 | Panes without the keyboard | A veil of 0.3, where core has 0.15 | The owner's choice, set in the layout |
 | Spotify Mini, player | Its own colors in place of those of `theme()`, under every theme: dark green with light text, Spotify's green for the border of the control that has the keyboard (a light one on the two green buttons), `#ff9b9b` for every error and for the border of a field with an error. For Apple Music, a dark red-grey with Music's red. Under a light theme its two fields are light with dark text | The owner chose Spotify's colors for the whole player. Herdr draws the cursor, the placeholder and the selection of a field in the theme's colors, and a mod cannot change them |
 | Spotify Mini, status row | 320 px wide while paused too. The heart opens a menu | The buttons keep their place. Spotify does not tell for sure whether a song is saved |
 | Goodie pictures | 16 px tall, where core's icons are 14 | A mascot is smaller under a hat |
-| Spaces | A color dot of 12 px. One slot of 18 px for the mark at every depth. No "Search or run" field. One click starts or stops a container | The owner's choices |
+| Spaces | The color mark is the Fantasy Glass mockup's diamond of 14 px (`diamond.svg`: a 2 px outline at 70 % alpha around a filled diamond, so not only a stroke). No agent count on the mark while its agents show under it. One slot of 18 px for the mark at every depth. No "Search or run" field. One click starts or stops a container | The owner's choices |
 | Machine Stats | Icons without words. High values in magenta. Geist Mono in the card. No row on the rail | The owner's choices. Yellow and red mean "Working" and "Needs you" in the sidebar |
 | Agents | A "Close" button on the row of an idle agent | One click ends an agent that has nothing to do |
 | Go to File | A title row with the project's name | It follows core's "Go to…" picker |

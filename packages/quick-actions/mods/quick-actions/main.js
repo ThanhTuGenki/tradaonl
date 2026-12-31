@@ -12,7 +12,7 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, TextareaState, ScrollHandle } from "gpui-base";
-import { theme, keys, props, shared, setShared, closeOverlay, openOverlay, nextCommand, run, notify, focused, checking, window, knownAgents, pickFiles, appHome, readTextFile } from "herdr";
+import { theme, layoutOptions, settings, keys, props, shared, setShared, closeOverlay, openOverlay, nextCommand, run, notify, focused, checking, window, knownAgents, pickFiles, appHome, readTextFile } from "herdr";
 import { startWriter, startWriterBackground, headlessOf, writerPath, shortPath } from "./writer.js";
 import * as S from "./store.js";
 import { currentTarget, context, asksOf } from "./vars.js";
@@ -26,6 +26,7 @@ import { outputView } from "./output.js";
 import * as C from "./controls.js";
 import * as U from "./ui.js";
 import { formatShortcut } from "./shortcut.js";
+import { deskInk } from "./desk-ink.js";
 
 const { KEY, MOD } = S;
 
@@ -183,12 +184,14 @@ export default class QuickActions extends View {
     }
   }
 
-  statusView(t) {
+  statusView(theme) {
+    // On the Glow desk, a dark picture whatever the theme, the icon takes Fantasy Glass's colors (desk-ink.js).
+    const t = deskInk(theme, layoutOptions(), settings()?.dark);
     const name = "Quick Actions: click to open the list…";
     const bound = keys().find((k) => k.section === "global" && k.action === `mod.open:${MOD}`)?.keys;
     const tip = bound ? `${name} (${formatShortcut(bound, window()?.platform === "macos")})` : name;
+    // No fill: the status row sits on the desk (Fantasy Glass).
     return h_flex().id("qa-status").size_full().items_center().justify_center()
-      .bg(t.chrome)
       .child(C.icon(t, "qa-open", U.icon("actions"), tip, () => run("mod.open", { name: MOD }), { place: "status", name })
         .text_color(this.busy || anyRunning() ? t.working : t.muted));
   }

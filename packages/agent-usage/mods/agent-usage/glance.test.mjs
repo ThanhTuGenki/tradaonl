@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { events } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, CLAUDE_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
 import { mergeAgy, codexFiveHour, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, ompFlags, MISTRAL_LOGIN, logInToMistral } from "./subscriptions.js";
-import { widgetRows, dur, codexPick, codexLast, sampledCodexWeek } from "./limits.js";
+import { widgetRows, dur, codexPick, codexLast, sampledCodexWeek, polledLimits } from "./limits.js";
 import { WEEK_MS, HOUR_MS } from "./pace.js";
 
 const source = new URL("glance.js", import.meta.url);
@@ -12,7 +12,7 @@ const dashboard = "agent-usage.limits";
 
 function widget(state, host = {}) {
   const { cx, settle } = events();
-  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, dur, shared: key => state[key],
+  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, dur, polledLimits, shared: key => state[key],
     appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows;
@@ -659,4 +659,80 @@ test("a hidden Agy or online Copilot reading alone says the limits are hidden, n
     assert.deepEqual(mod.render(cx), []);
     assert.equal(mod.allHidden, true);
   }
+});
+
+test("the headless copy (the status row's poll) publishes Claude's and Codex's readings after each poll and draws nothing", async () => {
+  const now = Date.now();
+  const state = { "agent-usage.codex": false };
+  const { mod, cx } = widget(state, {
+    div: () => ({ size_0: () => "nothing" }),
+    exec: async () => ({ code: 0, stdout: JSON.stringify({ limits: { claude: { at: now, week: { pct: 23, resets: now + HOUR_MS }, fiveHour: { pct: 4, resets: now + HOUR_MS } } } }) }),
+  });
+  mod.headless = true;
+  await mod.look(cx, true);
+  const polled = state["agent-usage.polled"];
+  assert.equal(polled.claude.pct, 23);
+  assert.equal(polled.claude.fiveHour.pct, 4);
+  assert.equal(polled.codex, null);
+  assert.ok(polled.at >= now);
+  // The dashboard's limits are not touched: their `at` is a collection's.
+  assert.equal(state[dashboard], undefined);
+  assert.equal(mod.render(cx), "nothing");
+  // The sidebar widget itself publishes nothing.
+  const plain = {}, w = widget(plain, { exec: async () => ({ code: 0, stdout: JSON.stringify({ limits: { claude: { at: now, week: { pct: 5, resets: now + HOUR_MS } } } }) }) });
+  await w.mod.look(w.cx, true);
+  assert.equal(plain["agent-usage.polled"], undefined);
+});
+
+test("a widget copy in a layout with the headless poll (a saved Show click) never polls: one poller", async () => {
+  const now = Date.now();
+  const watched = { id: "root", children: [{ id: "usage-side", hidden: true }, { id: "usage-watch", hidden: false }] };
+  let tree = watched;
+  const timers = [];
+  const make = (headless) => {
+    const state = { "agent-usage.codex": false };
+    const { mod, cx } = widget(state, { layout: () => tree, exec: async () => ({ code: 0, stdout: "{}" }) });
+    cx.timer.every = (ms, fn) => { const t = { ms, fn, cancelled: false, cancel() { t.cancelled = true; } }; timers.push(t); return t; };
+    mod.headless = headless;
+    return { mod, cx };
+  };
+  // The restored widget: no timer. The poll: its timer.
+  const side = make(false), watch = make(true);
+  side.mod.start(side.cx);
+  assert.equal(side.mod.timer, undefined);
+  watch.mod.start(watch.cx);
+  assert.ok(watch.mod.timer);
+  assert.equal(timers.length, 1);
+  // A widget that started before the layout brought the poll stops on its next tick.
+  tree = { id: "root", children: [{ id: "usage-side" }] };
+  const early = make(false);
+  early.mod.start(early.cx);
+  assert.equal(timers.length, 2);
+  tree = watched;
+  timers[1].fn(early.cx);
+  assert.equal(timers[1].cancelled, true);
+  assert.equal(early.mod.timer, null);
+  // Without the poll in the layout, the widget polls as before.
+  tree = { id: "root", children: [{ id: "usage-side" }] };
+  const alone = make(false);
+  alone.mod.start(alone.cx);
+  assert.ok(alone.mod.timer);
+  void now;
+});
+
+test("the headless copy writes agent-usage.polled only when the figures change or a dashboard collection got ahead", () => {
+  const state = {};
+  let writes = 0;
+  const { mod } = widget(state, { setShared: (key, value) => { if (key === "agent-usage.polled") writes++; state[key] = value; } });
+  mod.reading = { pct: 10, resets: 5, at: 1 };
+  mod.codex = null;
+  assert.equal(mod.publishPolled(["claude", "codex"]), true);
+  assert.equal(mod.publishPolled(["claude", "codex"]), false);
+  assert.equal(writes, 1);
+  mod.reading = { pct: 11, resets: 5, at: 2 };
+  assert.equal(mod.publishPolled(["claude", "codex"]), true);
+  // The dashboard collected after the last write: the same figures are written again, newer.
+  state["agent-usage.limits"] = { at: state["agent-usage.polled"].at + 1000 };
+  assert.equal(mod.publishPolled(["claude", "codex"]), true);
+  assert.equal(writes, 3);
 });

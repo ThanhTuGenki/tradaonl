@@ -292,7 +292,7 @@ test("the tooltip of an arrow has the key that is bound now, and its label has n
   const { element } = drawing();
   let bindings = [{ section: "global", keys: "cmd-shift-left", action: "back-and-forward.back" }];
   const m = view(new URL("./main.js", import.meta.url), {
-    H, formatShortcut, h_flex: element, theme: () => ({}), spaces: () => ALL, focused: () => at("a", "a1"), layout: () => null, checking: () => true,
+    H, formatShortcut, h_flex: element, theme: () => ({}), layoutOptions: () => ({}), settings: () => ({}), deskInk: (t) => t, spaces: () => ALL, focused: () => at("a", "a1"), layout: () => null, checking: () => true,
     props: () => null, keys: () => bindings, window: () => ({ platform: "macos" }),
     C: { chrome: (name) => name, icon: (_t, id, _icon, tip, _action, o) => { icons.set(id, [tip, o.name]); return element(); } },
   });

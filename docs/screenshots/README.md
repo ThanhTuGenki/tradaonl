@@ -18,7 +18,7 @@ Then look at what changed (`git status docs/images`) before committing: the time
 
 For the indent-guide picture, set `HERDR_SHOTS_APP` to the absolute path of the patched Herdr executable when running `build.sh` or `retake.sh`. The sandbox links that binary for both the window and CLI. It picks up a local release at `build/Herdr tradaonl.app` automatically, but only when its version is the installed Herdr's: an older build is passed over, and `build.sh` says so. `HERDR_SHOTS_APP` may also name the installed Herdr itself (`/Applications/Herdr.app/Contents/MacOS/Herdr`), to be sure no local build is used: that counts as stock. With stock Herdr, the full retake preserves the published native guide picture and retakes the others. The `guides` step stages two same-named files and a wrapped line indented with literal tabs; since closing an editor's last file closes its pane, it splits the editor in again before and after.
 
-The pictures follow the layout options of this setup's `settings.json` (`layouts.tradaonl`: pane gaps, space marks, helpers, sidebar button), which `build.sh` copies into the sandbox with the rest of the settings.
+The pictures follow the layout options of this setup's `settings.json` (`layouts.tradaonl`: pane gaps, space marks, helpers, sidebar button, and Agents pinned to `list`, the Separate list most pictures show, though the layout's default is `spaces`), which `build.sh` copies into the sandbox with the rest of the settings.
 
 For a separate run, set `HERDR_SHOTS_DIR` to a fresh short absolute path containing `herdr-app-demo` and `HERDR_SHOTS_SESSION` to a unique short name. If the core socket path is still too long, set `HERDR_SHOTS_SOCKET` to a short path under `/tmp` and use the same environment for each script.
 

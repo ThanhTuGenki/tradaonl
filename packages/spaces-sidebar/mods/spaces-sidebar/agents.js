@@ -109,10 +109,29 @@ export function bySpace(list, all) {
 
 // The agent order (setAgentOrder()): every space's agents, the spaces in `order` (the order this
 // sidebar draws, which another screen's moves can leave apart from spaces()), then those of spaces
-// not listed there. Folded or not.
-export function agentOrder(groups, order) {
-  const seen = new Set(order);
-  return [...order, ...[...groups.keys()].filter((id) => !seen.has(id))].flatMap((id) => (groups.get(id) ?? []).map((a) => a.address));
+// not listed there. Folded or not. As drawn: `split(list)` (UnderSpaces.split(), splitIdle()) gives a
+// space's live agents, then the idle ones behind its idle line. `blocks`: space id -> `{ quiet, rest }`,
+// a project's row-less spaces (rowsOf()) and its spaces with rows: the row-less ones' live agents, then
+// each of the rest (live, then idle), then the row-less ones' idle agents, at the project's end.
+export function agentOrder(groups, order, blocks = new Map(), split = (list) => ({ live: list, idle: [] })) {
+  const seen = new Set(order), done = new Set(), out = [];
+  const one = (ids) => split(ids.flatMap((i) => groups.get(i) ?? []));
+  for (const id of [...order, ...[...groups.keys()].filter((id) => !seen.has(id))]) {
+    if (done.has(id)) continue;
+    const block = blocks.get(id);
+    if (!block) {
+      done.add(id);
+      const { live, idle } = one([id]);
+      out.push(...live, ...idle);
+      continue;
+    }
+    for (const i of [...block.quiet, ...block.rest]) done.add(i);
+    const quiet = one(block.quiet);
+    out.push(...quiet.live);
+    for (const i of block.rest) { const { live, idle } = one([i]); out.push(...live, ...idle); }
+    out.push(...quiet.idle);
+  }
+  return out.map((a) => a.address);
 }
 
 export class UnderSpaces {
@@ -188,14 +207,42 @@ export class UnderSpaces {
   // go behind one line after the others (idle.js); a click on it shows them, after it.
   rows(t, id, pl) {
     if (this.folded.has(id)) return [];
+    return this.folding(t, this.groups?.get(id) ?? [], id, pl);
+  }
+
+  // Whether space `id` has rows to show under it (rows() gives some).
+  shows(id) {
+    return !this.folded.has(id) && (this.groups?.get(id)?.length ?? 0) > 0;
+  }
+
+  // The agents of the spaces a project row draws no row for (`ids`, in their order): `live`, drawn
+  // straight under that row, and `idle`, the one idle fold for them all (the mockup's one "☾ N idle"
+  // line per project, keyed `<key>:project`, `key` the project's first space) and its open rows,
+  // drawn at the end of the project, after its child rows.
+  rowsOf(t, ids, key, pl) {
+    const { live, idle, oldest } = this.split(ids.flatMap((id) => (this.folded.has(id) ? [] : this.groups?.get(id) ?? [])));
+    const fold = `${key}:project`, open = this.idle.isOpen(fold);
+    return {
+      live: live.flatMap((a) => this.agentRows(t, a, pl)),
+      idle: idle.length ? [this.idleRow(t, fold, pl, idleLine(idle.length, oldest, duration), open), ...(open ? idle.flatMap((a) => this.agentRows(t, a, pl)) : [])] : [],
+    };
+  }
+
+  // `list`'s rows, two or more idle agents behind one line (fold `fold`).
+  // `list`'s live agents and the idle ones behind a line (splitIdle()), as drawn and as ordered.
+  split(list) {
     // A lead whose helper needs you stays: folded, the helper's row and its mark would go with it.
     const waits = (a) => treeHere(this.all, a, this.byAddress).some((s) => kidStatus(s.t, this.listed) === "blocked");
-    const { live, idle, oldest } = splitIdle(this.groups?.get(id) ?? [], this.now ?? Date.now(), waits);
+    return splitIdle(list, this.now ?? Date.now(), waits);
+  }
+
+  folding(t, list, fold, pl) {
+    const { live, idle, oldest } = this.split(list);
     if (!idle.length) return live.flatMap((a) => this.agentRows(t, a, pl));
-    const open = this.idle.isOpen(id);
+    const open = this.idle.isOpen(fold);
     return [
       ...live.flatMap((a) => this.agentRows(t, a, pl)),
-      this.idleRow(t, id, pl, idleLine(idle.length, oldest, duration), open),
+      this.idleRow(t, fold, pl, idleLine(idle.length, oldest, duration), open),
       ...(open ? idle.flatMap((a) => this.agentRows(t, a, pl)) : []),
     ];
   }
@@ -234,7 +281,7 @@ export class UnderSpaces {
 
   // "☾ 3 idle · oldest 9d", 22 px as a helper row, 11 px `t.dim`, with the fold's chevron.
   idleRow(t, id, pl, text, open) {
-    return h_flex().id(`idle-${id}`).h(22).flex_none().pl(pl).pr(8).gap(6).items_center().rounded(7)
+    return h_flex().id(`idle-${id.replace(":", "-")}`).h(22).flex_none().pl(pl).pr(8).gap(6).items_center().rounded(7)
       .text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(open ? "Hide idle agents" : "Show idle agents")
       // Its own press: a press under a space's row may begin a drag of that space.

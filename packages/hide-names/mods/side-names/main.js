@@ -5,7 +5,7 @@
 // opened the palette); Escape folds the space menu's colors before it closes the menu; and what opens a
 // dialog ends with "…". The popups it opens itself are `side-names`. Fantasy Glass (names:): the top
 // has the sidebar's title "Herdr · Party" in the serif, Go To and the sidebar button; the footer has
-// Settings… with its words, the machine button as an icon and the count of agents (party.js).
+// "Settings" with its words and the count of agents (party.js); the machines menu stays on the rail.
 
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
@@ -111,26 +111,27 @@ export default class SheetSide extends View {
     const openMachines = () => openOverlay({ mod: "side-names", kind: "popup", width: 220, height: 320,
       props: { menu: "machines" } });
     const { app, mode } = updates();
-    // names: "Settings…", as every button that opens a dialog.
-    const settings = this.button(t, "sheet-settings", "settings", "Settings…", () => run("app.settings"))
+    // names: "Settings" without "…", as the footer says it (the mockup; see design.md).
+    const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
       .relative().when(Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading))), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
     if (narrow) return h_flex().size_full().items_center().justify_center()
       .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines).w(22))
       .child(settings.w(22));
 
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
-    // names: Fantasy Glass: Settings… with its words, the machine button as an icon (its name in the
-    // tooltip), and at the right "5 agents · 2 need you" (party.js), as the status row counts.
+    // names: Fantasy Glass: "Settings" with its words (no "…": the mockup's, the owner's choice; see
+    // design.md) and at the right "5 agents · 2 need you" (party.js). No machine button: the machine
+    // rows' right-click menu has Add machine… and Manage machines… (spaces-sidebar), and a click on a
+    // space goes to its machine.
     const { agents: count, need } = partyCount(agents());
     const ready = Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading)));
     const settingsWords = h_flex().id("sheet-settings").relative().h(26).flex_none().px(8).gap(7).items_center().rounded(7)
       .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.settings"))
-      .child(icon("settings", 15)).child("Settings…")
+      .child(icon("settings", 15)).child("Settings")
       .when(ready, el => el.child(div().absolute().top(3).left(17).size(5).rounded_full().bg(t.accent)));
     return h_flex().size_full().px(8).gap(2).items_center().border_t(1).border_color(t.border)
       .child(settingsWords)
-      .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines))
       .child(h_flex().flex_1().min_w(0).justify_end().gap(4).pr(8).text_size(11).text_color(t.dim)
         .child(div().flex_none().child(count))
         .when(Boolean(need), el => el.child(div().min_w(0).truncate().text_color(t.blocked).child(`· ${need}`))));

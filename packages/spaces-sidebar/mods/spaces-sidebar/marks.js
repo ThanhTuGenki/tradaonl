@@ -64,6 +64,12 @@ export function spaceTile(icon, fill, size = 18) {
     .child(customMark(icon, ink(fill), size - 4));
 }
 
+// Space marks "color": the mockup's diamond, an outline at 70 % alpha around a filled one, in the
+// space's color (diamond.svg). 14 px in a row and on the rail.
+export function diamondMark(fill, size = 14) {
+  return svg("mods/spaces-sidebar/diamond.svg").size(size).flex_none().text_color(fill);
+}
+
 export function letterMark(label, fill) {
   return h_flex().size_full().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color(ink(fill)).child(spaceAvatar(label));
 }

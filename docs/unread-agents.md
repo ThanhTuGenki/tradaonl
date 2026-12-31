@@ -16,7 +16,7 @@ Use the sort button beside **Agents** to switch between **Priority** and **Group
 - **Pin or unpin.** Click the pin that appears when you hover over a row, or right-click the row and choose **Pin to the top** or **Unpin**. The row moves at once. If the pin can't be saved, the row moves back.
 - **Close an agent.** Hover over the row or right-click it and choose **Close**. This ends its terminal. Close is available for idle agents with a pane, no pin and no unread mark.
 
-In the tradaonl layout, **Settings → Look → Agents → Under their spaces** moves agent rows into the [Spaces Sidebar](spaces-sidebar.md#agents-under-their-spaces). Pins, unread marks, Close and the row menu work there too. The numbered shortcuts follow the new order. Task lists show under the agents there too.
+In the tradaonl layout the agent rows are in the [Spaces Sidebar](spaces-sidebar.md#agents-under-their-spaces) by default (**Settings → Look → Agents → Under their spaces**); **Separate list** draws this list below the spaces instead. Pins, unread marks, Close and the row menu work there too. The numbered shortcuts follow the new order. Task lists show under the agents there too.
 
 ## Mark an agent unread
 

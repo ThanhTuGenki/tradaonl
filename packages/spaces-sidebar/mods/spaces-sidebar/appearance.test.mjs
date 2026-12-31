@@ -124,7 +124,7 @@ test("Tab stops once at each grid, and the arrow keys move in it", () => {
     return el;
   };
   const picker = view(source("appearance.js"), {
-    ...host, div: element, h_flex: element, v_flex: element, svg: element, image: element, customMark: element, spaceTile: element, letterMark: element,
+    ...host, div: element, h_flex: element, v_flex: element, svg: element, image: element, customMark: element, spaceTile: element, letterMark: element, diamondMark: element,
     Slider: { new: element }, SliderTrack: { new: element }, SliderIndicator: { new: element }, SliderThumb: { new: element },
     C: { esc: element, field: element, button: (_t, id, _label, action) => element().id(id).act(action), link: element,
       control: (_t, id, action) => element().id(id).act(action) },

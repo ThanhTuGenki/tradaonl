@@ -23,7 +23,8 @@ const definitions = [
     toggle: "panel-commissions", count: () => counts.commissions },
   { id: "files", group: "main", label: "Files", icon: "mods/files/file.svg", width: 64, workspace: true },
   { id: "changes", group: "main", label: "Changes", icon: "mods/changes/changes.svg", width: 86, workspace: true, count: () => counts.changes,
-    variant: { mod: "git-panel", label: "Git", width: 54, toggle: "toggle-git" } },
+    // tradaonl's Git panel keeps the mockup's name, Changes, with its count; only its shortcut differs.
+    variant: { mod: "git-panel", label: "Changes", width: 86, toggle: "toggle-git" } },
   { id: "search", group: "more", mod: "project-search", label: "Search", icon: "mods/workspace-chrome/search.svg", width: 78, open: "project-search.open" },
   { id: "database", group: "more", mod: "database-explorer", label: "Databases", icon: "mods/database-explorer/database.svg", width: 102, toggle: "toggle-database" },
   { id: "issues", group: "more", mod: "issues", label: "Issues", icon: "mods/issues/issues.svg", width: 74 },
@@ -86,23 +87,26 @@ export function panelTools(body, workspace) {
 
 // How the panel buttons share `room` px (what the tab strip leaves once the active tab has its minimum).
 // The ⋯ button is always drawn. Main panels are pills with labels when they fit, else icons; when even
-// icons do not fit they (and Editor) leave the bar and head the popup of ⋯, above the more group.
+// icons do not fit they leave the bar and head the popup of ⋯, above the more group. Editor is never on
+// the bar (the Fantasy Glass mockup has Commissions, Files and Changes): it heads the more group of the
+// popup (`tail`), or the main group when the main panels are in the popup too.
 // `count(button)` is the badge number of a button (0: none). `need` says how much room each mode takes.
 export const EDITOR_ITEM = { id: "editor", label: "Editor", icon: "mods/workspace-chrome/square-pen.svg", command: "toggle-editor", group: "main" };
 export function fitPanels({ room, main, more, editor, labels, count = () => 0 }) {
   const moreWidth = MORE_WIDTH + EDITOR_GAP;
   const need = {
-    labels: main.reduce((sum, b) => sum + b.width + (count(b) > 0 ? COUNT_WIDTH : 0) + EDITOR_GAP, moreWidth + (editor ? EDITOR_WIDTH + EDITOR_GAP : 0)),
+    labels: main.reduce((sum, b) => sum + b.width + (count(b) > 0 ? COUNT_WIDTH : 0) + EDITOR_GAP, moreWidth),
     popup: moreWidth,
-    icons: main.length * (TOOL_ICON_WIDTH + EDITOR_GAP) + moreWidth + (editor ? TOOL_ICON_WIDTH + EDITOR_GAP : 0),
+    icons: main.length * (TOOL_ICON_WIDTH + EDITOR_GAP) + moreWidth,
   };
   const mode = labels && room >= need.labels ? "labels" : room >= need.icons ? "icons" : "popup";
   const inBar = mode !== "popup";
   return {
     mode, need, more: true,
     pills: inBar ? main : [],
-    editor: inBar && Boolean(editor),
+    editor: false,
     popup: inBar ? [] : [...(editor ? [EDITOR_ITEM] : []), ...main],
+    tail: inBar && editor ? [{ ...EDITOR_ITEM, group: "more" }] : [],
   };
 }
 

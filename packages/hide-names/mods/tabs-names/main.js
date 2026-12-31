@@ -436,6 +436,7 @@ export default class Tabs extends View {
     const buttons = [...main, ...moreTools];
     const countOf = button => { const n = button.count?.(); return Number.isFinite(n) && n > 0 ? n : 0; };
     const editor = Boolean(this.hasEditor && selected);
+    // names: Editor lives in the ⋯ popup, which marks it while this tab's editor is open.
     const editorOpen = editor && allPanes.some(p => p.tab === selected && p.mod === "file-editor");
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
@@ -454,7 +455,7 @@ export default class Tabs extends View {
     const fit = fitPanels({ room: tabRoom - 110, main, more: moreTools, editor, labels: toolbarLabels(shared(TOOLBAR_LABELS)), count: countOf });
     const panelLabels = fit.mode === "labels";
     const panelIcons = fit.mode !== "popup";
-    const popupItems = [...fit.popup, ...moreTools.map(b => ({ ...b, group: "more" }))];
+    const popupItems = [...fit.popup, ...(fit.tail ?? []), ...moreTools.map(b => ({ ...b, group: "more" }))];
     // names: what the ⋯ button carries for counted panels folded into its popup (see moreBadge()).
     const badge = moreBadge(popupItems, countOf);
     const tabWidth = tabRoom - fit.need[fit.mode];
@@ -502,15 +503,15 @@ export default class Tabs extends View {
         // names: the drop lands at the gap drawn (release()), not on the tab released over.
         .on_mouse_up("left", (_e, cx) => this.release(c, shown, cx))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        // names: a tab with an agent that needs you has a 6 px `blocked` dot before its icon.
-        .when(blocked, el => el.child(div().size(6).rounded(3).flex_none().bg(t.blocked)))
+        // names: a tab with an agent that needs you has a 6 px `blocked` dot before its icon, a finished
+        // one a `done` dot there (the mockup's tab: dot, icon, name, ×). Working keeps its spinner.
+        .when(blocked || c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(blocked || c.status === "blocked" ? t.blocked : t.done)))
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(picture ? image(picture.path).w(picture.width).h(picture.height)
             : program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))
         .when(!squeeze && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
         .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(!squeeze && !blocked && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(t.dim).hover(s => s.text_color(ink))
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
@@ -560,14 +561,16 @@ export default class Tabs extends View {
       .when(panelLabels, el => el.px(9).gap(6)).when(!panelLabels, el => el.w(TOOL_ICON_WIDTH).justify_center())
       .role("button").accessibility_label(count ? `${label}, ${words || count}` : label)
       .when(Boolean(tip) || !panelLabels || count > 0, el => el.tooltip(tip ?? (count > 0 ? `${label}: ${words || count}` : label)))
-      .text_size(12.5).border_1().border_color(on ? t.border : t.chrome + "00").when(on, el => el.bg(t.raised)).text_color(on ? t.foreground : t.muted)
+      .text_size(12.5).border_1().border_color(on ? t.accent + "55" : t.chrome + "00").when(on, el => el.bg(t.raised)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-      .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label))
+      // names: Commissions' sparkle in `t.accent`, as the mockup's gold ✦.
+      .on_click(click).child(svg(icon).size(14).when(id === "panel-commissions", el => el.text_color(t.accent))).when(panelLabels, el => el.child(label))
       .when(panelLabels && count > 0, el => el.child(cnt(id, count)))
       .when(!panelLabels && count > 0, el => el.child(cnt(id, count, true)));
-    // names: the count badge: 10 px; `blocked` for Commissions, `accent` at 20% for Changes. `small`: on
-    // an icon's top right corner, over the 28 px square (the fit maths give icons no extra room).
-    const tone = blocked => blocked ? { bg: t.blocked, fg: t.background } : { bg: t.accent + "33", fg: t.accent };
+    // names: the count badge: 10 px; `blocked` for Commissions, violet (`ansi5`) at 20% for Changes, as the
+    // mockup. `small`: on an icon's top right corner, over the 28 px square (the fit maths give icons no
+    // extra room).
+    const tone = blocked => blocked ? { bg: t.blocked, fg: t.background } : { bg: t.ansi5 + "33", fg: t.ansi5 };
     const cnt = (id, n, small) => {
       const c = tone(id === "panel-commissions");
       return div().id(`count-${id}`).px(small ? 4 : 6).rounded(8).flex_none().text_size(10).font_semibold().line_height(small ? "13px" : "15px")
@@ -589,9 +592,10 @@ export default class Tabs extends View {
       .role("button").accessibility_label(moreTip).tooltip(moreTip)
       .border_1().border_color(moreOn ? t.border : t.chrome + "00").when(moreOn, el => el.bg(t.raised)).text_color(moreOn ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-      .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: popupItems.length * 31 + 10 + (fit.popup.length && moreTools.length ? 7 : 0), at: "pointer",
+      .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: popupItems.length * 31 + 10 + (fit.popup.length && (moreTools.length || fit.tail?.length) ? 7 : 0), at: "pointer",
         props: { items: popupItems.map(b => ({ id: b.id, label: b.label, icon: b.icon, command: b.command, group: b.group,
-          count: countOf(b), words: countWords(b.id, countOf(b)) })) } }))
+          count: countOf(b), words: countWords(b.id, countOf(b)),
+          on: b.id === "editor" ? editorOpen : Boolean(panel && !panel.hidden && body?.active === b.id) })) } }))
       .child(svg("mods/tabs-names/more.svg").size(15))
       .when(badge?.n > 0, el => el.child(div().id("count-panel-more").px(4).rounded(8).text_size(10).font_semibold().line_height("13px")
         .absolute().top(0).right(0).bg(tone(true).bg).text_color(tone(true).fg).child(badgeText(badge.n))))
@@ -651,9 +655,7 @@ export default class Tabs extends View {
             props: { hidden: shown.map(tab => tab.id), at: Math.max(0, active) } })))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        // names: Editor, then the panels of panels.js.
-        .when(fit.editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
-          () => this.editorAction(selected, "toggle-editor"), tipOf(editorOpen ? "Close this tab’s File Editor" : "Open this tab’s File Editor", "toggle-editor", bindings)).mr(EDITOR_GAP)))
+        // names: the panels of panels.js; Editor is in the ⋯ popup (fitPanels()).
         .child(h_flex().gap(EDITOR_GAP).flex_none().items_center().children(fit.pills.map(panelButton))
           .when(popupItems.length > 0, el => el.child(moreButton())))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()

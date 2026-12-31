@@ -114,7 +114,7 @@ test("a nested helper error outranks unread marks through a folded subfolder, ev
     return el;
   }
   const panel = view(source("./main.js"), {
-    ...functionsFrom(source("./marks.js"), { svg: element }, ["EMOJI", "folderMark"]),
+    ...functionsFrom(source("./marks.js"), { svg: element }, ["EMOJI", "folderMark", "diamondMark"]),
     ...functionsFrom(source("./agent-row.js"), { h_flex: element, div: element, svg: element }, ["status"]),
     model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
     names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue", window: () => null,
@@ -162,6 +162,7 @@ function sidebarForRows(letters = false, host = {}) {
       return (a, b) => {
         if (key === "when" && a) b(el);
         else if (key === "child") target.children.push(a);
+        else if (key === "on_mouse_down" && typeof b === "function") target.props[`on_mouse_down_${a}`] = b;
         else target.props[key] = a;
         return el;
       };
@@ -170,7 +171,7 @@ function sidebarForRows(letters = false, host = {}) {
   }
   const elements = { h_flex: element, v_flex: element, div: element, svg: element };
   return view(source("./main.js"), {
-    ...elements, ...functionsFrom(source("./marks.js"), elements, ["EMOJI", "folderMark", "spaceTile", "letterMark"]),
+    ...elements, ...functionsFrom(source("./marks.js"), elements, ["EMOJI", "folderMark", "spaceTile", "letterMark", "diamondMark"]),
     model: {}, RANK: rows.RANK, names: { space: s => s }, shared: () => ({}),
     lettersOn: () => letters, markFill: () => "#336699", window: () => null, ...host,
   });
@@ -258,9 +259,16 @@ test("container buttons reserve the fold arrow's width even without agents, only
   assert.deepEqual(empty.at(-1).children, []);
   assert.equal(empty.at(-1).props.on_click, undefined);
   panel.agentsUnder.groups.set("s", [agent("t1", "s")]);
+  // At rest the chevron's slot stays empty (the mockup shows none); under the pointer it is the fold.
+  assert.equal(row().at(-1).props.id, undefined);
+  panel.hotRow = "space-s";
   const active = row();
   assert.equal(active.at(-2), "container");
   assert.equal(active.at(-1).props.id, "agents-fold-s");
+  panel.hotRow = null;
+  panel.agentsUnder.folded.add("s");
+  assert.equal(row().at(-1).props.id, "agents-fold-s", "a folded row keeps its chevron");
+  panel.agentsUnder.folded.delete("s");
   for (const key of ["size", "mr"]) assert.equal(empty.at(-1).props[key], active.at(-1).props[key]);
   panel.showAgents = false;
   assert.equal(row().at(-1), "container");
@@ -397,7 +405,8 @@ test("the ornament always, the filter only with the agents under their spaces; A
   const draw = () => { ids.length = 0; segs.length = 0; icons.length = 0; panel.render({}); return ids; };
   assert.ok(draw().includes("ornament"));
   assert.ok(ids.includes("agent-filter"));
-  assert.ok(icons.includes("folder-new") && icons.includes("space-new"));
+  // No Spaces heading in the expanded spaces view: the machine rows hold New folder and +.
+  assert.ok(!ids.includes("spaces-head"));
   assert.equal(segs.length, 1);
   assert.equal(segs[0].current, "all");
   // "Agents 3 ● 2", and a label that says it.
@@ -411,7 +420,8 @@ test("the ornament always, the filter only with the agents under their spaces; A
   assert.equal(statusRows.length, 1);
   assert.equal(arranged, 1);
   assert.equal(grouped, 1);
-  // No folders there: New folder goes, New space stays.
+  // The Agents filter keeps the heading. No folders there: New folder goes, New space stays.
+  assert.ok(ids.includes("spaces-head"));
   assert.ok(!icons.includes("folder-new"));
   assert.ok(icons.includes("space-new"));
   // The list mode: the agents list groups them itself, so no filter and the spaces as always.
@@ -567,6 +577,23 @@ test("two or more idle agents fold behind one line after the others; a click ope
   assert.deepEqual([...u.rows({}, "b", 30)], ["row t5"]);
   // Another copy reads the fold back.
   assert.equal(new UnderSpaces().idle.isOpen("a"), true);
+  // Under a project row, the spaces it draws no row for share one idle line (rowsOf()), with its own fold.
+  // The live rows and the idle tail come apart: the tail goes at the end of the project (section()).
+  const parts = () => u.rowsOf({}, ["b", "a"], "a", 30);
+  const words = (l) => [...l].map((r) => (typeof r === "string" ? r : text(r)));
+  assert.deepEqual(words(parts().live), ["row t4", "row t2"]);
+  assert.deepEqual(words(parts().idle), ["☾ 3 idle · oldest 9d"]);
+  parts().idle[0].props.on_click({}, { stop_propagation() {}, notify() {} });
+  assert.deepEqual(JSON.parse(store.get("agents.idleOpen")), ["a", "a:project"]);
+  assert.deepEqual(words(parts().idle), ["☾ 3 idle · oldest 9d", "row t5", "row t1", "row t3"]);
+  assert.deepEqual(words(u.rowsOf({}, ["zzz"], "zzz", 30).idle), []);
+  assert.equal(u.shows("a"), true);
+  assert.equal(u.shows("zzz"), false);
+  // A project fold lasts while its first space does.
+  u.idle.prune(new Set(["a"]));
+  assert.deepEqual(JSON.parse(store.get("agents.idleOpen") ?? "[]").sort(), ["a", "a:project"]);
+  u.idle.prune(new Set(["b"]));
+  assert.deepEqual(JSON.parse(store.get("agents.idleOpen")), []);
 });
 
 test("an idle lead whose helper needs you never folds, so the helper and its mark stay", () => {
@@ -709,4 +736,115 @@ test("the rail folds two or more idle agents into one +N cell until the space's 
   u.idle.toggle("a");
   u.all = [live("h", "i1", "blocked")]; u.groups = bySpace(list, u.all);
   assert.ok(u.rail({}, "a").map(id).includes("rail-agent-i1"));
+});
+
+test("the tradaonl layout puts the agents under their spaces by default, and keeps the separate list as a choice", async () => {
+  const { readFileSync } = await import("node:fs");
+  const layout = JSON.parse(readFileSync(new URL("../../../../layouts/tradaonl.json", import.meta.url), "utf8"));
+  const option = layout.options.agents;
+  assert.equal(option.default, "spaces");
+  assert.deepEqual(option.choices.map((c) => c.value), ["list", "spaces"]);
+  assert.ok(option.set.spaces, "the spaces choice still folds the agents block away");
+  // under() reads what layoutOptions() answers, which is the declared default until someone chooses.
+  const { under: on } = functionsFrom(source("./agents.js"), { ...rows, TaskReader, TaskView, startDetails, layoutOptions: () => ({ agents: option.default }) }, ["under"]);
+  assert.equal(on(), true);
+});
+
+test("a project row standing for a row-less space draws its container buttons, and its menu has that space's stacks", () => {
+  const menus = [];
+  const panel = sidebarForRows(false, { names: { space: (s) => `space ${s}`, repo: (s) => `repo ${s}` } });
+  panel.activity = new Map();
+  panel.stackButton = (w, own, _t, key) => `${key} of ${w.id}: ${own.map((s) => s.id).join(" ")}`;
+  panel.menu = (kind, target) => menus.push([kind, target]);
+  panel.project = () => null;
+  panel.acting = { c1: "starting" };
+  panel.stackMap = { lead: [{ id: "c0", dev: false }], quiet: [{ id: "c1", dev: false }, { id: "c2", dev: true }] };
+  const lead = { w: { id: "lead", name: "notes" }, g: null }, quiet = { w: { id: "quiet", name: "notes", active: true }, g: null };
+  const n = { r: lead, kids: [quiet], members: ["quiet"], project: "dir:notes", title: "notes" };
+  const at = { node: "lead", kids: ["quiet"], depth: 0, first: true, last: true, closes: [] };
+  const line = (el) => el.children[0].children.filter((c) => typeof c === "string");
+  const shown = panel.projectRow(n, [lead, quiet], {}, at, false, quiet, true);
+  assert.deepEqual(line(shown), ["stack of quiet: c1", "dev of quiet: c2"]);
+  // Its first space has a row of its own: no buttons here. Folded, the row stands for the first space.
+  assert.deepEqual(line(panel.projectRow(n, [lead, quiet], {}, at, false, null, false)), []);
+  assert.deepEqual(line(panel.projectRow(n, [lead, quiet], {}, at, true, null, true)), ["stack of lead: c0"]);
+  // Outside Git the title is hidden as the same space's name is elsewhere.
+  assert.ok(shown.children[0].children.some((c) => c?.children?.includes?.("space notes")));
+  shown.props.on_mouse_down_right();
+  assert.equal(menus[0][1].id, "quiet");
+  assert.equal(menus[0][1].kids.length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(menus[0][1].stacks.map((s) => [s.id, s.acting]))), [["c1", "starting"], ["c2", null]]);
+  // The summed agent count on its mark only while folded: open, each agent shows its own status.
+  panel.activity = new Map([["lead", { count: 1 }], ["quiet", { count: 2 }]]);
+  const counted = (folded) => panel.projectRow(n, [lead, quiet], {}, at, folded, null, false).children[0].children[0].children.some((c) => c?.props?.id === "agent-count");
+  assert.equal(counted(false), false);
+  assert.equal(counted(true), true);
+});
+
+test("the agents' order is the drawn one: live agents before the idle line, a project's row-less spaces' idle ones at its end", () => {
+  const day = 86_400_000;
+  const list = [
+    agent("s1live", "s1", { status: "working" }), agent("s1a", "s1", { since: 1 * day }), agent("s1b", "s1", { since: 2 * day }),
+    agent("s2live", "s2", { status: "blocked" }), agent("s2a", "s2", { since: 3 * day }),
+    agent("namedA", "named", { since: 1 }), agent("namedB", "named", { since: 2 }), agent("namedLive", "named", { status: "working" }),
+  ];
+  const groups = bySpace(list, []);
+  const split = (l) => splitIdle(l, 10 * day);
+  // s1 and s2 are drawn under their project row with one idle line, at the project's end; "named" has
+  // its own row and fold, in the same project, between the row-less ones' live and idle agents.
+  const block = { quiet: ["s1", "s2"], rest: ["named"] };
+  const blocks = new Map([["s1", block], ["s2", block]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(agentOrder(groups, ["s1", "s2", "named"], blocks, split))),
+    ["s1live", "s2live", "namedLive", "namedA", "namedB", "s1a", "s1b", "s2a"]);
+  // A project with no kept row: all the live, then all the idle.
+  const alone = { quiet: ["s1", "s2"], rest: [] };
+  assert.deepEqual(JSON.parse(JSON.stringify(agentOrder(groups, ["s1", "s2", "named"], new Map([["s1", alone], ["s2", alone]]), split))),
+    ["s1live", "s2live", "s1a", "s1b", "s2a", "namedLive", "namedA", "namedB"]);
+  // Without the split (a host with none), the groups' order as before.
+  assert.deepEqual(JSON.parse(JSON.stringify(agentOrder(groups, ["named"]).slice(0, 3))), ["namedA", "namedB", "namedLive"]);
+});
+
+test("a project row draws no stack button a kept row already draws, but its menu keeps the space's stacks", () => {
+  const menus = [];
+  const panel = sidebarForRows(false, { names: { space: (s) => s, repo: (s) => s } });
+  panel.activity = new Map();
+  panel.stackButton = (w, own, _t, key) => `${key} of ${w.id}: ${own.map((s) => s.id).join(" ")}`;
+  panel.menu = (kind, target) => menus.push(target);
+  panel.project = () => null;
+  panel.acting = {};
+  // The same checkout: the named first space's row and the shown row-less member see the same stack.
+  panel.stackMap = { lead: [{ id: "web", dev: false }], quiet: [{ id: "web", dev: false }] };
+  const g = { top: "/work/app", repo: "r", name: "app", branch: "main" };
+  const lead = { w: { id: "lead", name: "Review", named: true }, g }, quiet = { w: { id: "quiet", name: "app", active: true }, g };
+  const n = { r: lead, kids: [quiet], members: ["quiet"], project: "repo:r", title: "app" };
+  const at = { node: "lead", kids: ["quiet"], depth: 0, first: true, last: true, closes: [] };
+  panel.gitTail = () => "git";
+  panel.pulls = new Map();
+  const buttons = (el) => el.children[0].children.filter((c) => typeof c === "string" && c.includes(" of "));
+  const row = panel.projectRow(n, [lead, quiet], {}, at, false, quiet, true, new Set(["web"]));
+  assert.deepEqual(buttons(row), []);
+  row.props.on_mouse_down_right();
+  assert.deepEqual(JSON.parse(JSON.stringify(menus[0].stacks.map((s) => s.id))), ["web"]);
+  // Not drawn elsewhere: the button is the project row's.
+  assert.deepEqual(buttons(panel.projectRow(n, [lead, quiet], {}, at, false, quiet, true, new Set())), ["stack of quiet: web"]);
+});
+
+test("the color mark is the diamond; the agent count shows on it only while the agents are not drawn under the row", () => {
+  const panel = sidebarForRows();
+  panel.stackMap = {};
+  panel.activity = new Map([["s", { count: 2 }]]);
+  panel.statusOf = () => "working";
+  const w = { id: "s", name: "App", status: "working" };
+  const mark = () => panel.row({ w }, {}, {}).children.at(-1).children[0];
+  const badge = (m) => m.children.some((c) => c.props?.id === "agent-count");
+  assert.equal(mark().children[0].props.size, 14);
+  panel.agentsUnder = new UnderSpaces();
+  panel.agentsUnder.groups = new Map([["s", [{ address: "t1" }, { address: "t2" }]]]);
+  panel.showAgents = false;
+  assert.equal(badge(mark()), true);
+  panel.showAgents = true;
+  assert.equal(badge(mark()), false);
+  panel.agentsUnder.folded.add("s");
+  assert.equal(badge(mark()), true);
+  panel.agentsUnder.folded.delete("s");
 });

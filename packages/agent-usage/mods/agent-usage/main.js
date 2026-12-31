@@ -1,7 +1,8 @@
 // Usage: will the agents' limits last, and what is eating them; then where the usage went over
 // 24 hours, 7 days, 30 days or everything on record; then the year. Opened as a dialog
 // (`mod.open {name: "agent-usage"}`, the palette's "Usage", Cmd+Shift+U). The same mod is the sidebar
-// widget (props `{ role: "side" }`, glance.js) and its limits dialog in Simple mode (compact.js).
+// widget (props `{ role: "side" }`, glance.js), the status row's poll (`{ role: "side", headless: true }`)
+// and its limits dialog in Simple mode (compact.js).
 // Tokens are the unit; dollars
 // are a side figure (Codex's an estimate, marked "≈").
 //
@@ -45,7 +46,7 @@ import { HOUR_MS, localMidnight, nextLocalMidnight, chartForecast, WEEK_MS } fro
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
 import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
-import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
+import Glance, { publishLimits, DASHBOARD_LIMITS, deferred } from "./glance.js";
 import * as alias from "./alias.js";
 import { collectorPath, runLocal } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
@@ -421,8 +422,13 @@ export default class Usage extends View {
       return;
     }
     if (role === "side") {
-      sidebar = this.glance = new Glance();
+      const headless = p.headless === true;
+      this.glance = new Glance();
+      // A widget copy in a layout with the headless poll never polls (glance.js deferred()): it leaves
+      // `sidebar` to the poll, which the Simple-mode dialog borrows.
+      if (!deferred(headless)) sidebar = this.glance;
       this.glance.init(cx, role, {
+        headless,
         onStart: () => compact?.releasePoll(),
         hasDialog: () => sidebar === this.glance && compact?.currentMode(),
       });

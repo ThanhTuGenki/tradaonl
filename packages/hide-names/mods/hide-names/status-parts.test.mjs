@@ -1,7 +1,17 @@
 // Run with node --test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { quotaParts, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats } from "./status-parts.js";
+import { quotaParts, freshLimits, usageQuota, quotaTone, machinePart, portsPart, commissionsPart, devPorts, localStats, usageEntry } from "./status-parts.js";
+import { deskInk, DESK_INK } from "./desk-ink.js";
+
+test("the row keeps light ink on the Glow desk under a light theme, and the theme's own elsewhere", () => {
+  const light = { foreground: "#111111", muted: "#444444", background: "#ffffff" };
+  assert.equal(deskInk(light, { desk: "glow" }, false).foreground, DESK_INK.foreground);
+  assert.equal(deskInk(light, { desk: "glow" }, false).background, "#ffffff");
+  assert.equal(deskInk(light, { desk: "plain" }, false), light);
+  assert.equal(deskInk(light, {}, false), light, "another layout has no desk");
+  assert.equal(deskInk(light, { desk: "glow" }, true), light, "the dark theme is Fantasy Glass already");
+});
 
 const NOW = Date.parse("2026-12-30T10:00:00Z");
 const H = 3_600_000;
@@ -93,6 +103,36 @@ test("portsPart", () => {
 });
 
 test("commissionsPart: done today, hidden without a figure", () => {
-  assert.equal(commissionsPart(12), "✦ 12 today");
+  assert.equal(commissionsPart(12), "✦ 12 done today");
   for (const v of [0, null, undefined, NaN, "3"]) assert.equal(commissionsPart(v), null);
+});
+
+test("usageEntry: the quota opens Agent Usage; before a reading a Usage entry does; nothing without the package or with it off", () => {
+  const quota = [{ label: "7d", pct: 12, tone: "ok" }];
+  assert.equal(usageEntry(quota, true, true), "quota");
+  assert.equal(usageEntry([], true, true), "entry");
+  assert.equal(usageEntry(null, true, true), "entry");
+  assert.equal(usageEntry(quota, false, true), null);
+  assert.equal(usageEntry([], true, false), null);
+});
+
+test("freshLimits: the later of the dashboard's limits and the background poll's, agent by agent", () => {
+  const dash = { at: 100, claude: { pct: 10 }, codex: { week: { pct: 20 } }, quotas: [1] };
+  const poll = { at: 200, claude: { pct: 15 }, codex: null };
+  // The poll is newer: its Claude; Codex it did not read stays the dashboard's; the rest is the dashboard's.
+  assert.deepEqual(freshLimits(dash, poll), { at: 100, claude: { pct: 15 }, codex: { week: { pct: 20 } }, quotas: [1] });
+  // A dashboard collection after the poll wins.
+  assert.deepEqual(freshLimits({ ...dash, at: 300 }, poll).claude, { pct: 10 });
+  // Either alone is used as it is; neither gives null.
+  assert.equal(freshLimits(null, poll), poll);
+  assert.equal(freshLimits(dash, undefined), dash);
+  assert.equal(freshLimits(null, null), null);
+  // The poll alone feeds quotaParts.
+  assert.deepEqual(quotaParts(freshLimits(null, { at: 1, claude: { pct: 42, fiveHour: { pct: 7 } }, codex: null }), 0).map(q => q.label), ["Claude 5h", "7d"]);
+});
+
+test("usageQuota: the quota of the later limits, and none while Agent Usage is switched off", () => {
+  const polled = { at: 2, claude: { pct: 42 }, codex: null };
+  assert.deepEqual(usageQuota(null, polled, true, 0).map(q => q.label), ["7d"]);
+  assert.deepEqual(usageQuota({ at: 1, claude: { pct: 10 } }, polled, false, 0), []);
 });

@@ -292,3 +292,10 @@ test("compact limits honor links, privacy, short durations, zeroes and independe
   assert.doesNotMatch(rows({ masked: true }).at(-1).label, /private/);
   assert.match(rows({}).at(-1).label, /private/);
 });
+
+test("polledLimits: Claude's and Codex's readings with the poll's time, null for an agent turned off", () => {
+  const claude = { pct: 30, resets: 5, fiveHour: { pct: 4, resets: 2 }, at: 9 }, codex = { week: { pct: 12 }, shorts: [], short: null };
+  assert.deepEqual(L.polledLimits(claude, codex, ["claude", "codex"], 10), { at: 10, claude, codex });
+  assert.deepEqual(L.polledLimits(claude, codex, ["codex"], 10), { at: 10, claude: null, codex });
+  assert.deepEqual(L.polledLimits(undefined, null, ["claude", "codex"], 10), { at: 10, claude: null, codex: null });
+});

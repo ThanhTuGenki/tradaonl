@@ -44,15 +44,17 @@ export default class TabsMore extends View {
         cx.stop_propagation();
         cx.notify();
       })
+      // What is open (this tab's editor, the panel shown) has a check at the end, as a menu's choice.
       .children(items.flatMap((item, i) => [
         // A thin line between the main panels (and Editor) and the more group.
         ...(i > 0 && item.group !== items[i - 1].group ? [div().h(1).mx(8).my(3).flex_none().bg(t.border)] : []),
-        Button.new(`more-${item.id}`).role("menu_item").accessibility_label(item.count > 0 ? `${item.label}, ${item.words || item.count}` : item.label)
+        Button.new(`more-${item.id}`).role("menu_item").accessibility_label([item.label, item.count > 0 ? item.words || item.count : null, item.on ? "open" : null].filter(Boolean).join(", "))
         .h(31).w_full().px(8).flex().flex_row().gap(9).rounded(7).items_center().flex_none().text_color(t.foreground)
         .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
         .on_click(() => this.pick(item))
         .child(svg(item.icon).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(item.label))
-        .when(item.count > 0, el => el.child(badge(t, item)))]));
+        .when(item.count > 0, el => el.child(badge(t, item)))
+        .when(item.on === true, el => el.child(svg("mods/workspace-chrome/check.svg").size(13).flex_none().text_color(t.accent)))]));
   }
 }

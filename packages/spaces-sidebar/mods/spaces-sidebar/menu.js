@@ -166,6 +166,11 @@ function rows(p, apps, adminer, moving) {
   return [
     { label: "New folder…", icon: "folder-plus", hint: names.machine(on) ?? "", act: () => naming({ title: on ? `New folder on ${names.machine(on)}` : "New folder", on }) },
     { label: "New space", icon: "plus", hint: shortcut("space.new"), act: () => run("space.new", { machine: on ?? "" }) },
+    // On a machine row: what the sidebar footer's machine button offered (Fantasy Glass has none).
+    ...(tg.machine !== undefined ? [
+      { label: "Add machine…", icon: "plus", rule: true, act: () => run("mod.open", { name: "machine-add" }) },
+      { label: "Manage machines…", icon: "settings", act: () => run("app.settings", { section: "machines" }) },
+    ] : []),
   ];
 }
 

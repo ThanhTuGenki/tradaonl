@@ -24,7 +24,7 @@ function setup(state = { "agent-usage.simpleMode": true, "agent-usage.codex": fa
     ...mode, ...registry, ...limits, ...sources, ...rules, WEEK_MS, HOUR_MS, AGENT_LIST: registry.AGENTS,
     View: class {}, props: () => props, checking: () => false, app: () => ({ active: true }),
     appHome: () => "/fixture", shared: key => state[key], setShared: (key, value) => { state[key] = value; },
-    layoutOptions: () => ({}), openOverlay: spec => opened.push(spec), closeOverlay: id => closed.push(id),
+    layoutOptions: () => ({}), layout: () => null, openOverlay: spec => opened.push(spec), closeOverlay: id => closed.push(id),
     div: () => ({ size_0() {} }), compactView: (_, poll) => poll.compactRows(Date.now()),
     exec: async (cmd, args) => {
       calls.push([cmd, ...args.slice(1)]);
@@ -32,8 +32,8 @@ function setup(state = { "agent-usage.simpleMode": true, "agent-usage.codex": fa
       return { code: 0, stdout: JSON.stringify({ limits: { claude: { at: Date.now(), week }, codexOnline } }) };
     },
   };
-  const { Glance } = functionsFrom(source("glance"), usageHost(source("glance"), host), ["Glance"]);
-  const { Usage } = functionsFrom(source("main"), { ...host, Glance }, ["Usage"]);
+  const { Glance, deferred } = functionsFrom(source("glance"), usageHost(source("glance"), host), ["Glance", "deferred"]);
+  const { Usage } = functionsFrom(source("main"), { ...host, Glance, deferred }, ["Usage"]);
   function open(p) {
     props = p;
     const mod = new Usage();

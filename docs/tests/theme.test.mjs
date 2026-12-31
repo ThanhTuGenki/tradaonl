@@ -32,3 +32,32 @@ test("the root background names theme colors, so the light theme gets a light on
   const { colors } = read("themes/fantasy-glass.json");
   for (const stop of background.gradient) assert.ok(stop in colors, `${stop} is a color of the theme`);
 });
+
+test("the sidebar, the terminal and the panel are cards on the desk, the status row under them all", () => {
+  const layout = read("layouts/tradaonl.json");
+  const find = (n, id) => (n.id === id ? n : (n.children ?? []).map((c) => find(c, id)).find(Boolean));
+  assert.equal(layout.type, "column");
+  assert.deepEqual(layout.children.map((c) => c.id), ["body", "status-row"]);
+  const body = find(layout, "body");
+  assert.deepEqual([body.padding, body.gap, body.children.map((c) => c.id)], [10, 10, ["sidebar", "work"]]);
+  for (const id of ["sidebar", "panel"]) {
+    const card = find(layout, id);
+    assert.deepEqual([card.background, card.border, card.radius], ["hover", { width: 1, color: "border" }, 14], id);
+  }
+  // The terminals' card rounds itself (radius, no `corners`, whose outside color could not match the desk
+  // picture), and its 5 px padding keeps the square tab block inside the curve.
+  const mainCard = find(layout, "main-card");
+  assert.deepEqual([mainCard.radius, mainCard.padding, mainCard.corners], [14, 5, undefined]);
+  // Each pane is a rounded frame inside it (radius 10 nests in 14 less 5 px of padding), on the card's own color.
+  const pane = find(layout, "main").content.pane;
+  assert.deepEqual([pane.radius, pane.border, pane.corners, find(layout, "main").background], [10, { width: 1, color: "border" }, undefined, "background"]);
+  assert.deepEqual(find(layout, "sheet").gap, 10);
+});
+
+test("the desk option's glow is the mockup's picture, shipped with tradaonl Settings", () => {
+  const { options } = read("layouts/tradaonl.json");
+  assert.equal(options.desk.default, "glow");
+  const image = options.desk.set.glow.root.background.image;
+  assert.match(image, /^mods\/tradaonl-settings\//);
+  assert.ok(readFileSync(new URL(`../../packages/tradaonl-settings/${image}`, import.meta.url)).length > 1000);
+});
