@@ -6,7 +6,7 @@ See each space’s branch, agents and containers, open local project tools, and 
 
 *The sidebar: folders of spaces, with each space's branch, containers and agents, and the same folders folded to their counts. The names in the pictures are made up.*
 
-Each machine has folders of its own, drawn under its header, and a folder holds only that machine's spaces.
+Each machine has folders of its own, drawn under its header, and a folder holds only that machine's spaces. This computer has its header too, also when it is the only machine: a monitor icon, **This computer**, a green dot and the model chip. Click a header to fold its machine.
 
 The sidebar opens with its title, **Herdr · Party**, a search button (Go To) and the sidebar button, then a thin gold ornament above the list, and ends with **Settings…**, the machine button and how many agents there are and how many need you. A project's name is in a serif face, in its space's color. The machine the focused agent runs on shows its model in a small chip (Claude Code on this computer). A machine that is offline is dimmed and folded: click it to look inside.
 

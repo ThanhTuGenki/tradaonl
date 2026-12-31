@@ -1155,19 +1155,16 @@ export default class Spaces extends View {
     const side = s => statsSide(s, t, { mod: MOD, wrap: narrow });
     // Keep the name and controls legible when the readings need their own line.
     const extra = figures => h_flex().flex_none().px(8).items_center().child(figures);
-    // With only this computer, power and temperature (or the model chip) stand on the Spaces heading.
+    // Every machine has its header, this computer too when it is the only one (Fantasy Glass: the
+    // machine row under the filter, with the model chip, which no longer stands on the Spaces heading).
+    // The rail has no header with only this computer: there it would be one more cell saying nothing.
     this.headSide = null;
     const focusedOn = this.focusedModel();
     const chip = m => (collapsed || !focusedOn || focusedOn.machine !== m ? null : this.modelChip(t, focusedOn.model));
-    if (!remote.length) {
+    if (!remote.length && collapsed) {
       const rows = this.section(top, t, collapsed);
       if (loading(null) && !rows.length) rows.push({ el: loadingRow(null) });
-      const stats = sample(null);
-      const figures = side(stats);
-      if (!narrow) this.headSide = figures;
-      if (!this.headSide) this.headSide = chip(null);
-      const header = figures && narrow ? [extra(figures)] : [];
-      return this.statsScroll.layout([{ machine: null, header, stats, rows }], drawStats);
+      return this.statsScroll.layout([{ machine: null, header: [], stats: null, rows }], drawStats);
     }
     const sections = [null, ...remote].map((m) => {
       const mine = this.section(top, t, collapsed, m);
