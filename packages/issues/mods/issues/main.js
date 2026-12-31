@@ -27,7 +27,7 @@ import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoNa
 import { fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, createLabel, addPriority, tidyBody, branchFor, startArgs, START_TEXT,
   inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
-import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, freeBranch, COVERED_AGENTS, isConfigPath, linksOf, pathsOf, targetsOf, GIT_READ, ended } from "./pulls.js";
+import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, forwardStep, heldAt, differs, failing, freeBranch, COVERED_AGENTS, isConfigPath, linksOf, pathsOf, targetsOf, GIT_READ, ended } from "./pulls.js";
 import { sh } from "./sh.js";
 import Menu, { token, waiting, take } from "./menu.js";
 import * as C from "./controls.js";
@@ -206,6 +206,9 @@ export default class Issues extends View {
     this.pulls = []; this.pullsFetched = 0; this.pullsTotal = 0; this.viewer = null;
     // A pull request whose branch is made ready for a worktree (`id()` → true), while git runs.
     this.preparing = new Map();
+    // What a pull request's card says after its branch was used (number → text): that the local branch differs
+    // from the pull request's, or that it was checked out already and where the tab opened (`tell()`).
+    this.told = new Map();
     // Which tab's last read failed (`setTab` reads it again), and the question before checking out an
     // outsider's branch (`checkOut`): { number }.
     this.readFailed = { issues: false, pulls: false }; this.checkoutAsk = null;
@@ -461,7 +464,7 @@ export default class Issues extends View {
       if (repo !== this.last.repo) { this.expanded.clear(); this.clearSearch(); this.start = null; }
       // A draft or a question belongs to the machine too: its `gh` login is the one that would write.
       if (!this.visited(repo, on)) {
-        this.failed.clear(); for (const number of [...this.drafts.keys()]) this.stopEditing(number); this.stopPicking(); this.asking = null;
+        this.failed.clear(); this.told.clear(); for (const number of [...this.drafts.keys()]) this.stopEditing(number); this.stopPicking(); this.asking = null;
         this.choosing = null; this.wary = null; this.checkoutAsk = null; this.configAsk = null;
         // Cards still unfolded need the labels this machine's login reads.
         if (this.expanded.size) { this.labelsOwed = true; this.wasShown = false; }
@@ -1095,6 +1098,7 @@ export default class Issues extends View {
   }
 
   stopStarting(number) {
+    this.told.delete(number);
     if (this.choosing?.number === number) this.choosing = null;
     if (this.wary?.number === number) this.wary = null;
     if (this.checkoutAsk?.number === number) this.checkoutAsk = null;
@@ -1185,7 +1189,7 @@ export default class Issues extends View {
     // An outsider's pull request starts only in a new tab of this checkout (`tabOnly`), whatever was chosen.
     const place = tabOnly(i) ? "tab" : chosenPlace;
     const space = spaces().find(s => s.active), pull = i.kind === "pull";
-    this.wary = null;
+    this.wary = null; this.told.delete(number);
     if (this.configAsk?.number === number) this.configAsk = null;
     cx.spawn(async cx => {
       try {
@@ -1196,9 +1200,14 @@ export default class Issues extends View {
         const argv = literal ? startArgs(agent.run, text) : [...agent.run], name = `${pull ? "PR " : ""}#${number} ${i.title}`.slice(0, 40);
         // A pull request's worktree is on its own branch, which git makes ready first (`readyBranch`); an
         // issue's is a new branch from HEAD (`issueBranch`).
-        const branch = place !== "worktree" ? null : pull ? await this.readyBranch(i, repo, root, on, "Start the agent in a new tab instead (the arrow beside Start).") : await this.issueBranch(i, root, on);
+        const ready = place === "worktree" && pull ? await this.readyBranch(i, repo, root, on, "Start the agent in a new tab instead (the arrow beside Start).") : null;
+        // A pull request's branch that is checked out already can't have a second worktree: the agent starts in a
+        // tab in that folder (`held`), and `branch` is null as for any tab.
+        const held = ready?.held ?? null, folder = held ?? root;
+        const branch = held || place !== "worktree" ? null : ready ? ready.branch : await this.issueBranch(i, root, on);
         // The launch guard, on what the agent starts on: that branch, or HEAD (a tab, or an issue's new branch).
-        const found = await this.configCheck(repo, root, on, branch && pull ? `refs/heads/${branch}` : "HEAD", !branch, agent);
+        const found = await this.configCheck(repo, folder, on, branch && pull ? `refs/heads/${branch}` : "HEAD", !branch, agent);
+        if (ready) this.tell(number, repo, on, [ready.note, held && `${ready.branch} is already checked out in ${held}: ${found && found.key !== sure ? "the agent would start there" : "started there"}.`]);
         if (found && found.key !== sure) {
           if (this.here(repo, on)) {
             this.choosing = null; this.wary = null; this.checkoutAsk = null;
@@ -1212,7 +1221,7 @@ export default class Issues extends View {
           notify({ title: "GitHub", body: `The ${pull ? "pull request" : "issue"} is on the clipboard: paste it into ${agent.name}. On Windows its text is not put on a command line.`, level: "info", timeout: 9000 });
         }
         if (branch) openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space.id, folder: root, branch, tab: name, argv } });
-        else run("tab.new", { space: space.id, folder: root, name, argv });
+        else run("tab.new", { space: space.id, folder, name, argv });
         // Its button says so for a moment, unless the panel went to another repository meanwhile.
         if (this.here(repo, on)) {
           const mark = this.started = { number };
@@ -1342,9 +1351,14 @@ export default class Issues extends View {
 
   // A pull request's branch, ready for Herdr's worktree dialog: fetched from the repository's remote, and
   // made a local branch that tracks it when there is none (checkoutSteps). The dialog then checks it out
-  // in its own place (`worktrees.directory`); the panel runs no `git worktree` itself. It throws, saying
-  // why, for a fork's branch, which is not in this repository, and when git refuses. `instead`: what to do
-  // then, said after the reason.
+  // in its own place (`worktrees.directory`); the panel itself makes no worktree, it only lists them. It
+  // throws, saying why, for a fork's branch, which is not in this repository, and when git refuses.
+  // `instead`: what to do then, said after the reason.
+  //
+  // Answers { branch, held, note }. `held`: the folder of the worktree that has the branch checked out, the
+  // main checkout too, or null; git allows no second one, so the caller opens a tab there, not the dialog.
+  // A local branch that only misses commits, and that no worktree holds, is moved to the fetched one. Any
+  // other that differs stays where it is, since it may hold the person's commits, and `note` says how.
   async readyBranch(p, repo, root, on, instead = "") {
     const id = this.id(p.number, repo, on), { branch, why } = worktreeFor(p);
     if (!branch) throw new Error(`Can't check it out in a worktree: ${why}${instead ? ` ${instead}` : ""}`);
@@ -1358,30 +1372,67 @@ export default class Issues extends View {
         const r = await exec("git", args, { cwd: root, on, timeout: 120000 });
         if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
       }
+      if (!local) return { branch, held: null, note: null };
       // A local branch that was there is used only when it is this pull request's: it tracks the fetched one,
-      // or is at its commit. Else the worktree would hold whatever it holds.
-      if (local) {
-        const tracking = `${remote}/${branch}`;
-        const up = await exec("git", ["rev-parse", "--abbrev-ref", `${branch}@{upstream}`], { cwd: root, on });
-        if (!(up.code === 0 && up.stdout.trim() === tracking)) {
-          const both = await exec("git", ["rev-parse", `refs/heads/${branch}`, `refs/remotes/${tracking}`], { cwd: root, on });
-          const [a, b] = both.code === 0 ? both.stdout.trim().split("\n") : [];
-          if (!a || a !== b) throw new Error(`A local branch ${branch} is already there, and it neither tracks ${tracking} nor is at its commit, so it may not be this pull request's. Rename or delete it, then try again.`);
-        }
+      // or is at its commit. Else the worktree would hold whatever it holds. What it tracks is read from its
+      // configuration: `@{upstream}` has no answer in a single-branch clone.
+      const git = args => exec("git", args, { cwd: root, on });
+      const both = await git(["rev-parse", `refs/heads/${branch}`, `refs/remotes/${remote}/${branch}`]);
+      if (both.code !== 0) throw new Error(`git rev-parse failed: ${(both.stderr || both.stdout).trim()}`);
+      const [a, b] = both.stdout.trim().split(/\s+/);
+      if (a !== b) {
+        const set = async key => (await git(["config", "--get", `branch.${branch}.${key}`])).stdout.trim();
+        if (await set("remote") !== remote || await set("merge") !== `refs/heads/${branch}`) throw new Error(`A local branch ${branch} is already there, and it neither tracks ${remote}/${branch} nor is at its commit, so it may not be this pull request's. Rename or delete it, then try again.`);
       }
-      return branch;
+      const list = await git(["worktree", "list", "--porcelain"]);
+      if (list.code !== 0) throw new Error(`git worktree failed: ${(list.stderr || list.stdout).trim()}`);
+      const at = heldAt(list.stdout, branch);
+      if (at?.gone) throw new Error(`${branch} is checked out in a worktree whose folder is gone (${at.folder}). Run \`git worktree prune\`, then try again.`);
+      const held = at ? await this.checkoutAt(root, at.folder, branch, on) : null;
+      if (at && !held) throw new Error(`${branch} is checked out in ${at.folder}, but a tab can't open there. Check another branch out there, or remove that worktree, then try again.`);
+      if (a === b) return { branch, held, note: null };
+      const within = async (x, y) => (await git(["merge-base", "--is-ancestor", x, y])).code === 0;
+      const older = await within(a, b);
+      if (older && !held) {
+        const r = await git(forwardStep(remote, branch));
+        if (r.code !== 0) throw new Error(`git branch failed: ${(r.stderr || r.stdout).trim()}`);
+        return { branch, held, note: null };
+      }
+      return { branch, held, note: differs(branch, a, b, older ? "older" : await within(b, a) ? "ahead" : "apart") };
     } finally {
       this.preparing.delete(id);
     }
   }
 
+  // The folder that has `branch` checked out, for a worktree git listed at `listed`, or null when there is none
+  // to open a tab in. `git worktree list` names the git directory, not the checkout, for the main worktree of
+  // a submodule or of a clone made with `--separate-git-dir`, and also a folder that is on a drive that isn't
+  // there. So the folder is the one git calls the top of a checkout, and it must be on the branch.
+  async checkoutAt(root, listed, branch, on) {
+    const git = async (cwd, args) => { try { return await exec("git", args, { cwd, on }); } catch { return { code: -1, stdout: "" }; } };
+    const holds = async cwd => { const r = await git(cwd, ["symbolic-ref", "--quiet", "HEAD"]); return r.code === 0 && r.stdout.trim() === `refs/heads/${branch}`; };
+    if (await holds(root)) return root;
+    const top = await git(listed, ["rev-parse", "--show-toplevel"]), folder = top.code === 0 ? top.stdout.trim() : "";
+    return folder && await holds(folder) ? folder : null;
+  }
+
+  // What the card says of the branch it used (`told`), if anything: the card unfolds to show it.
+  tell(number, repo, on, parts) {
+    const text = parts.filter(Boolean).join(" ");
+    if (!this.visited(repo, on)) return;
+    if (!text) { this.told.delete(number); return; }
+    this.told.set(number, text);
+    this.expanded.add(number);
+  }
+
   // Check out in a worktree: Herdr's own dialog, on the pull request's branch, with a shell. Captured on
   // the click: the dialog opens for that repository and space, also when the panel went elsewhere meanwhile.
+  // A branch that is checked out already gets a new tab in its folder instead of the dialog.
   // An outsider's branch asks first (`checkoutAsk`, `checkoutQuestion()`): only its button says yes (`sure`).
   checkOut(p, cx, sure = false) {
     const repo = this.repo, root = this.root, on = this.on, space = spaces().find(s => s.active);
     if (!repo || this.preparing.has(this.id(p.number))) return;
-    this.failed.delete(p.number);
+    this.failed.delete(p.number); this.told.delete(p.number);
     if (p.outsider !== false && !sure) {
       if (!this.expanded.has(p.number)) this.expand(p.number, cx);
       this.choosing = null; this.wary = null; this.checkoutAsk = { number: p.number };
@@ -1392,8 +1443,10 @@ export default class Issues extends View {
     cx.spawn(async cx => {
       try {
         if (!space?.id || (space.machine ?? null) !== on) throw new Error("Show a space on the project's machine, then check it out again.");
-        const branch = await this.readyBranch(p, repo, root, on);
-        openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space.id, folder: root, branch, tab: `PR #${p.number}` } });
+        const { branch, held, note } = await this.readyBranch(p, repo, root, on);
+        this.tell(p.number, repo, on, [note, held && `${branch} is already checked out in ${held}: opened a tab there.`]);
+        if (held) run("tab.new", { space: space.id, folder: held, name: `PR #${p.number}` });
+        else openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space.id, folder: root, branch, tab: `PR #${p.number}` } });
       } catch (e) {
         if (this.visited(repo, on)) this.failed.set(p.number, String(e?.message ?? e));
       }
@@ -1736,7 +1789,7 @@ export default class Issues extends View {
   // An unfolded pull request: what to do with it (start an agent, copy it, check it out, open it), its
   // branches, checks, reviews and the issues it closes, then its description. It writes nothing to GitHub.
   pullBody(p, t) {
-    const failed = this.failed.get(p.number), preparing = this.preparing.has(this.id(p.number)), kind = promptKind(p);
+    const failed = this.failed.get(p.number), told = this.told.get(p.number), preparing = this.preparing.has(this.id(p.number)), kind = promptKind(p);
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const facts = [`Opened ${ago(p.created)}${p.author ? ` by @${p.author}` : ""}`, `updated ${ago(p.updated)}`,
       p.comments ? plural(p.comments, "comment") : null, `${plural(p.files, "file")} changed`].filter(Boolean).join(" · ");
@@ -1772,6 +1825,7 @@ export default class Issues extends View {
         .when(Boolean(checkout.branch), el => el.child(this.button(t, `worktree-${p.number}`, preparing ? "Checking out…" : "Check out in a worktree",
           cx => this.checkOut(p, cx), { tip: `Fetch ${p.head} and open it in a new worktree, as Herdr's worktree dialog does${p.outsider !== false ? " (asks first: someone outside the repository wrote it)" : ""}`, still: preparing })))
         .child(this.button(t, `gh-${p.number}`, "Open on GitHub", cx => this.open(p.url, cx), { icon: `mods/${MOD}/open.svg`, tip: "Open in the browser (O)" })))
+      .when(Boolean(told), el => el.child(this.note(t, told)))
       .when(!checkout.branch, el => el.child(this.note(t, `Can't check it out in a worktree: ${checkout.why}`)))
       .when(this.choosing?.number === p.number, el => el.child(this.chooser(p, t)))
       .when(this.wary?.number === p.number, el => el.child(this.warning(p, t)))
