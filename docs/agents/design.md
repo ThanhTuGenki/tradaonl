@@ -91,7 +91,6 @@ The files that may hold hex colors, by mod:
 |---|---|
 | `spaces-sidebar`: `appearance.js`, `colors.js`, `marks.js` | The colors a person picks for a space or a folder, and the ink that can be read on them |
 | `agent-usage`: `main.js` | The six project colors, shared with the spaces, and the near-black ink for a name on one of them (or white, whichever is easier to read) |
-| `spotify-mini`: `views.js` | The player has its own colors under every theme (see the exceptions). The playing mark on the status row is Spotify's green, `#1ed760`, or the darker `#169c46` when the row is light |
 | `git-panel`: `writer-claude.js` | The color of a brand's icon |
 | `side-names`: `spaces.js`. `tabs-names`: `main.js` | Copied from the originals: the space colors, and the ink on a program's own background |
 | `holiday-goodies`: `goodies.js`, `mascots.js` | Pictures. A picture cannot follow the theme |

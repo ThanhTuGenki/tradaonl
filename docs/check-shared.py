@@ -15,7 +15,7 @@ USAGE_PANEL = (
 # The builders of the controls. The first mod holds the source.
 CONTROLS = ("database-explorer", "agent-usage", "back-and-forward", "file-editor", "file-explorer", "git-diff", "git-panel",
             "go-to", "go-to-file", "issues", "machine-stats", "mark-agents-unread", "tradaonl-settings", "project-search", "quick-actions",
-            "spaces-sidebar", "spotify-mini", "hub", "commissions")
+            "spaces-sidebar", "hub", "commissions")
 
 COPIES = {
     **{file: {"agent-usage", "tradaonl-settings"} for file in USAGE_PANEL},
@@ -36,7 +36,7 @@ COPIES = {
     "stats-row.js": {"machine-stats", "spaces-sidebar"},
     # The icons stats-row.js draws: svg() reads a mod's pictures from its own folder.
     **{f"stat-{name}.svg": {"machine-stats", "spaces-sidebar"} for name in ("cpu", "gpu", "ram", "disk", "power", "temp")},
-    "shortcut.js": {"spaces-sidebar", "mark-agents-unread", "file-editor", "file-explorer", "pane-menu", "spotify-mini", "tabs-names", "pane-names",
+    "shortcut.js": {"spaces-sidebar", "mark-agents-unread", "file-editor", "file-explorer", "pane-menu", "tabs-names", "pane-names",
                     "back-and-forward", "quick-actions", "project-search"},
     # The agent rows, their menu, unread marks and instant pins: drawn by the agents list, and by the
     # spaces sidebar under each space while the layout's Agents option is "spaces".
