@@ -14,14 +14,15 @@
 // What the rows say and which buttons they have is board/model.js; what a button runs is
 // board/panel.js.
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { theme, exec, home, appHome, layout, spaces, panes, focused, run, checking, props, openOverlay, nextCommand,
   knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
 import { sections, launchRequests, worktreeMap, hubCards, STEP_LABELS } from "./board/model.js";
 import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, mergeDialog,
   MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge, requestFor, enterMerges, cardsValue,
-  HEARTBEAT_MS, NO_FOLDER_MS, fallbackRead } from "./board/panel.js";
+  HEARTBEAT_MS, NO_FOLDER_MS, fallbackRead, summaryLine, age } from "./board/panel.js";
+import { ribbonFor } from "./board/ribbons.js";
 import { exists } from "fs/promises";
 import * as C from "./controls.js";
 import { sh } from "./sh.js";
@@ -34,6 +35,11 @@ const TICK = 15000, VISIBLE_MS = 90000, HIDDEN_MS = 180000;
 // How long a call may take. pr-check asks GitHub once per open pull request.
 const TIMEOUT = { status: 30000, check: 300000, act: 120000 };
 const EMPTY = "No tracked work. Type /hub in an agent to start.";
+// The sparkle of the ribbons and of the gold line under the title (a copy of Commissions').
+const SPARKLE = `mods/${MOD}/sparkle.svg`;
+// The guide's serif chain is Iowan Old Style, Palatino, Georgia; font_family() takes one family, so
+// the first one the system has (as Commissions does).
+const serif = () => (!window() || window().platform === "macos" ? "Iowan Old Style" : "Georgia");
 
 // Whether the block is inside the `sheet`, where the panels are drawn bare. Not a prop: views with
 // the same props share `localStorage`.
@@ -616,7 +622,18 @@ export default class Hub extends View {
       .children(row.steps.map((s) => div().w(10).h(4).rounded(2).bg(color[s] ?? t.border)));
   }
 
-  rowView(t, row) {
+  // A card's ribbon: the sparkle, then its word in the serif (as ribbon() in commissions/main.js).
+  ribbon(t, row, section) {
+    const [word, color] = ribbonFor(row, section);
+    return h_flex().gap(5).items_center().text_color(t[color])
+      .child(svg(SPARKLE).size(11).flex_none())
+      .child(div().flex_none().font_family(serif()).text_size(11.5).child(word));
+  }
+
+  // A quick item is a 26 px row. A flow is a glass card, as a Hub card in Commissions: the project and
+  // part with its age, the ribbon, the title with its level, the phase with its steps, the message
+  // (red for a file Hub couldn't read), the buttons, and a failed button's error.
+  rowView(t, row, section) {
     const key = rowKey(row), error = this.errors.get(key), busy = this.busy.get(key);
     const failed = row.status == null && row.itemId == null; // a file hub couldn't read
     if (row.itemId != null) {
@@ -624,24 +641,29 @@ export default class Hub extends View {
         .child(div().flex_1().min_w(0).truncate().child(row.title))
         .child(div().flex_none().max_w(120).truncate().text_size(11).text_color(t.muted).child(row.project));
     }
-    const facts = [row.project, row.phaseLabel, row.partLabel].filter(Boolean).join(" · ");
+    const where = [row.project, row.partLabel].filter(Boolean).join(" · ");
+    const since = Date.parse(row.updated ?? "");
     // While its merge waits for the dialog, a row's Approve & merge is disabled.
     const asking = this.pending?.key === key;
     const buttons = (row.actions ?? []).filter((a) => ACTION_LABELS[a.type]).map((a) =>
       C.button(t, `${a.type}-${key}`, ACTION_LABELS[a.type], (cx) => this.act(row, a, cx),
         { place: "panel", kind: PRIMARY.has(a.type) ? "primary" : undefined, spin: busy === a.type, still: Boolean(busy),
           off: asking && a.type === "approve-merge", tip: asking && a.type === "approve-merge" ? "Waiting for the merge dialog" : undefined }));
-    return v_flex().id(`row-${key}`).flex_none().px(8).py(6).gap(3).rounded(7)
-      .child(h_flex().h(20).gap(7).items_center()
-        .child(div().flex_1().min_w(0).truncate().child(row.title))
+    return v_flex().id(`row-${key}`).flex_none().p(10).gap(6).rounded(13).bg(t.surface).border_1().border_color(t.border)
+      .child(h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
+        .child(div().flex_1().min_w(0).truncate().child(where))
+        .when(Number.isFinite(since), (el) => el.child(div().flex_none().child(age(Date.now() - since)))))
+      .child(this.ribbon(t, row, section))
+      .child(h_flex().gap(7).items_center()
+        .child(div().flex_1().min_w(0).text_size(13).whitespace_normal().text_color(t.foreground).child(row.title))
         .when(Boolean(row.level), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).border_1().border_color(t.border)
           .text_size(10.5).text_color(t.muted).child(row.level))))
-      .when(Boolean(facts) || row.steps.length > 0, (el) => el.child(h_flex().gap(7).items_center().text_size(11).text_color(t.muted)
-        .child(div().flex_1().min_w(0).truncate().child(facts))
+      .when(Boolean(row.phaseLabel) || row.steps.length > 0, (el) => el.child(h_flex().gap(7).items_center().text_size(11).text_color(t.muted)
+        .child(div().flex_1().min_w(0).truncate().child(row.phaseLabel))
         .when(row.steps.length > 0, (el) => el.child(this.stepBar(t, row)))))
       .when(Boolean(row.message), (el) => el.child(div().text_size(12).line_height("17px").whitespace_normal()
         .text_color(failed ? t.ansi1 : t.muted).child(row.message)))
-      .when(buttons.length > 0, (el) => el.child(h_flex().pt(3).gap(6).flex_wrap().children(buttons)))
+      .when(buttons.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(buttons)))
       .when(Boolean(error), (el) => el.child(div().text_size(12).line_height("17px").whitespace_normal().text_color(t.ansi1).child(error)));
   }
 
@@ -690,7 +712,7 @@ export default class Hub extends View {
     for (const s of shown ?? []) {
       if (!s.rows.length) continue;
       items.push(C.heading(t, `section-${s.key}`, s.title, s.rows.length).mt(items.length ? 6 : 0));
-      for (const row of s.rows) items.push(this.rowView(t, row));
+      for (const row of s.rows) items.push(this.rowView(t, row, s.key));
     }
     const any = (all ?? []).some((s) => s.rows.length);
     const empty = items.length ? null
@@ -698,14 +720,20 @@ export default class Hub extends View {
       : any ? `No tracked work in ${current}` : EMPTY;
     return v_flex().id("hub").track_focus(this.handle).size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
       .when(!bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border))
-      .child(h_flex().h(32).flex_none().pl(14).pr(8).gap(2).items_center()
-        .child(div().flex_none().font_medium().child("Hub"))
+      // The header as Commissions': the title in the serif, gold; under it the summary and the gold line.
+      .child(h_flex().h(40).flex_none().pl(14).pr(8).gap(2).items_center()
+        .child(div().flex_none().font_family(serif()).text_size(17).text_color(t.accent).child("Hub"))
         .child(div().flex_1())
         .when(Boolean(filter), (el) => el.child(filter))
         .child(refresh))
+      .when(Boolean(shown), (el) => el.child(div().flex_none().px(14).text_size(11).text_color(t.dim).child(summaryLine(shown))))
+      .child(h_flex().flex_none().px(14).py(8).gap(6).items_center()
+        .child(div().flex_1().h(1).bg(t.accent + "55"))
+        .child(svg(SPARKLE).size(9).flex_none().text_color(t.accent))
+        .child(div().flex_1().h(1).bg(t.accent + "55")))
       .when(Boolean(this.statusError), (el) => el.child(C.message(t, this.statusError, true).flex_none().mx(6).whitespace_normal()))
       .when(Boolean(this.checkError), (el) => el.child(C.message(t, this.checkError, true).flex_none().mx(6).whitespace_normal()))
-      .child(v_flex().id("hub-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
+      .child(v_flex().id("hub-list").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(10).gap(6)
         .children(items)
         .when(Boolean(empty), (el) => el.child(C.message(t, empty))));
   }

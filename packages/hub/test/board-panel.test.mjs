@@ -158,3 +158,152 @@ test("the merge dialog names the PR's number, title, head branch and short commi
   const bare = mergeDialog({ project: "p", title: "F" }, { pr: 7, head: "a" });
   assert.match(bare.detail, /unknown title/);
 });
+
+// ---- the board as drawn: draw() and rowView() of main.js on a test host
+
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import * as model from "../mods/hub/board/model.js";
+import * as panelHelpers from "../mods/hub/board/panel.js";
+import * as ribbons from "../mods/hub/board/ribbons.js";
+import { summaryLine, age } from "../mods/hub/board/panel.js";
+
+// Every element records its calls in order (`calls`: [name, ...args]) and its children (`kids`).
+// .when(cond, fn) applies fn when cond holds. svg("mods/hub/sparkle.svg") reads as "[sparkle]".
+function el(...tag) {
+  const kids = [], calls = [];
+  const self = new Proxy(function () {}, { get: (_t, k) => {
+    if (k === "then") return undefined;
+    if (k === "kids") return kids;
+    if (k === "calls") return calls;
+    if (k === "tag") return tag;
+    return (...a) => {
+      calls.push([k, ...a]);
+      if (k === "child" || k === "trigger" || k === "content") kids.push(a[0]);
+      else if (k === "children") kids.push(...a[0]);
+      else if (k === "when" && a[0]) a[1](self);
+      return self;
+    };
+  } });
+  return self;
+}
+const svg = (path) => { const e = el("svg"); e.kids.push(`[${String(path).split("/").pop().replace(".svg", "")}]`); return e; };
+// The controls: each is an element tagged with its builder and its label.
+const C = new Proxy({}, { get: (_t, name) => (...a) => {
+  if (name === "tabbed") return a[3]();
+  const e = el("C", name, ...a.slice(1));
+  if (name === "heading") e.kids.push(`${a[2]} ${a[3]}`);
+  else if (name === "button") e.kids.push(a[2]);
+  else if (name === "message") e.kids.push(a[1]);
+  return e;
+} });
+// A theme whose colors are their own names.
+const THEME = new Proxy({}, { get: (_t, k) => String(k) });
+const texts = (n) => (n == null || n === false ? [] : typeof n === "string" ? [n] : n.kids.flatMap(texts));
+const all = (n) => (n == null || typeof n !== "function" ? [] : [n, ...n.kids.flatMap(all)]);
+const call = (n, name) => n.calls.find((c) => c[0] === name)?.slice(1);
+const byId = (root, id) => all(root).find((n) => call(n, "id")?.[0] === id);
+const withText = (root, s) => all(root).filter((n) => n.kids.includes(s));
+
+// main.js as a script: its imports (some span lines) left out, the class kept as Mod. The host gives
+// what they imported.
+const MAIN = readFileSync(new URL("../mods/hub/main.js", import.meta.url), "utf8")
+  .replace(/^import [^;]*;$/gm, "").replace("export default class ", "const Mod = class ");
+
+function board(status, prCheck = { flows: [] }, platform = "macos") {
+  const host = {
+    div: () => el("div"), svg, v_flex: () => el("v_flex"), h_flex: () => el("h_flex"), Popover: { new: () => el("Popover") },
+    theme: () => THEME, props: () => ({}), layout: () => null, shared: () => null, window: () => ({ platform }),
+    C, localStorage: { getItem: () => null, setItem() {} },
+    ...model, ...panelHelpers, ...ribbons,
+  };
+  const mod = runInNewContext(`${MAIN}\nnew Mod()`, { View: class {}, ...host });
+  Object.assign(mod, { status, prCheck, statusError: null, checkError: null, statusRun: null, checkingPrs: false,
+    errors: new Map(), busy: new Map(), pending: null, project: "", menu: null, handle: {}, menuFocus: {} });
+  return mod.draw();
+}
+
+const flowOf = (o = {}) => ({
+  id: "01-x", title: "Board look", level: "medium", phase: "build", status: "active", approvals: { plan: "t" },
+  parts: [{ n: 1, title: "A", branch: "b", pr: null, state: "doing" }, { n: 2, title: "B", branch: "c", pr: null, state: "todo" }],
+  current_part: 1, next_action: "Build part 1", waiting_for: null, dir: "/h/p/flows/01-x", updated: new Date(Date.now() - 3 * 3600e3).toISOString(), ...o,
+});
+const projectOf = (flows, items = []) => ({ name: "demo", github: "o/r", auto_merge: true, require_checks: true, base_branch: "main", items, flows });
+
+test("summaryLine counts the shown flows that need you and run; age is short", () => {
+  const secs = (n, r) => [{ key: "needs", rows: Array(n).fill({}) }, { key: "running", rows: Array(r).fill({}) }, { key: "items", rows: [{}] }];
+  assert.equal(summaryLine(secs(2, 1)), "2 need you · 1 running");
+  assert.equal(summaryLine(secs(1, 0)), "1 needs you · 0 running");
+  assert.equal(age(30e3), "now");
+  assert.equal(age(5 * 60e3), "5m");
+  assert.equal(age(3 * 3600e3), "3h");
+  assert.equal(age(2 * 86400e3), "2d");
+});
+
+test("the header: Hub in the serif at 17 px in gold, the summary in 11 px dim, the gold line with its sparkle", () => {
+  const ask = flowOf({ id: "02-y", status: "needs-you", phase: "plan", waiting_for: "Approve the plan", approvals: {} });
+  const root = board({ projects: [projectOf([flowOf(), ask, flowOf({ id: "03-z", status: "needs-you", waiting_for: "Which DB?" })])] });
+  const [title] = withText(root, "Hub");
+  assert.deepEqual([call(title, "font_family")[0], call(title, "text_size")[0], call(title, "text_color")[0]], ["Iowan Old Style", 17, "accent"]);
+  const header = all(root).find((n) => n.kids.includes(title));
+  assert.equal(call(header, "h")[0], 40);
+  // the project dropdown and Refresh stay at the right
+  assert.ok(all(header).some((n) => n.tag[1] === "dropdown"));
+  assert.ok(all(header).some((n) => n.tag[1] === "icon" && n.tag[2] === "hub-refresh"));
+  const [summary] = withText(root, "2 need you · 1 running");
+  assert.deepEqual([call(summary, "text_size")[0], call(summary, "text_color")[0]], [11, "dim"]);
+  const line = root.kids[root.kids.indexOf(summary) + 1];
+  assert.deepEqual(texts(line), ["[sparkle]"]);
+  assert.deepEqual(line.kids.filter((k) => call(k, "h")?.[0] === 1).map((k) => call(k, "bg")[0]), ["accent55", "accent55"]);
+  assert.equal(call(line.kids[1], "text_color")[0], "accent");
+  // off macOS the serif is Georgia
+  const [other] = withText(board({ projects: [] }, { flows: [] }, "windows"), "Hub");
+  assert.equal(call(other, "font_family")[0], "Georgia");
+});
+
+test("a flow is a glass card: head line, ribbon, title with its level, phase with the steps, message, buttons", () => {
+  const root = board({ projects: [projectOf([flowOf()])] });
+  const card = byId(root, "row-demo/01-x");
+  assert.deepEqual(card.calls.filter((c) => ["p", "gap", "rounded", "bg", "border_1", "border_color"].includes(c[0])),
+    [["p", 10], ["gap", 6], ["rounded", 13], ["bg", "surface"], ["border_1"], ["border_color", "border"]]);
+  const [head, ribbon, title, phase, message, buttons] = card.kids;
+  assert.deepEqual(texts(head), ["demo · Part 1/2", "3h"]);
+  assert.deepEqual([call(head, "text_size")[0], call(head, "text_color")[0]], [11, "muted"]);
+  assert.deepEqual(texts(ribbon), ["[sparkle]", "Running"]);
+  assert.equal(call(ribbon, "text_color")[0], "working");
+  const word = ribbon.kids[1];
+  assert.deepEqual([call(word, "font_family")[0], call(word, "text_size")[0]], ["Iowan Old Style", 11.5]);
+  assert.deepEqual(texts(title), ["Board look", "medium"]);
+  assert.equal(call(title.kids[0], "text_size")[0], 13);
+  assert.equal(texts(phase)[0], "Code");
+  assert.equal(call(phase.kids[1], "id")[0], "steps-demo/01-x");
+  assert.deepEqual(texts(message), ["Build part 1"]);
+  assert.deepEqual(texts(buttons), ["Continue", "Pause", "Open plan"]);
+});
+
+test("each ribbon on the board has its word and color", () => {
+  const cases = [
+    [flowOf({ status: "needs-you", phase: "plan", waiting_for: "Approve the plan", approvals: {} }), "Approve plan", "ansi5"],
+    [flowOf({ status: "needs-you", phase: "spec", level: "large", waiting_for: "Approve the spec", approvals: {} }), "Approve spec", "ansi5"],
+    [flowOf({ status: "needs-you", waiting_for: "Which DB?" }), "Needs you", "muted"],
+    [flowOf(), "Running", "working"],
+    [flowOf({ status: "paused" }), "Paused", "muted"],
+    [{ id: "01-x", error: "flow.json: bad" }, "Can't read", "ansi1"],
+  ];
+  for (const [f, word, color] of cases) {
+    const ribbon = byId(board({ projects: [projectOf([f])] }), "row-demo/01-x").kids[1];
+    assert.deepEqual([texts(ribbon)[1], call(ribbon, "text_color")[0]], [word, color], word);
+  }
+  const pr = flowOf({ phase: "pr", parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "pr" }] });
+  const facts = { state: "OPEN", headRefOid: "abc", headRefName: "b", baseRefName: "main", isCrossRepository: false, title: "A", checks: "passing", mergeable: true };
+  const ribbon = byId(board({ projects: [projectOf([pr])] }, { flows: [{ project: "demo", flow: "01-x", part: 1, pr: 7, facts, events: [] }] }), "row-demo/01-x").kids[1];
+  assert.deepEqual([texts(ribbon)[1], call(ribbon, "text_color")[0]], ["Ready to merge", "ansi2"]);
+});
+
+test("quick items stay 26 px rows and the section headings stay C.heading", () => {
+  const root = board({ projects: [projectOf([flowOf()], [{ id: "i1", text: "Buy milk", done: false }])] });
+  const item = byId(root, "item-demo#i1");
+  assert.equal(call(item, "h")[0], 26);
+  assert.ok(!item.calls.some((c) => c[0] === "bg"));
+  assert.deepEqual(all(root).filter((n) => n.tag[1] === "heading").map((n) => n.tag[2]), ["section-running", "section-items"]);
+});
