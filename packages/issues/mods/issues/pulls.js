@@ -308,7 +308,8 @@ export function checkoutSteps(remote, branch, local) {
 export const forwardStep = (remote, branch) => ["branch", "-f", "--no-track", branch, `refs/remotes/${remote}/${branch}`];
 
 // The worktree that has the branch checked out, from `git worktree list --porcelain` (the main checkout is
-// in it too): { folder, gone }, `gone` when its folder isn't there any more, or null.
+// in it too): { folder, gone }, `gone` when git says its folder isn't there any more, or null. `folder` can
+// be a git directory: checkoutAt() (main.js) finds the checkout.
 export function heldAt(listing, branch) {
   for (const block of listing.split(/\r?\n\r?\n/)) {
     const lines = block.split(/\r?\n/);

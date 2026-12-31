@@ -174,8 +174,8 @@ test("the Pull requests tab writes nothing to GitHub: its read is one GraphQL qu
   assert.doesNotMatch(source("pulls.js"), /(^|[^.\w])exec\(|from "herdr"|"-X"|mutation|--method/m);
   assert.doesNotMatch(source("main.js"), /exec\("gh"|"-X"|mutation|--method|"push"|"pr", "(merge|review|comment|edit|close|ready)"/);
   // The git commands of a worktree: a fetch, a new or fast-forwarded local branch with what it tracks, and reads.
-  const git = [...source("main.js").matchAll(/(?:exec\("git", |git\(|read\()\["([a-z-]+)"/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(git)].sort(), ["config", "diff", "for-each-ref", "ls-remote", "ls-tree", "merge-base", "remote", "rev-parse", "show", "show-ref", "worktree"]);
+  const git = [...source("main.js").matchAll(/(?:exec\("git", |git\((?:\w+, )?|read\()\["([a-z-]+)"/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(git)].sort(), ["config", "diff", "for-each-ref", "ls-remote", "ls-tree", "merge-base", "remote", "rev-parse", "show", "show-ref", "symbolic-ref", "worktree"]);
   // Its shell runs one script, which runs git only.
   assert.deepEqual([...source("main.js").matchAll(/sh\(\[([^\]]*)/g)].map(m => m[1]), ['"-c", GIT_READ, "issues", ...args']);
   assert.match(pulls.GIT_READ, /^git "\$@" \|\| exit; printf "[^"$`]*"$/);
@@ -808,12 +808,14 @@ test("which worktree holds a branch, from git's list", () => {
 
 // A real remote with `main` and the pull request's branch `feat`, and a clone of it the panel shows as `me/a`:
 // only the remotes' listing is made up, since the clone's remote is a folder.
-async function cloned({ clone = [], ...state } = {}) {
+// `make` makes the clone in another way (from its address, in the folder that is to hold `clone`).
+async function cloned({ clone = [], make = null, ...state } = {}) {
   const up = scratch(), work = scratch();
   const commit = text => { up.git(["checkout", "-q", "feat"]); up.write("f", text); up.git(["add", "f"]); up.git(["commit", "-qm", text]); up.git(["checkout", "-q", "main"]); return up.git(["rev-parse", "feat"]); };
   up.write("README.md", "r\n"); up.git(["add", "-A"]); up.git(["commit", "-qm", "one"]); up.git(["branch", "feat"]);
   const first = commit("1");
-  work.git(["clone", "-q", ...clone, pathToFileURL(up.dir).href, "clone"]);
+  const from = pathToFileURL(up.dir).href;
+  if (make) make(work, from); else work.git(["clone", "-q", ...clone, from, "clone"]);
   const slashes = path => path.replaceAll("\\", "/"), dir = slashes(realpathSync.native(join(work.dir, "clone")));
   const run = (args, cwd = dir) => work.run(["-C", cwd, ...args]);
   const git = (...args) => { const r = run(args); assert.equal(r.code, 0, `git ${args.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
@@ -891,10 +893,10 @@ test("a branch already checked out: a tab opens in that folder, no dialog, and t
 });
 
 test("an agent's start in the folder that holds the branch still waits for the launch guard's yes", async () => {
-  const p = await onPulls({ kept: { start: { ...claude, place: "worktree" } }, pulls: [pr(2)], branches: ["b2"], repos: { "/w/b2": "me/a" }, upstreams: { b2: "origin/b2" }, refOids: { "refs/heads/b2": "e1", "refs/remotes/origin/b2": "e1" },
+  const p = await onPulls({ kept: { start: { ...claude, place: "worktree" } }, pulls: [pr(2)], branches: ["b2"], repos: { "/w/b2": "me/a" }, heads: { "/w/b2": "refs/heads/b2" }, upstreams: { b2: "origin/b2" }, refOids: { "refs/heads/b2": "e1", "refs/remotes/origin/b2": "e1" },
     worktrees: "worktree /w/b2\nHEAD e1\nbranch refs/heads/b2\n\n", configDiff: { [DIFF]: ["CLAUDE.md"] } });
   p.panel.begin(p.panel.pulls[0], p.cx); await settle();
-  assert.deepEqual([app.commands, p.panel.configAsk?.found.paths, p.panel.told.size], [[], ["CLAUDE.md"], 0]);
+  assert.deepEqual([app.commands, p.panel.configAsk?.found.paths, p.panel.told.get(2)], [[], ["CLAUDE.md"], "b2 is already checked out in /w/b2: the agent would start there."]);
   p.panel.configAnyway(p.panel.pulls[0], p.cx); await settle();
   assert.deepEqual(app.commands.splice(0).map(([kind, s]) => [kind, s.folder]), [["tab.new", "/w/b2"]]);
   assert.equal(p.panel.told.get(2), "b2 is already checked out in /w/b2: started there.");
@@ -906,4 +908,32 @@ test("a branch held by a worktree whose folder is gone opens nothing and says wh
   rmSync(r.other, { recursive: true });
   assert.deepEqual(await r.checkOut(), []);
   assert.equal(r.failed(), `feat is checked out in a worktree whose folder is gone (${r.other}). Run \`git worktree prune\`, then try again.`);
+  // A locked one (on a drive that isn't there) is not called prunable by git.
+  const locked = await cloned();
+  locked.git("worktree", "add", "-q", locked.other, "feat"); locked.git("worktree", "lock", locked.other);
+  rmSync(locked.other, { recursive: true });
+  assert.deepEqual(await locked.checkOut(), []);
+  assert.equal(locked.failed(), `feat is checked out in ${locked.other}, but a tab can't open there. Check another branch out there, or remove that worktree, then try again.`);
+});
+
+test("a checkout whose git directory is elsewhere: the tab opens in the checkout, never in the git directory", async () => {
+  const kept = { start: { ...claude, place: "worktree" } };
+  const submodule = (work, from) => work.git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", from, "clone"]);
+  const apart = (work, from) => work.git(["clone", "-q", "--separate-git-dir", join(work.dir, "gitdir"), from, "clone"]);
+  for (const make of [submodule, apart]) {
+    const r = await cloned({ kept, make });
+    r.git("checkout", "-q", "feat");
+    assert.deepEqual(await r.checkOut(), [["tab.new", { space: "s1", folder: r.dir, name: "PR #1" }]], make.name);
+    assert.equal(r.told(), `feat is already checked out in ${r.dir}: opened a tab there.`);
+    assert.deepEqual((await r.start()).map(([kind, s]) => [kind, s.folder]), [["tab.new", r.dir]]);
+  }
+  // Seen from another worktree of it: a submodule's git directory knows its checkout. The other one doesn't, and is refused.
+  for (const make of [submodule, apart]) {
+    const r = await cloned({ kept, make });
+    r.git("checkout", "-q", "feat"); r.git("worktree", "add", "-q", "-b", "side", r.other, "main");
+    app.folder = r.other; app.repos[r.other] = "me/a"; await r.p.draw(); await settle();
+    const opened = await r.checkOut();
+    if (make === submodule) assert.deepEqual(opened, [["tab.new", { space: "s1", folder: r.dir, name: "PR #1" }]]);
+    else { assert.deepEqual(opened, []); assert.match(r.failed(), /^feat is checked out in .*gitdir, but a tab can't open there\./); }
+  }
 });

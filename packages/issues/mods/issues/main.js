@@ -1207,7 +1207,7 @@ export default class Issues extends View {
         const branch = held || place !== "worktree" ? null : ready ? ready.branch : await this.issueBranch(i, root, on);
         // The launch guard, on what the agent starts on: that branch, or HEAD (a tab, or an issue's new branch).
         const found = await this.configCheck(repo, folder, on, branch && pull ? `refs/heads/${branch}` : "HEAD", !branch, agent);
-        if (ready) this.tell(number, repo, on, [ready.note, held && !(found && found.key !== sure) && `${ready.branch} is already checked out in ${held}: started there.`]);
+        if (ready) this.tell(number, repo, on, [ready.note, held && `${ready.branch} is already checked out in ${held}: ${found && found.key !== sure ? "the agent would start there" : "started there"}.`]);
         if (found && found.key !== sure) {
           if (this.here(repo, on)) {
             this.choosing = null; this.wary = null; this.checkoutAsk = null;
@@ -1386,8 +1386,10 @@ export default class Issues extends View {
       }
       const list = await git(["worktree", "list", "--porcelain"]);
       if (list.code !== 0) throw new Error(`git worktree failed: ${(list.stderr || list.stdout).trim()}`);
-      const at = heldAt(list.stdout, branch), held = at?.folder ?? null;
-      if (at?.gone) throw new Error(`${branch} is checked out in a worktree whose folder is gone (${held}). Run \`git worktree prune\`, then try again.`);
+      const at = heldAt(list.stdout, branch);
+      if (at?.gone) throw new Error(`${branch} is checked out in a worktree whose folder is gone (${at.folder}). Run \`git worktree prune\`, then try again.`);
+      const held = at ? await this.checkoutAt(root, at.folder, branch, on) : null;
+      if (at && !held) throw new Error(`${branch} is checked out in ${at.folder}, but a tab can't open there. Check another branch out there, or remove that worktree, then try again.`);
       if (a === b) return { branch, held, note: null };
       const within = async (x, y) => (await git(["merge-base", "--is-ancestor", x, y])).code === 0;
       const older = await within(a, b);
@@ -1400,6 +1402,18 @@ export default class Issues extends View {
     } finally {
       this.preparing.delete(id);
     }
+  }
+
+  // The folder that has `branch` checked out, for a worktree git listed at `listed`, or null when there is none
+  // to open a tab in. `git worktree list` names the git directory, not the checkout, for the main worktree of
+  // a submodule or of a clone made with `--separate-git-dir`, and also a folder that is on a drive that isn't
+  // there. So the folder is the one git calls the top of a checkout, and it must be on the branch.
+  async checkoutAt(root, listed, branch, on) {
+    const git = async (cwd, args) => { try { return await exec("git", args, { cwd, on }); } catch { return { code: -1, stdout: "" }; } };
+    const holds = async cwd => { const r = await git(cwd, ["symbolic-ref", "--quiet", "HEAD"]); return r.code === 0 && r.stdout.trim() === `refs/heads/${branch}`; };
+    if (await holds(root)) return root;
+    const top = await git(listed, ["rev-parse", "--show-toplevel"]), folder = top.code === 0 ? top.stdout.trim() : "";
+    return folder && await holds(folder) ? folder : null;
   }
 
   // What the card says of the branch it used (`told`), if anything: the card unfolds to show it.

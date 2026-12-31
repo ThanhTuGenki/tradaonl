@@ -105,7 +105,7 @@ export async function open({ kept = {}, ...state } = {}) {
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
     asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux",
     pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null,
-    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null, trees: {}, blobs: {}, realGit: null, ownChanges: {}, remoteHead: null, lsRemotes: [], cutGit: null, worktrees: "", ancestors: [] }, state);
+    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null, trees: {}, blobs: {}, realGit: null, ownChanges: {}, remoteHead: null, lsRemotes: [], cutGit: null, worktrees: "", ancestors: [], heads: {} }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     // The launch guard's reads through `sh` with an end mark (pulls.js, GIT_READ): answered as git's, with the
     // mark after a good answer. `app.cutGit` names a git command whose answer comes cut, without the mark.
@@ -131,7 +131,7 @@ export async function open({ kept = {}, ...state } = {}) {
     // `app.remoteHead`: the default branch `git ls-remote --symref` names, or it fails when null.
     if (args[0] === "ls-remote") { app.lsRemotes.push(args.at(-2)); return app.remoteHead ? { code: 0, stdout: `ref: refs/heads/${app.remoteHead}\tHEAD\nabc\tHEAD\n`, stderr: "" } : fail("fatal: unable to access"); }
     const guard = ["diff", "ls-tree", "show"].includes(args[0]) || (args[0] === "rev-parse" && args[1] === "--verify") || args[0] === "remote";
-    const checkout = ["show-ref", "fetch", "branch", "config", "worktree", "merge-base"].includes(args[0]) || (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/"));
+    const checkout = ["show-ref", "fetch", "branch", "config", "worktree", "merge-base", "symbolic-ref"].includes(args[0]) || (args[1] === "--show-toplevel" && cwd !== app.folder) || (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/"));
     if (cmd === "git" && app.realGit && (guard || checkout)) return app.realGit(args, cwd);
     // `ls-tree -l` adds each blob's size: that of `app.blobs[oid]`, else 4.
     if (args[0] === "ls-tree") return { code: 0, stdout: (app.trees[args.at(-1)] ?? "").split("\0").filter(Boolean).map(e => {
@@ -160,6 +160,8 @@ export async function open({ kept = {}, ...state } = {}) {
     }
     // `app.worktrees`: what `git worktree list --porcelain` says. `app.ancestors`: the "<a> <b>" pairs where a is b's ancestor.
     if (args[0] === "worktree") return { code: 0, stdout: app.worktrees, stderr: "" };
+    // `app.heads`: the branch a folder is on, as `refs/heads/<name>`.
+    if (args[0] === "symbolic-ref") return { code: app.heads[cwd] ? 0 : 1, stdout: `${app.heads[cwd] ?? ""}\n`, stderr: "" };
     if (args[0] === "merge-base") return { code: app.ancestors.includes(args.slice(2).join(" ")) ? 0 : 1, stdout: "", stderr: "" };
     if (args[0] === "rev-parse" && args[1]?.startsWith("refs/heads/")) return { code: 0, stdout: `${args.slice(1).map(ref => app.refOids[ref] ?? ref).join("\n")}\n`, stderr: "" };
     if (args[0] === "for-each-ref" && args.includes("refs/heads/")) return { code: 0, stdout: app.branches.map(b => `${b}\n`).join(""), stderr: "" };
