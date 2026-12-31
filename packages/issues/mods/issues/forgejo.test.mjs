@@ -495,7 +495,8 @@ test("the panel shows and changes the issues of a Forgejo repository, and names 
   assert.deepEqual([it.repo, it.issues.map(i => i.number), it.error], [REPO, [7], null]);
   assert.ok((await says()).includes("git.example.com/me/a"));
   it.expand(7, cx); await settle();
-  assert.ok((await says()).every(t => !t.includes("forgejo:") && !t.includes("GitHub")));
+  // The panel's own name is GitHub, whatever the service: nothing else says GitHub.
+  assert.ok((await says()).every(t => !t.includes("forgejo:") && (t === "GitHub" || !t.includes("GitHub"))));
   it.toggleLabel(it.issues[0], { name: "bug", color: "#aaaaaa" }, cx); await settle();
   assert.deepEqual([names(s.issues[0]), it.issues[0].names], [[], []]);
   it.issueMenu({ id: "p" }, it.issues[0]);
@@ -653,4 +654,15 @@ test("the mod writes nothing to Forgejo but an issue's labels, title and body, a
   assert.deepEqual(writes.sort(), ["DELETE /issues/${number}/labels/${encodeURIComponent(by)}", "PATCH /issues/${number}", "POST /issues/${number}/labels", "POST /labels"]);
   assert.equal(source.match(/\.write\(/g).length, 4, "no other write");
   assert.equal(source.match(/"-X"/g).length, 1, "and no other way to write");
+});
+
+test("on a Forgejo repository the Pull requests tab reads nothing and says pull requests are read from GitHub only", async () => {
+  const { panel: it, cx, says } = await panel({ labels: [], issues: [issue(7)] });
+  it.setTab("pulls", cx); await settle();
+  const texts = await says();
+  assert.ok(texts.includes("Pull requests are read from GitHub only"));
+  assert.ok(!texts.some(t => /Loading/.test(t)), "nothing stays loading");
+  assert.equal(it.loading, false);
+  it.setTab("issues", cx); await settle();
+  assert.ok((await says()).includes("git.example.com/me/a"));
 });

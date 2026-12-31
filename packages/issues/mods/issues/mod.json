@@ -1,13 +1,13 @@
 {
   "place": "none",
-  "title": "Issues",
+  "title": "GitHub",
   "focusable": true,
   "palette": [
     {
-      "title": "Issues: Refresh",
+      "title": "GitHub: Refresh",
       "command": "issues.refresh",
-      "group": "Issues",
-      "words": "github forgejo reload"
+      "group": "GitHub",
+      "words": "issues pull requests github forgejo reload"
     }
   ]
 }

@@ -1,6 +1,8 @@
-// An issue's right-click menu, opened as a popup with props { menu: { panel, source, number, title,
-// url, forge, start } }: `panel` and `source` name the panel and the repository the issue was listed in,
-// `forge` is the service it is on, and `start` the name of the agent Start uses, null before one is chosen.
+// An issue's or a pull request's right-click menu, opened as a popup with props { menu: { panel, source,
+// number, title, url, forge, start, kind?, worktree? } }: `panel` and `source` name the panel and the
+// repository the issue was listed in, `forge` is the service it is on, and `start` the name of the agent
+// Start uses, null before one is chosen. `kind` is "pull" for a pull request, whose menu has no edits, and
+// `worktree` says whether its branch can be checked out in a worktree (not a fork's).
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
 // `refocus` beside `menu` in the props: M opened it, and the list takes the keyboard back when it
 // closes, but not after a click beside it (main.js, close()).
@@ -18,13 +20,13 @@ const FRESH = 10000;
 const ROW = 31;
 const ICON = {
   start: "mods/workspace-chrome/terminal.svg", edit: "mods/workspace-chrome/square-pen.svg",
-  copy: `mods/${MOD}/copy.svg`, open: `mods/${MOD}/open.svg`, labels: `mods/${MOD}/tag.svg`,
+  copy: `mods/${MOD}/copy.svg`, open: `mods/${MOD}/open.svg`, labels: `mods/${MOD}/tag.svg`, branch: "mods/workspace-chrome/git-branch.svg",
 };
 
 // A panel's name for its requests: there may be several panels, each with a menu of its own.
 export const token = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-// Leave something for a panel to do: { panel, source, number, op, refocus }.
+// Leave something for a panel to do: { panel, source, number, op, refocus, kind? }.
 export function request(r) {
   const now = Date.now(), pending = {};
   for (const [panel, entry] of Object.entries(shared(KEY) ?? {})) {
@@ -51,7 +53,17 @@ export function take(panel) {
 // or to what the choice opens (main.js, act()).
 export function rows(m) {
   if (!m?.number) return [];
-  const ask = op => ({ away: true, act: () => request({ panel: m.panel, source: m.source, number: m.number, op, refocus: props()?.refocus === true }) });
+  const ask = op => ({ away: true, act: () => request({ panel: m.panel, source: m.source, number: m.number, op, refocus: props()?.refocus === true,
+    ...(m.kind === "pull" ? { kind: "pull" } : {}) }) });
+  if (m.kind === "pull") return [
+    { section: `#${m.number} ${m.title ?? ""}` },
+    { label: m.start ? `Start ${m.start}` : "Start agent…", icon: "start", key: "S", ...ask("start") },
+    { label: "Copy for agent", icon: "copy", key: "C", ...ask("copy") },
+    { label: `Open on ${m.forge}`, icon: "open", key: "O", act: cx => cx.open_url(m.url) },
+    ...(m.worktree ? [{ label: "Check out in a worktree", icon: "branch", ...ask("worktree") }] : []),
+    { label: "Copy link", icon: "copy", rule: true, act: cx => cx.write_to_clipboard(m.url) },
+    { label: "Copy number", icon: "copy", act: cx => cx.write_to_clipboard(`#${m.number}`) },
+  ];
   return [
     { section: `#${m.number} ${m.title ?? ""}` },
     { label: m.start ? `Start ${m.start}` : "Start agent…", icon: "start", key: "S", ...ask("start") },

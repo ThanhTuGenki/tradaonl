@@ -1084,7 +1084,7 @@ test("the controls are built in the order they are drawn, only when drawn, and d
   const built = async () => { app.drawn = []; app.built = new Map(); await draw(); const b = app.built; app.drawn = app.built = null; return b; };
   const having = (map, call) => [...map].filter(([, calls]) => calls.has(call)).map(([id]) => id);
   panel.expand(1, cx); await settle(); await draw();
-  const above = ["issues-refresh", "group-by", `group-${panel.rows()[0].g.id}`], values = ["set-1-1", "set-1-none", "labels-1"];
+  const above = ["issues-refresh", "issues-tabs-issues", "issues-tabs-pulls", "group-by", `group-${panel.rows()[0].g.id}`], values = ["set-1-1", "set-1-none", "labels-1"];
   const card = await built();
   assert.deepEqual([...card.keys()], [...above, "start-agent-1", "copy-1", "edit-1", "gh-1", ...values]);
   // The priority the issue has takes no click, and is not disabled.
@@ -1121,10 +1121,10 @@ test("Tab goes through the header, the search field and the row the keyboard is 
   const around = async () => { const seen = []; while (seen.at(-1) !== "list" && seen.length < 30) seen.push(await tab()); return seen; };
   panel.expand(1, cx); await settle();
   go(1);
-  assert.deepEqual(await around(), ["issues-refresh", "group-by", "search", "start-agent-1", "copy-1", "edit-1", "gh-1",
+  assert.deepEqual(await around(), ["issues-refresh", "issues-tabs-issues", "issues-tabs-pulls", "group-by", "search", "start-agent-1", "copy-1", "edit-1", "gh-1",
     "set-1-0", "set-1-1", "set-1-2", "set-1-3", "set-1-none", "labels-1", "list"]);
   go(2);
-  assert.deepEqual(await around(), ["issues-refresh", "group-by", "search", "by-2-#1", "list"]);
+  assert.deepEqual(await around(), ["issues-refresh", "issues-tabs-issues", "issues-tabs-pulls", "group-by", "search", "by-2-#1", "list"]);
 
   // Copied from a button that Tab reached: the keyboard goes to the pane, as after the key.
   go(1);

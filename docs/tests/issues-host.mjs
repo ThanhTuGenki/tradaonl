@@ -61,12 +61,13 @@ const field = ({ value = "", placeholder = "", on = {} } = {}) => ({ value: () =
   focus() { a.focus = placeholder.startsWith("Search") ? "search" : placeholder; }, blur() { this.left = true; } });
 export const InputState = { new: field }, TextareaState = { new: o => ({ ...field(o), set_auto_grow() {} }) };
 `);
-for (const name of ["hub.js", "forgejo.js", "forge.js", "data.js", "controls.js", "menu.js", "main.js"]) {
+for (const name of ["hub.js", "forgejo.js", "forge.js", "data.js", "pulls.js", "controls.js", "menu.js", "main.js"]) {
   writeFileSync(join(dir, name.replace(".js", ".mjs")), readFileSync(new URL(name, mod), "utf8")
     .replace('from "herdr"', 'from "./herdr.mjs"').replace(/from "gpui-(kit|base)"/g, 'from "./kit.mjs"').replace(/from "\.\/(\w+)\.js"/g, 'from "./$1.mjs"'));
 }
 export const forge = await import(pathToFileURL(join(dir, "forge.mjs")));
 export const data = await import(pathToFileURL(join(dir, "data.mjs")));
+export const pulls = await import(pathToFileURL(join(dir, "pulls.mjs")));
 export const menu = await import(pathToFileURL(join(dir, "menu.mjs")));
 const { default: Issues } = await import(pathToFileURL(join(dir, "main.mjs")));
 rmSync(dir, { recursive: true, force: true });
@@ -84,6 +85,13 @@ export const node = (number, { title = `t${number}`, names = [], ...more } = {})
   createdAt: "2026-01-01", updatedAt: `2026-01-0${number}`, comments: { totalCount: 0 }, assignees: { nodes: [] },
   labels: { nodes: names.map(name => ({ name, color: "000000" })) }, blockedBy: { nodes: [] }, blocking: { nodes: [] }, ...more });
 
+// A pull request as GitHub answers it, in `me/a` and by a member unless said otherwise: its branch is `b<number>`.
+export const pr = (number, { title = `p${number}`, ...more } = {}) => ({ number, title, url: `https://github.com/me/a/pull/${number}`, body: "",
+  createdAt: "2026-01-01", updatedAt: `2026-01-01T00:00:${String(number % 60).padStart(2, "0")}Z`, author: { login: "dev" }, authorAssociation: "MEMBER", isDraft: false,
+  headRefName: `b${number}`, baseRefName: "main", isCrossRepository: false, headRepository: { name: "a", owner: { login: "me" } },
+  additions: 3, deletions: 1, changedFiles: 1, reviewDecision: null, mergeable: "MERGEABLE", comments: { totalCount: 0 },
+  reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, statusCheckRollup: null, closingIssuesReferences: { nodes: [] }, ...more });
+
 // A panel in a fresh window, whose folder `/a` is the repository `me/a` (on `app.host`), on this computer
 // unless `app.machine` names another. `app.agents` is what the machine's agents are said to be, and
 // `app.asked` the machines asked for them. `app.platform` is this computer's system, and `app.uname`
@@ -95,12 +103,23 @@ export async function open({ kept = {}, ...state } = {}) {
   Object.assign(app, { folder: "/a", machine: null, host: "github.com", roots: {}, repos: {}, visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
     commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, built: null, presses: null, actions: null, command: null, keymap: [], bound: [],
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
-    asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux" }, state);
+    asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux",
+    pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
     // What a machine's system says it is: `app.uname`, or no such program when that is null.
     if (cmd === "uname") { if (app.uname === null) throw new Error("uname: no such program"); return { code: 0, stdout: `${app.uname}\n`, stderr: "" }; }
     if (cmd === "tea") throw new Error("tea: no such program");
+    // A pull request's branch made ready for a worktree: `app.branches` are the local ones, and `app.gitFails`
+    // names a command of git that fails.
+    if (args[0] === "show-ref") return { code: app.branches.includes(args.at(-1).replace("refs/heads/", "")) ? 0 : 1, stdout: "", stderr: "" };
+    if (args[0] === "fetch" || args[0] === "branch") return app.gitFails === args[0] ? { code: 128, stdout: "", stderr: `fatal: ${args[0]} refused` } : { code: 0, stdout: "", stderr: "" };
+    // The pull requests' query: `app.pulls`, read by `app.viewer`, whose review is asked for `app.reviewing` (GitHub's search).
+    if (args.some(a => a.startsWith("query=") && a.includes("pullRequests("))) {
+      const name = ["owner=", "name="].map(k => args.find(a => a.startsWith(k))?.slice(k.length)).join("/");
+      return { code: 0, stderr: "", stdout: JSON.stringify({ data: { viewer: { login: app.viewer }, search: { nodes: app.reviewing.map(number => ({ number })) },
+        repository: { nameWithOwner: name, pullRequests: { totalCount: app.pullsTotal ?? app.pulls.length, nodes: app.pulls } } } }) };
+    }
     if (args[0] === "remote") return { code: 0, stdout: `origin\thttps://${app.host}/${app.repos[cwd] ?? `me${cwd}`}.git (fetch)\n`, stderr: "" };
     // The repository's labels, which an unfolded card reads, are one JSON object a line.
     const out = args[0] === "rev-parse" ? app.roots[cwd] ?? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `https://${app.host}/${app.repos[cwd] ?? `me${cwd}`}`
