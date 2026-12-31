@@ -1,4 +1,4 @@
-# Issues
+# GitHub
 
 See what the project needs next beside the agent that will do it. Its open issues, on GitHub or a Forgejo server, are grouped by what is ready to start and what waits, and one click starts an agent on an issue or copies it for the agent's prompt. A second tab lists the open pull requests of a GitHub repository by what waits for you, to review one with an agent, fix your own, or check its branch out in a worktree. The panel is called GitHub.
 
