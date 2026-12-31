@@ -102,7 +102,7 @@ export default class CiDash extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
-        if (command === "refresh") this.due(cx, true);
+        if (command === "refresh") this.refresh(cx);
         if (command === "focus") { this.handle.focus(); cx.notify(); }
       }
     });
@@ -130,7 +130,8 @@ export default class CiDash extends View {
     if (what === "runs") this.readRuns(cx);
     const d = this.detail;
     if (d && (!d.run || !stateOf(d.run).done || !d.done) && Date.now() - d.at >= LIVE_MS) this.readDetail(cx);
-    if (this.tab === "dispatch") { this.dsp.load(cx); this.dsp.tick(cx); }
+    // A workflow list that failed is read again only on Try again or ↻, not on every tick.
+    if (this.tab === "dispatch") { if (!this.dsp.error) this.dsp.load(cx); this.dsp.tick(cx); }
     if (this.tab === "artifacts" && !this.art.list && !this.art.busy && !this.art.error) this.readArtifacts(cx);
   }
 
@@ -138,28 +139,37 @@ export default class CiDash extends View {
   place(cx, force) {
     const at = location(), key = JSON.stringify(at);
     this.key = key; this.branch = branchAt(at.cwd);
+    // Every call takes the ticket, a known folder's too: a slower lookup begun before can't land after.
+    const ticket = this.placing = {};
+    this.looking = false;
     if (!at.cwd) { this.show(null, null, at.on); this.none = "No folder"; this.forced = false; cx.notify(); return; }
     const known = force ? null : this.places.get(key);
-    if (known) { this.show(known.repo, known.root, at.on, known.none); this.readRuns(cx); return; }
-    const ticket = this.placing = {};
+    if (known) { this.show(known.repo, known.root, at.on); this.readRuns(cx); return; }
     this.looking = true; cx.notify();
+    let done = false;
     cx.spawn(async (cx) => {
       try {
         if (!this.go()) return;
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: at.cwd, on: at.on });
         if (this.placing !== ticket) return;
-        if (top.code !== 0) { this.keepPlace(key, { none: "Not a Git repository" }); this.show(null, null, at.on, "Not a Git repository"); return; }
+        // Not kept: after `git init` or `git remote add`, the next look finds it (as in Issues).
+        if (top.code !== 0) { done = true; this.show(null, null, at.on, "Not a Git repository"); return; }
         const root = top.stdout.trim();
         if (!this.go()) return;
         const found = await repoOf(exec, root, at.on);
         if (this.placing !== ticket) return;
-        this.keepPlace(key, { root, repo: found.repo ?? null, none: found.none ?? null });
+        done = true;
+        if (found.repo) this.keepPlace(key, { root, repo: found.repo });
         this.show(found.repo ?? null, root, at.on, found.none);
         if (found.repo) this.readRuns(cx);
       } catch (e) {
-        if (this.placing === ticket) { this.show(null, null, at.on); this.error = withHint(e); }
+        if (this.placing === ticket) { done = true; this.show(null, null, at.on); this.error = withHint(e); }
       } finally {
-        if (this.placing === ticket) { this.looking = false; this.forced = false; }
+        if (this.placing === ticket) {
+          this.looking = false; this.forced = false;
+          // Given up out of sight: the folder is looked up again once the panel shows.
+          if (!done) this.key = null;
+        }
         cx.notify();
       }
     });
@@ -176,7 +186,8 @@ export default class CiDash extends View {
   show(repo, root, on, none = null) {
     const same = repo && this.repo && repo.host === this.repo.host && repo.slug === this.repo.slug && (on ?? null) === this.on;
     if (!same) {
-      this.runs = []; this.runsAt = 0; this.runsError = null; this.runsTicket = null;
+      // A read of the old repository may still be on its way: its ticket goes, and with it its hold on `reading`.
+      this.runs = []; this.runsAt = 0; this.runsError = null; this.runsTicket = null; this.reading = false;
       this.detail = null; this.asking = null; this.art = { list: null, total: 0, busy: false, error: null };
       this.dl = new Map(); this.dsp.reset();
     }
@@ -223,6 +234,9 @@ export default class CiDash extends View {
     this.readDetail(cx);
     cx.notify();
   }
+
+  // A notification, for what ended after the panel went to another repository.
+  tell(what) { notify(what); }
 
   // A run that was just started (Dispatch): the Runs tab, that run open, and the list read again.
   showRun(id, cx) {

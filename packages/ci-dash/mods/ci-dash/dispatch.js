@@ -7,7 +7,11 @@ import { v_flex, h_flex, InputState } from "gpui-base";
 import { parseWorkflowInputs } from "./workflow-inputs.js";
 import { parseWorkflows, parseBranches, parseRuns, problem, question, sameRepo, LOCATE_TRIES, LIVE_MS } from "./data.js";
 import { row, bar, ask, mono } from "./ui.js";
+import { errorHint } from "./gh.js";
 import * as C from "./controls.js";
+
+// An error in words, with what to do about it when GitHub refused.
+const said = (e) => [String(e?.message ?? e), errorHint(e)].filter(Boolean).join(" ");
 
 const TEXT_TYPES = new Set(["string", "number", "environment"]);
 
@@ -52,7 +56,7 @@ export class Dispatch {
         if (this.ticket !== ticket) return;
         this.workflows = found.sort((a, b) => a.name.localeCompare(b.name));
       } catch (e) {
-        if (this.ticket === ticket) this.error = String(e?.message ?? e);
+        if (this.ticket === ticket) this.error = said(e);
       } finally {
         if (this.ticket === ticket) this.loading = false;
         cx.notify();
@@ -70,7 +74,7 @@ export class Dispatch {
         if (this.ticket !== ticket) return;
         this.refs = parseBranches(list, panel.repo.defaultBranch, panel.branch);
       } catch (e) {
-        if (this.ticket === ticket) this.error = String(e?.message ?? e);
+        if (this.ticket === ticket) this.error = said(e);
       } finally {
         cx.notify();
       }
@@ -92,7 +96,7 @@ export class Dispatch {
         this.fields = parsed.inputs.map((input) => this.field(input));
         this.warnings = parsed.warnings;
       } catch (e) {
-        if (this.ticket === ticket) this.error = String(e?.message ?? e);
+        if (this.ticket === ticket) this.error = said(e);
       } finally {
         if (this.ticket === ticket) this.loading = false;
         cx.notify();
@@ -141,8 +145,16 @@ export class Dispatch {
         baseline = before.reduce((most, r) => Math.max(most, Number(r.id) || 0), 0);
       } catch {}
       const at = Date.now();
+      // The panel may have gone to another repository or machine meanwhile: the run was still sent
+      // where the question said, but it is not opened with the other one's `gh`. A notification says.
+      const away = () => !sameRepo(asked.repo, panel.repo) || asked.on !== (panel.on ?? null);
+      const where = asked.repo.host === "github.com" ? asked.repo.slug : `${asked.repo.host}/${asked.repo.slug}`;
       try {
         const { runId } = await gh.dispatch(asked.workflow.id, asked.ref, asked.inputs);
+        if (away()) {
+          panel.tell({ title: `${asked.workflow.name} started`, body: `${where} · ${asked.ref}${runId ? ` · run ${runId}` : ""}`, level: "info" });
+          return;
+        }
         this.asking = null; this.step = "workflows"; this.workflow = null;
         if (runId) panel.showRun(runId, cx);
         else {
@@ -150,7 +162,8 @@ export class Dispatch {
           this.notice = `${asked.workflow.name} was started. Looking for its run…`;
         }
       } catch (e) {
-        this.failure = `Couldn't start the run: ${e?.message ?? e}`;
+        if (away()) panel.tell({ title: `Couldn't start ${asked.workflow.name}`, body: `${where}: ${said(e)}`, level: "error" });
+        else this.failure = `Couldn't start the run: ${said(e)}`;
       } finally {
         this.sending = false;
         cx.notify();

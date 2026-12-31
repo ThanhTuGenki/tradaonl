@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { functionsFrom, events } from "../../../../docs/tests/mod-view.mjs";
 import { parseWorkflowInputs } from "./workflow-inputs.js";
 import * as data from "./data.js";
+import { errorHint } from "./gh.js";
 
 const repo = { host: "github.com", owner: "o", name: "r", slug: "o/r", defaultBranch: "main" };
 const YAML = `on:
@@ -38,12 +39,12 @@ function setup() {
     listDispatchRuns: async () => ({ workflow_runs: [] }),
     dispatch: async (...args) => { sent.push(args); return { runId: 77 }; },
   };
-  const shown = [];
-  const panel = { gh, repo, on: null, branch: "dev", go: () => true, showRun: (id) => shown.push(id) };
+  const shown = [], told = [];
+  const panel = { gh, repo, on: null, branch: "dev", go: () => true, showRun: (id) => shown.push(id), tell: (what) => told.push(what) };
   const { Dispatch } = functionsFrom(new URL("./dispatch.js", import.meta.url), {
-    InputState, parseWorkflowInputs, ...data, Map, Set, Date, Number, String, Object, Promise, JSON,
+    InputState, parseWorkflowInputs, errorHint, ...data, Map, Set, Date, Number, String, Object, Promise, JSON,
   }, ["Dispatch"]);
-  return { dsp: new Dispatch(panel), panel, sent, shown, ...events() };
+  return { dsp: new Dispatch(panel), panel, sent, shown, told, ...events() };
 }
 
 async function toReview(s) {
@@ -132,4 +133,30 @@ test("out of sight the workflows are not read", async () => {
   s.panel.go = () => false;
   s.dsp.load(s.cx); await s.settle();
   assert.equal(reads, 0);
+});
+
+test("a run started after the panel went to another repository is not opened there (review I-3)", async () => {
+  const s = setup();
+  await toReview(s);
+  const q = s.dsp.asking;
+  let release;
+  s.panel.gh.dispatch = (...args) => { s.sent.push(args); return new Promise((r) => { release = () => r({ runId: 77 }); }); };
+  assert.equal(s.dsp.confirm(q, s.cx), true);
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+  // Focus goes to a terminal in another repository while the POST is on its way.
+  s.panel.repo = { ...repo, slug: "o/other", name: "other" };
+  release(); await s.settle();
+  assert.deepEqual(s.sent, [[8, "main", q.inputs]], "sent where the question said");
+  assert.deepEqual(s.shown, [], "not opened with the other repository's gh");
+  assert.equal(s.told.length, 1);
+  assert.match(s.told[0].title, /Deploy started/);
+  assert.match(s.told[0].body, /o\/r · main · run 77/);
+});
+
+test("errors say what to do about them", async () => {
+  const s = setup();
+  s.panel.gh.listBranches = async () => { const e = new Error("HTTP 403: Forbidden"); e.status = 403; throw e; };
+  s.dsp.load(s.cx); await s.settle();
+  s.dsp.choose(s.dsp.workflows[0], s.cx); await s.settle();
+  assert.equal(s.dsp.error, ["HTTP 403: Forbidden", errorHint({ status: 403 })].filter(Boolean).join(" "));
 });

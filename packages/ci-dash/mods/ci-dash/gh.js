@@ -82,6 +82,7 @@ export function dispatchArgs(repo, workflowId, ref, inputs) {
 }
 
 const DOWNLOAD_MS = 10 * 60 * 1000;   // Herdr's longest exec
+const BRANCHES_MS = 2 * 60 * 1000;
 
 export class Gh {
   constructor({ repo, root, on, exec }) {
@@ -95,18 +96,18 @@ export class Gh {
 
   run(args, timeout) { return gh(this.exec, args, { cwd: this.root, on: this.on, timeout }); }
 
-  async json(path, { method, paginate = false } = {}) {
+  async json(path, { method, paginate = false, timeout } = {}) {
     const args = ["api", "--hostname", this.repo.host];
     if (method) args.push("--method", method);
     if (paginate) args.push("--paginate", "--slurp");
     args.push("--header", "Accept: application/vnd.github+json", path);
-    const out = (await this.run(args)).trim();
+    const out = (await this.run(args, timeout)).trim();
     if (!out) return null;
     try { return JSON.parse(out); } catch { throw new GhError(`GitHub's answer for ${path} wasn't JSON`); }
   }
 
-  async pages(path, key) {
-    const data = await this.json(path, { paginate: true });
+  async pages(path, key, timeout) {
+    const data = await this.json(path, { paginate: true, timeout });
     return (Array.isArray(data) ? data : [data]).flatMap((page) => (Array.isArray(page) ? page : page?.[key] ?? []));
   }
 
@@ -126,7 +127,8 @@ export class Gh {
   // The newest artifacts of the repository, one request.
   listArtifacts(perPage = 100) { return this.json(this.rp(`/actions/artifacts?per_page=${perPage}`)); }
   listWorkflows() { return this.pages(this.rp("/actions/workflows?per_page=100"), "workflows"); }
-  listBranches() { return this.pages(this.rp("/branches?per_page=100"), "branches"); }
+  // Every page in one `gh` run: a repository with thousands of branches takes a while.
+  listBranches() { return this.pages(this.rp("/branches?per_page=100"), "branches", BRANCHES_MS); }
   async login() { return (await this.json("user"))?.login ?? ""; }
 
   listDispatchRuns(workflowId, { ref, actor, perPage = 20 } = {}) {
