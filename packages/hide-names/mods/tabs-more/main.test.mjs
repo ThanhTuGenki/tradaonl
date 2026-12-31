@@ -53,3 +53,9 @@ test("an item without a count has no badge and keeps its plain label", () => {
   el["more-commissions"].click();
   assert.deepEqual(commands, [["tabs-names.panel-commissions"]]);
 });
+
+test("what is open, such as this tab's editor, says so in its label (and has a check)", () => {
+  const { el } = mount([{ id: "editor", label: "Editor", icon: "x.svg", command: "toggle-editor", group: "more", on: true }, ...items]);
+  assert.equal(el["more-editor"].label, "Editor, open");
+  assert.equal(el["more-files"].label, "Files");
+});

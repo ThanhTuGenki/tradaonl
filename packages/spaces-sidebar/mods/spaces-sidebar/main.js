@@ -1260,6 +1260,9 @@ export default class Spaces extends View {
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
         // Fantasy Glass: the name in `t.foreground`, its dot right after it, the model chip at the right;
         // New folder, + and the chevron only under the pointer (the chevron always while folded).
+        // The footer has no machine button any more: the tooltip says where Add machine… went, also
+        // for someone with only this computer.
+        .when(!collapsed, el => el.tooltip("Right-click for machines"))
         .when(!collapsed, el => el.on_hover((on, cx) => {
           const next = on ? key : this.hotMachine === key ? null : this.hotMachine;
           if (next !== this.hotMachine) { this.hotMachine = next; cx.notify(); }

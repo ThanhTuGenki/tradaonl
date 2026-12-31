@@ -436,6 +436,8 @@ export default class Tabs extends View {
     const buttons = [...main, ...moreTools];
     const countOf = button => { const n = button.count?.(); return Number.isFinite(n) && n > 0 ? n : 0; };
     const editor = Boolean(this.hasEditor && selected);
+    // names: Editor lives in the ⋯ popup, which marks it while this tab's editor is open.
+    const editorOpen = editor && allPanes.some(p => p.tab === selected && p.mod === "file-editor");
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -592,7 +594,8 @@ export default class Tabs extends View {
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: popupItems.length * 31 + 10 + (fit.popup.length && (moreTools.length || fit.tail?.length) ? 7 : 0), at: "pointer",
         props: { items: popupItems.map(b => ({ id: b.id, label: b.label, icon: b.icon, command: b.command, group: b.group,
-          count: countOf(b), words: countWords(b.id, countOf(b)) })) } }))
+          count: countOf(b), words: countWords(b.id, countOf(b)),
+          on: b.id === "editor" ? editorOpen : Boolean(panel && !panel.hidden && body?.active === b.id) })) } }))
       .child(svg("mods/tabs-names/more.svg").size(15))
       .when(badge?.n > 0, el => el.child(div().id("count-panel-more").px(4).rounded(8).text_size(10).font_semibold().line_height("13px")
         .absolute().top(0).right(0).bg(tone(true).bg).text_color(tone(true).fg).child(badgeText(badge.n))))
