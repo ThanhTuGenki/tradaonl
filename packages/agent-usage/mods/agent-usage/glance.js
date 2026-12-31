@@ -439,18 +439,23 @@ export default class Glance {
   // Claude's reading: the collector's limits step, else the cache file alone (the highest of the
   // window, fromCache).
   async readClaude(limits) {
+    // Without a statusline reading, Claude's own week from the last online check ("Check online",
+    // limits.claudeOnline.week), kept between the five-minute online polls until its window resets.
+    const online = limits?.claudeOnline?.week;
+    if (Number.isFinite(online?.pct)) this.onlineWeek = { pct: online.pct, resets: online.resets ?? null, samples: [], fiveHour: null, at: limits.claudeOnline.at ?? null, checked: true };
+    const kept = this.onlineWeek && !(this.onlineWeek.resets > 0 && this.onlineWeek.resets <= Date.now()) && quotaPrefs(shared).claudeOnline ? this.onlineWeek : null;
     try {
       const c = limits?.claude;
-      if (c === null) return null;
+      if (c === null) return kept;
       if (c && typeof c === "object") {
         const w = c.week;
         return w || c.fiveHour ? { pct: w?.pct ?? null, resets: w?.resets ?? null, samples: w?.samples ?? [], fiveHour: c.fiveHour ?? null, at: c.at ?? null,
-          ...(typeof c.acct === "string" && { acct: c.acct, ...(typeof c.plan === "string" && { plan: c.plan }) }), checked: true } : null;
+          ...(typeof c.acct === "string" && { acct: c.acct, ...(typeof c.plan === "string" && { plan: c.plan }) }), checked: true } : kept;
       }
     } catch {}
     let reading, at = null;
     try { reading = fromCache(await readTextFile(CACHE())); } catch {}
-    if (!reading || !usageOn()) return null;
+    if (!reading || !usageOn()) return kept;
     try {
       const mac = app()?.platform !== "linux";
       const r = await exec("stat", mac ? ["-f", "%m", CACHE()] : ["-c", "%Y", CACHE()], { timeout: 5000 });
