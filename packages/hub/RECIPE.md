@@ -8,16 +8,15 @@ A side panel in the right sheet (stack `panel-body`, block id `hub`), drawn bare
 
 - **Header**, 40px, `pl(14) pr(8)`: "Hub" at 17px in the serif (Iowan Old Style on macOS, else Georgia), `accent`; at the right end the project dropdown (24px, `raised`, "All projects" or a project's name, a chevron in `dim`) and a 24px Refresh icon button (`refresh.svg`), which becomes the spinner while a read runs. Under it the summary, "2 need you · 1 running" (11px `dim`, the shown projects), then a 1px gold line (`accent` + `55`) with a 9px sparkle (`sparkle.svg`, `accent`) in its middle.
 - **Errors** of `hub status` or `hub pr-check`: 12px `ansi1` lines under the header; the last good list stays under them.
-- **Sections** in this order, each only when it has rows: **NEEDS YOU**, **RUNNING**, **QUICK ITEMS**. A heading is 26px, 11px capitals, `muted` `font_medium`, its count in `dim`.
-- **A flow card**, `p(10) gap(6) rounded(13)`, `surface`, a 1px `border`, 6px between cards:
-  - the project and part ("hub-smoke · Part 2/3"), 11px `muted`, and at the right how long ago the flow changed ("now", "5m", "3h", "2d");
-  - the ribbon: an 11px sparkle and its word in 11.5px serif, in one color: Approve plan and Approve spec `ansi5`, Ready to merge `ansi2`, Needs you `muted`, Running `working`, Paused `muted`, Can't read `ansi1`;
-  - the title (13px `foreground`, wraps) and its size in an outlined pill (10.5px `muted`, `border`);
-  - the phase in 11px `muted`, and the step bar at the right: six 10×4px segments (four without GitHub), `muted` when done, `blocked` (needs you), `working` (running) or `muted` (paused) for the current one, `border` for the rest, with a tooltip naming each step's state;
-  - the message (what it waits for, or why a file could not be read, then in `ansi1`), 12px;
-  - the buttons, 24px panel buttons that wrap: **Approve** and **Approve & merge…** primary (`solid`), the rest secondary: **Continue** (or **Go to agent**; **Starting…**, off, while its tab opens), **Resume**, **Finish** (primary, once the agent has cleaned up: closes its tab and marks the flow done), **Open PR**, **Open spec**, **Open plan**;
+- **Sections** in this order, each only when it has rows: **NEEDS YOU**, **RUNNING** (quick items are not on the board). A heading is 26px, 11px capitals, `muted` `font_medium`, its count in `dim`.
+- **A flow card**, `p(10) gap(7) rounded(13)`, `surface`, a 1px `border`, 6px between cards:
+  - the head: the ribbon, an 11px sparkle and its word in 11.5px serif, in one color: Approve plan and Approve spec `ansi5`, Ready to merge and Ready to finish `ansi2`, Needs you `muted`, Running and Cleaning up `working`, Paused `muted`, Can't read `ansi1`; and at the right how long ago the flow changed ("now", "5m", "3h", "2d"), 11px `muted`;
+  - the title line: the project in a gold chip (`accent` text on `accent` + `1f`), the title (13px `foreground`, wraps) and its size in an outlined pill (10.5px `muted`, `border`). Hovered, a pencil follows the title; the pencil or a double-click turns the title into a field, "Enter to save · Esc to cancel" under it;
+  - the to-do list on `hover`, `rounded(9)`: Spec (large only), Plan, Code, one indented "Part n · title" line per part, Clean up, Finish; drawn marks: a check (`check.svg`, `muted`) when done, a 6px `accent` dot now, a red "!" (`blocked`) when it waits for you, a 7px `dim` ring still to come; a note at the right of a line, and for the part at work its steps Code, Review, PR, Merge between 8px chevrons (two steps without GitHub) with the current one colored;
+  - the message, 12px (what it waits for when the list cannot say it, "Kept: …", "No agent is running for this flow", or why a file could not be read, then in `ansi1`);
+  - Files: 11.5px links to the flow's top `.md` files;
+  - the buttons, 24px panel buttons that wrap: **Approve**, **Approve & merge…** and **Finish** primary (`solid`), the rest secondary: the agent button (**Start** before the plan is approved, **Go to agent** while its tab has the agent, **Starting…**, off, while its tab opens, else **Resume**), **Mark answered**, **PR #n**;
   - a failed button's error in 12px `ansi1`.
-- **A quick item:** one 26px line, its text and the project in 11px `muted`.
 - **Empty:** "No tracked work. Type /hub in an agent to start." (12px `dim`, `p(8)`); "Loading the board…" before the first answer; "No tracked work in <project>" when the filter hides everything.
 
 ## How it behaves

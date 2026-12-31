@@ -43,7 +43,7 @@ const MAIN = readFileSync(new URL("../mods/hub/main.js", import.meta.url), "utf8
 
 // `herdr-app do` answers over several lines, as Herdr 0.1.23 does.
 // The runner, with a flow, a Herdr of `tabs` and `agents`, and an `hc` and `herdr-app` that answer.
-function setup({ flows = [flow()], tabs = ["tb0"], agents = [], rec, send = { code: 0, stdout: "{}", stderr: "" }, opened = { space: "sp1", tab: "tb1", terminal: "t7" }, answers = {}, layout = "ready", exec } = {}) {
+function setup({ flows = [flow()], tabs = ["tb0"], agents = [], rec, send = { code: 0, stdout: "{}", stderr: "" }, opened = { space: "sp1", tab: "tb1", terminal: "t7" }, answers = {}, layout = "ready", exec, paneList } = {}) {
   const store = new Map(), spy = { exec: [], runs: [], hc: [] };
   if (rec) store.set("hub.agents", { [KEY]: { tab: "tb1", terminal: "t7", at: 0, queue: [], ...rec } });
   const world = { tabs, agents, layout, send };
@@ -58,7 +58,7 @@ function setup({ flows = [flow()], tabs = ["tb0"], agents = [], rec, send = { co
     shared: (k) => store.get(k) ?? null, setShared: (k, v) => store.set(k, plain(v)),
     run: (...a) => { spy.runs.push(a); },
     spaces: () => [SPACE(world.tabs)], agents: () => world.agents, machines: () => [{ name: null, layout: world.layout }],
-    panes: () => [{ terminal: "t0", tab: "tb0", cwd: "/w/p" }], knownAgents: async () => [{ key: "claude", installed: true, run: ["claude"] }],
+    panes: () => paneList ?? [{ terminal: "t0", tab: "tb0", cwd: "/w/p" }], knownAgents: async () => [{ key: "claude", installed: true, run: ["claude"] }],
     checking: () => false, appHome: () => "/app", home: () => "/home/me", props: () => ({}), theme: () => ({}), layout: () => null, window: () => null,
     localStorage: { getItem: () => null, setItem() {} },
   };
@@ -79,7 +79,7 @@ function setup({ flows = [flow()], tabs = ["tb0"], agents = [], rec, send = { co
 
 test("Continue with no agent opens a tab, shows it and remembers it", async () => {
   const t = setup();
-  t.hub.continueFlow(t.row, t.cx);
+  t.hub.agentButton(t.row, t.cx);
   await t.settle();
   assert.equal(t.opens().length, 1);
   const [name, args] = t.opens()[0];
@@ -90,14 +90,14 @@ test("Continue with no agent opens a tab, shows it and remembers it", async () =
 test("Continue on a flow with an open agent goes to it: no new tab, nothing typed", async () => {
   for (const status of ["idle", "working", "blocked", "done"]) {
     const t = setup({ tabs: ["tb0", "tb1"], agents: [AGENT({ status })], rec: {} });
-    t.hub.continueFlow(t.row, t.cx);
+    t.hub.agentButton(t.row, t.cx);
     await t.settle();
     assert.deepEqual(plain(t.spy.runs), [["agent.focus", { terminal: "t7" }]], status);
     assert.deepEqual([t.spy.exec, t.spy.hc], [[], []], status);
   }
   // one that has not reported yet: its tab
   const t = setup({ tabs: ["tb0", "tb1"], rec: { at: Date.now() } });
-  t.hub.continueFlow(t.row, t.cx);
+  t.hub.agentButton(t.row, t.cx);
   await t.settle();
   assert.deepEqual(plain(t.spy.runs), [["tab.select", { id: "tb1" }]]);
   assert.deepEqual(t.spy.exec, []);
@@ -106,7 +106,7 @@ test("Continue on a flow with an open agent goes to it: no new tab, nothing type
 test("a closed tab, or a tab whose agent has gone, is no agent: Continue opens a new one", async () => {
   for (const world of [{ tabs: ["tb0"], agents: [] }, { tabs: ["tb0", "tb1"], agents: [] }]) {
     const t = setup({ ...world, rec: {}, opened: { space: "sp1", tab: "tb5", terminal: "t9" } });
-    t.hub.continueFlow(t.row, t.cx);
+    t.hub.agentButton(t.row, t.cx);
     await t.settle();
     assert.equal(t.opens().length, 1);
     assert.deepEqual([t.record().tab, t.record().terminal], ["tb5", "t9"]);
@@ -235,12 +235,12 @@ test("a spec approval, then a plan approval, each start the agent; a failed appr
 
 test("a tab that fails to open says why and leaves no record; without herdr-app on the PATH Herdr opens it itself", async () => {
   const t = setup({ exec: async () => ({ code: 1, stdout: '{\n  "error": "no such space"\n}\n', stderr: "" }) });
-  t.hub.continueFlow(t.row, t.cx);
+  t.hub.agentButton(t.row, t.cx);
   await t.settle();
   assert.equal(t.hub.errors.get(KEY), "Couldn't start the agent: no such space");
   assert.deepEqual([t.record(), t.spy.runs], [null, []]);
   const u = setup({ exec: async () => { throw new Error("cannot run herdr-app: No such file or directory"); } });
-  u.hub.continueFlow(u.row, u.cx);
+  u.hub.agentButton(u.row, u.cx);
   await u.settle();
   assert.equal(u.spy.runs.length, 1);
   assert.equal(u.spy.runs[0][0], "tab.new");
@@ -266,7 +266,7 @@ test("before this computer's tabs are read, work waits and Continue opens nothin
     t.hub.handOver(t.cx);
     await t.settle();
     assert.deepEqual([t.opens(), t.record().queue, t.record().tab], [[], queue, rec ? "tb1" : null]);
-    t.hub.continueFlow(t.row, t.cx);
+    t.hub.agentButton(t.row, t.cx);
     await t.settle();
     assert.deepEqual([t.opens(), t.record().queue], [[], queue]);
     assert.match(t.hub.errors.get(KEY), /still reading/);
@@ -290,7 +290,7 @@ test("a tab that fails to open for one task keeps the ones after it", async () =
 test("Continue at a PR goes to the agent a check started while it read the flow", async () => {
   const pr = flow({ phase: "pr", parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "pr" }], unhandled: ["ci:abc"] });
   const t = setup({ flows: [pr], answers: { show: { flow: pr, unhandled: ["ci:abc"] } } });
-  t.hub.continueFlow(t.row, t.cx); // reads the flow
+  t.hub.agentButton(t.row, t.cx); // reads the flow
   t.hub.launch(t.row, `${TASK} --events review:1`, t.cx, true); // the check's answer comes first
   t.world.tabs = ["tb0", "tb1"];
   await t.settle();
@@ -306,4 +306,48 @@ test("a task whose tab failed keeps its reason on the card when the next one's t
   t.hub.handOver(t.cx);
   await t.settle();
   assert.deepEqual([t.record().tab, t.hub.errors.get(KEY)], ["tb5", "Couldn't start the agent: no room"]);
+});
+
+const SESSION = { flow: "01-x", session: "0b1c2d3e-0000-4000-8000-000000000001", cwd: "/w/p/sub" };
+const sessionAsked = (t) => t.spy.exec.some(([, a]) => a?.[1] === "session");
+
+test("Start, before the plan is approved, opens a new agent and asks for no session", async () => {
+  const t = setup({ flows: [flow({ phase: "plan", approvals: {} })], answers: { session: SESSION } });
+  t.hub.agentButton({ ...t.row, phase: "plan" }, t.cx);
+  await t.settle();
+  assert.equal(sessionAsked(t), false);
+  assert.deepEqual(t.opens().map(([, a]) => [a.argv, a.task]), [[["claude"], TASK]]);
+});
+
+test("Resume opens the flow's last session again where it ran, in a new tab, and gives it the work", async () => {
+  const t = setup({ answers: { session: SESSION }, opened: { space: "sp1", tab: "tb5", terminal: "t9" } });
+  t.hub.agentButton({ ...t.row, phase: "build", title: "Board look" }, t.cx);
+  await t.settle();
+  assert.ok(sessionAsked(t));
+  const [[name, args]] = t.opens();
+  assert.deepEqual([name, args.argv, args.folder, args.task, args.focus], ["tab.new", ["claude", "--resume", SESSION.session], "/w/p/sub", TASK, true]);
+  assert.deepEqual([t.record().tab, t.record().terminal], ["tb5", "t9"]);
+});
+
+test("Resume in the old tab when only a shell is left there: typed into it, the work waits for the agent", async () => {
+  const shell = [{ terminal: "t7", tab: "tb1", cwd: "/w/p", program: { key: "shell" } }];
+  const t = setup({ tabs: ["tb0", "tb1"], rec: {}, paneList: shell, answers: { session: SESSION } });
+  t.hub.agentButton({ ...t.row, phase: "build" }, t.cx);
+  await t.settle();
+  assert.deepEqual(t.opens(), []);
+  assert.deepEqual(plain(t.spy.hc), [["send", "--json", "--", "t7", `cd /w/p/sub && claude --resume ${SESSION.session}`]]);
+  assert.deepEqual(t.record().queue, [TASK]);
+  assert.deepEqual(plain(t.spy.runs), [["tab.select", { id: "tb1" }]]);
+  // Not a shell (a program runs there): a new tab, never typed over it.
+  const busy = setup({ tabs: ["tb0", "tb1"], rec: {}, paneList: [{ ...shell[0], program: { key: "nvim" } }], answers: { session: SESSION } });
+  busy.hub.agentButton({ ...busy.row, phase: "build" }, busy.cx);
+  await busy.settle();
+  assert.deepEqual([plain(busy.spy.hc), busy.opens().length], [[], 1]);
+});
+
+test("Resume with no session found starts a new agent", async () => {
+  const t = setup({ answers: { session: { flow: "01-x", session: null, cwd: null } } });
+  t.hub.agentButton({ ...t.row, phase: "clean" }, t.cx);
+  await t.settle();
+  assert.deepEqual(t.opens().map(([, a]) => [a.argv, a.task]), [[["claude"], TASK]]);
 });

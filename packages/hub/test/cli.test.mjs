@@ -358,3 +358,64 @@ test("gated commands take no flag between their words, so the deny rules match",
   assert.equal(flowJson("01-thing").approvals.plan, null);
   assert.equal(run(["project", "show", "--json"]).code, 0, "flags after the words still work");
 });
+
+test("status lists each flow's documents for its reader: the top .md files, PRD, spec and plan first, no log", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "large"]);
+  const dir = path.join(home, "projects", "repo", "flows", "01-thing");
+  for (const f of ["plan.md", "design.md", "spec.md", "prd.md", "notes.txt"]) fs.writeFileSync(path.join(dir, f), "x");
+  fs.mkdirSync(path.join(dir, "parts"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "parts", "part_01.md"), "x");
+  const f = run(["status", "--json"]).json().projects[0].flows[0];
+  assert.deepEqual(f.docs, ["prd.md", "spec.md", "plan.md", "design.md"]);
+});
+
+test("session finds the newest Claude Code session that worked on the flow, and where it ran", { skip }, () => {
+  init();
+  run(["new", "Thing", "--level", "medium"]);
+  run(["new", "Other", "--level", "medium"]);
+  const claude = path.join(base, "claude"), folder = path.join(claude, "projects", repo.replace(/[^A-Za-z0-9]/g, "-"));
+  fs.mkdirSync(folder, { recursive: true });
+  const write = (id, text, ago, { cwd = repo, as = "prompt", dir = folder } = {}) => {
+    const file = path.join(dir, `${id}.jsonl`);
+    const line = as === "prompt" ? { type: "user", cwd, message: { role: "user", content: text } }
+      : as === "bash" ? { type: "assistant", cwd, message: { content: [{ type: "tool_use", name: "Bash", input: { command: text } }] } }
+      : { type: "user", cwd, message: { content: [{ type: "tool_result", content: text }] } };
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(line) + "\n");
+    const t = new Date(Date.now() - ago);
+    fs.utimesSync(file, t, t);
+  };
+  write("11111111-1111-4111-8111-111111111111", "ran hub show 01-thing --json", 3000, { as: "bash" });
+  write("22222222-2222-4222-8222-222222222222", "/hub continue 01-thing", 1000);
+  write("33333333-3333-4333-8333-333333333333", "hub show 02-other", 0); // newer, another flow
+  write("44444444-4444-4444-8444-444444444444", "hub show 01-thing-two", 0); // a longer id is not this flow
+  const env = { CLAUDE_CONFIG_DIR: claude };
+  const r = run(["session", "01", "--json"], { env });
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.json(), { flow: "01-thing", session: "22222222-2222-4222-8222-222222222222", cwd: repo });
+  assert.equal(run(["session", "02", "--json"], { env }).json().session, "33333333-3333-4333-8333-333333333333");
+  assert.deepEqual(run(["session", "01", "--json"], { env: { CLAUDE_CONFIG_DIR: path.join(base, "none") } }).json(), { flow: "01-thing", session: null, cwd: null });
+  // Newer, but not this flow's: named only in a tool's output; run in a sibling folder whose name
+  // starts with the repository's (repo2); run with no cwd at all.
+  const sibling = path.join(claude, "projects", `${repo.replace(/[^A-Za-z0-9]/g, "-")}2`);
+  write("55555555-5555-4555-8555-555555555555", "hub show 01-thing", 0, { as: "output" });
+  write("66666666-6666-4666-8666-666666666666", "hub show 01-thing", 0, { cwd: `${repo}2`, dir: sibling });
+  write("77777777-7777-4777-8777-777777777777", "hub show 01-thing", 0, { cwd: null });
+  assert.equal(run(["session", "01", "--json"], { env }).json().session, "22222222-2222-4222-8222-222222222222");
+});
+
+test("inFlowPlace: a project's repository or the flow's own worktree, by whole path parts", async () => {
+  const { inFlowPlace } = await import("../mods/hub/lib/session.mjs");
+  const repos = ["/w/app"], home = "/home/me";
+  assert.equal(inFlowPlace("/w/app", "01-x", repos, home), true);
+  assert.equal(inFlowPlace("/w/app/src/x", "01-x", repos, home), true);
+  assert.equal(inFlowPlace("/w/app2", "01-x", repos, home), false);
+  assert.equal(inFlowPlace("/w/app/../other", "01-x", repos, home), false);
+  assert.equal(inFlowPlace("/home/me/.herdr/worktrees/app/hub-01-x-2", "01-x", repos, home), true);
+  assert.equal(inFlowPlace("/home/me/.herdr/worktrees/app/hub-01-x-2/pkg", "01-x", repos, home), true);
+  assert.equal(inFlowPlace("/home/me/.herdr/worktrees/app/hub-01-x-two-1", "01-x", repos, home), false);
+  assert.equal(inFlowPlace("/home/me/.herdr/worktrees/app/hub-02-y-1", "01-x", repos, home), false);
+  assert.equal(inFlowPlace("/home/me/.herdr/worktrees/app", "01-x", repos, home), false);
+  for (const bad of [null, "", "relative/app", 3]) assert.equal(inFlowPlace(bad, "01-x", repos, home), false);
+});

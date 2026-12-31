@@ -24,7 +24,7 @@ test("parseGithubRemote handles https, scp and ssh urls", () => {
 });
 
 test("COMMANDS and SUBCOMMANDS list the surface", () => {
-  for (const c of ["project", "new", "status", "show", "advance", "approve", "part", "review", "pr", "merged", "wait", "block", "resume", "cleaned", "finish", "rename", "log", "item", "pr-check", "merge", "setup"]) {
+  for (const c of ["project", "new", "status", "show", "advance", "approve", "part", "review", "pr", "merged", "wait", "block", "resume", "cleaned", "finish", "rename", "session", "log", "item", "pr-check", "merge", "setup"]) {
     assert.ok(COMMANDS.includes(c), c);
   }
   assert.deepEqual(SUBCOMMANDS, { project: ["init", "show", "set"], part: ["add", "start", "review"], item: ["add", "done", "rm", "list"] });
