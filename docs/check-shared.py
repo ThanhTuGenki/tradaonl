@@ -15,7 +15,7 @@ USAGE_PANEL = (
 # The builders of the controls. The first mod holds the source.
 CONTROLS = ("database-explorer", "agent-usage", "back-and-forward", "file-editor", "file-explorer", "git-diff", "git-panel",
             "go-to", "go-to-file", "issues", "machine-stats", "mark-agents-unread", "tradaonl-settings", "project-search", "quick-actions",
-            "spaces-sidebar", "hub", "commissions")
+            "spaces-sidebar", "hub", "commissions", "ci-dash")
 
 COPIES = {
     **{file: {"agent-usage", "tradaonl-settings"} for file in USAGE_PANEL},

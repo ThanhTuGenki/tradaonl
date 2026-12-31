@@ -56,7 +56,7 @@ license texts are kept unchanged in LICENSES/.
    more work; the answer re-reads the screen and sends nothing when the dialog
    is gone.
 
-6. herdr-mods (Claude Code and Codex screen captures)
+6. herdr-mods (Claude Code and Codex screen captures; CI Dash)
    Copyright (c) 2026 Douglas Cunha
    MIT License (LICENSES/MIT-herdr-mods.txt)
    Source: https://github.com/dougcunha/herdr-mods, commit
@@ -64,6 +64,17 @@ license texts are kept unchanged in LICENSES/.
    Files: packages/commissions/mods/commissions/fixtures/claude-edit.txt,
    claude-bash.txt and codex-command.txt (from agent-wall-app/tests/screens/).
    Changes in tradaonl: none; used as test fixtures.
+   CI Dash, from ci-dash-app/ at commit
+   f46a9871909c0155d9b8de402eddb6035bcdfc2f.
+   Files: packages/ci-dash/ (workflow-inputs.js, ci.svg and package.svg from
+   its mods/ci-dash/; main.js, dispatch.js, gh.js, data.js and ui.js written
+   after its main.js, dispatch.js, gh.js and format.js).
+   Changes in tradaonl: renamed panel (CI); its kit, PowerMods and Dock parts
+   removed; drawn with tradaonl's shared controls; reads only while shown; a
+   workflow run, a rerun and a cancel each ask first; artifacts go to the
+   repository's .ci-dash/artifacts folder; messages reworded.
+   It bundles yaml 2.8.1 (packages/ci-dash/mods/ci-dash/yaml.js), Copyright
+   Eemeli Aro, ISC License (packages/ci-dash/mods/ci-dash/yaml.LICENSE).
 
 Herdr (https://herdr.dev) is licensed under the Apache License, Version 2.0;
 files derived from it are listed in LICENSES/NOTICE-herdr-powertools.txt.
