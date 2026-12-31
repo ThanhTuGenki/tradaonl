@@ -165,7 +165,7 @@ Browse SQLite, MySQL, MariaDB and PostgreSQL in the current space. Check SQL and
 
 See what to start next without leaving the window. The panel groups the project's open issues, on GitHub or a Forgejo server, by priority, type, area or flow: what is ready, and what waits on what.
 
-![The Issues panel grouped by what is ready to start and what waits, beside an agent at work](images/issues.webp)
+![The GitHub panel on its Pull requests tab: one waits for your review, then yours and the others, beside an agent at work](images/issues.webp)
 
 Search in any view, and unfold an issue to read it. **Start agent** opens an agent on it, in a new tab or a new worktree, and **Copy for agent** puts it on the clipboard for the prompt. Set its priority and labels, or edit its title and description, through `gh` or `tea`. [Everything about issues](issues.md)
 

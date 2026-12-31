@@ -2,7 +2,7 @@
 
 The open issues of the project you are in, on GitHub or a Forgejo server, in the right panel: what is ready to start, what waits on what, and what each one says. Its second tab, [Pull requests](#pull-requests), lists the open pull requests of a GitHub repository by what waits for you. Start an agent on an issue or a pull request, or copy it for an agent, without opening a browser. The panel reads GitHub with [`gh`](https://cli.github.com), which must be installed and signed in (`gh auth login`), and [Forgejo](#forgejo) with `tea`. It writes to them only what you change in an unfolded issue: its priority, its labels, and its title and description. Nothing is ever written to a pull request.
 
-![The Issues panel grouped by what is ready to start and what waits, beside an agent at work](images/issues.webp)
+![The GitHub panel on its Pull requests tab: one waits for your review, then yours and the others, beside an agent at work](images/issues.webp)
 
 *The Flow view. The issues and names in the pictures are made up.*
 

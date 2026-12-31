@@ -148,7 +148,7 @@ s_goto() {
   h overlay.close; nap 0.8
 }
 
-# The Issues panel in its Flow view (build.sh chose it), beside an agent at work.
+# The GitHub panel on its Pull requests tab (build.sh chose it and made the pull requests), beside an agent at work.
 s_issues() {
   zoom 1.6; h layout.hide '{"id":"sidebar"}'; h layout.show '{"id":"issues"}'; h layout.show '{"id":"panel"}'
   h layout.select '{"stack":"panel-body","child":"issues"}'; h layout.resize '{"id":"panel","px":430}'

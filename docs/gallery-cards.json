@@ -71,9 +71,9 @@
     ]
   },
   "issues": {
-    "caption": "See what is ready to start and hand it to an agent.",
+    "caption": "See which pull requests wait on you and hand one to an agent.",
     "shots": [
-      {"crop": [80, 130, 746, 900], "at": [578, 150], "width": 480},
+      {"crop": [80, 130, 731, 900], "at": [578, 150], "width": 480},
       {"crop": [872, 70, 688, 980], "at": [806, 96], "width": 430}
     ]
   },
