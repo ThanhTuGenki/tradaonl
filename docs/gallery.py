@@ -72,6 +72,10 @@ def feature_keys(feature, mods, keys):
     result = {}
     sections = {"mod:" + mod for mod in mods}
     for section, bindings in keys.items():
+        # The reference keymap binds the layout's shortcuts under `layout:tradaonl`. A gallery
+        # package goes into someone's own layout, so it ships them as `global` keys.
+        if section == "layout:tradaonl":
+            section = "global"
         for key, action in bindings.items():
             command = action["command"] if isinstance(action, dict) else action
             args = action.get("args", {}) if isinstance(action, dict) else {}

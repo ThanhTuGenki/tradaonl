@@ -10,7 +10,9 @@
   {"rule": "size", "file": "spaces-sidebar/main.js", "text": "14", "kind": "deliberate", "why": "It is the size of an emoji that stands for an icon, and that has the size of its slot."},
   {"rule": "size", "file": "spaces-sidebar/main.js", "text": "8.5", "kind": "deliberate", "why": "The agent count badge on a space. The owner keeps the size of this mark."},
   {"rule": "icon", "file": "spaces-sidebar/task-data.js", "text": "✓", "kind": "open", "why": "The mark of a finished task in a tooltip. A tooltip holds only text, so no drawing can stand there. Nobody has decided what does."},
-  {"rule": "icon", "file": "spotify-mini/views.js", "text": "+ Pin", "kind": "open", "why": "The button that pins a playlist starts with a character in place of the plus icon. Nobody has decided whether it changes."},
+  {"rule": "icon", "file": "extensions/main.js", "text": "▾", "kind": "open", "why": "The fold mark of a group in the Extensions panel, from Over9k. Nobody has decided whether it becomes the chevron icon."},
+  {"rule": "icon", "file": "extensions/main.js", "text": "▸", "kind": "open", "why": "The fold mark of a group in the Extensions panel, from Over9k. Nobody has decided whether it becomes the chevron icon."},
+  {"rule": "icon", "file": "extensions/main.js", "text": "+ Add server", "kind": "open", "why": "The button that adds an MCP server starts with a character in place of the plus icon, as in Over9k. Nobody has decided whether it changes."},
   {"rule": "icon", "file": "tabs-names/main.js", "text": "${hidden.length} ›", "kind": "open", "why": "The button that lists the tabs hidden at the right. The original has the character too. Nobody has decided whether it changes."},
   {"rule": "icon", "file": "tabs-names/main.js", "text": "‹ ${hidden.length}", "kind": "open", "why": "The button that lists the tabs hidden at the left. The original has the character too. Nobody has decided whether it changes."}
 ]

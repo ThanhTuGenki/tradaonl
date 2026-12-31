@@ -684,6 +684,39 @@ test("the headless copy (the status row's poll) publishes Claude's and Codex's r
   assert.equal(plain["agent-usage.polled"], undefined);
 });
 
+test("without a statusline reading, the status row's poll publishes Claude's week from Check online and keeps it between online polls", async () => {
+  let now = Date.now(), checks = 0;
+  const state = { "agent-usage.codex": false, [CLAUDE_QUOTA_NETWORK]: true };
+  const { mod, cx } = widget(state, {
+    Date: class extends Date { static now() { return now; } },
+    div: () => ({ size_0: () => "nothing" }),
+    readTextFile: async () => { throw new Error("no cache file"); },
+    exec: async (_cmd, args) => {
+      const limits = { claude: null };
+      if (args.includes("--claude-quota-network")) {
+        checks++;
+        limits.claudeOnline = { at: now, week: { pct: 4, resets: now + WEEK_MS }, fable: { pct: 3, resets: now + WEEK_MS } };
+      }
+      return { code: 0, stdout: JSON.stringify({ limits }) };
+    },
+  });
+  mod.headless = true;
+  await mod.look(cx, true);
+  assert.equal(checks, 1);
+  assert.equal(state["agent-usage.polled"].claude.pct, 4);
+  // The next minute's poll is local only: the online week stays.
+  now += 60_000;
+  await mod.look(cx, false);
+  assert.equal(checks, 1);
+  assert.equal(state["agent-usage.polled"].claude.pct, 4);
+  // Check online switched off: the kept week goes.
+  state[CLAUDE_QUOTA_NETWORK] = false;
+  mod.render(cx);
+  now += 60_000;
+  await mod.look(cx, false);
+  assert.equal(state["agent-usage.polled"].claude, null);
+});
+
 test("a widget copy in a layout with the headless poll (a saved Show click) never polls: one poller", async () => {
   const now = Date.now();
   const watched = { id: "root", children: [{ id: "usage-side", hidden: true }, { id: "usage-watch", hidden: false }] };
