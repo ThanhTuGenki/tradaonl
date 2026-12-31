@@ -374,7 +374,7 @@ test("Features switches share choices across layouts and keep the interval throu
   assert.equal(refresh.value, "10");
   assert.ok(controls.has("save-birthday"));
   // Each feature is under the part of the window it shows in.
-  assert.deepEqual(groups.map(group => group.slice(0, 3)), [["Sidebar", "Agent Usage", "Machine Stats"], ["Right panel", "Issues", "Database Explorer"],
+  assert.deepEqual(groups.map(group => group.slice(0, 3)), [["Sidebar", "Agent Usage", "Machine Stats"], ["Right panel", "GitHub (issues and pull requests)", "Database Explorer"],
     ["Tabs and pane headers", "Toolbar labels", "Holiday Goodies"], ["Status bar", "Music player", "Music app"]]);
   assert.equal(groups[1][3], "CI Dash", "CI Dash after Database Explorer, as its button follows Issues");
   // The labels are no feature: their switch has a key of its own, and is on at first.

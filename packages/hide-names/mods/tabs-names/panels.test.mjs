@@ -93,7 +93,7 @@ test("Herdr's Changes keeps its own label and does not qualify for the Git short
 test("Issues stands after Changes (the Git panel), only while its block shows its mod and is not hidden", () => {
   const issues = { id: "issues", content: { mod: "issues" } }, database = { id: "database", content: { mod: "database-explorer" } };
   const tools = panelTools({ children: [files, changes, database, search, issues] }, null);
-  assert.deepEqual(flat(tools).map(b => b.label), ["Files", "Changes", "Search", "Databases", "Issues"]);
+  assert.deepEqual(flat(tools).map(b => b.label), ["Files", "Changes", "Search", "Databases", "GitHub"]);
   assert.ok(tools.enabled.has("issues"), "a space's choice of it is restored");
   for (const child of [{ ...issues, hidden: true }, { id: "issues", content: { mod: "other" } }]) {
     const off = panelTools({ children: [files, child] }, ["files", "issues"]);
@@ -292,7 +292,7 @@ test("CI stands after Issues, with its own icon and Ctrl+Cmd+A, only while its b
   const { tipOf } = functionsFrom(new URL("./main.js", import.meta.url), { View: class {}, formatShortcut, window: () => ({ platform: "macos" }) }, ["tipOf"]);
   const issues = { id: "issues", content: { mod: "issues" } }, ci = { id: "ci", type: "block", content: { mod: "ci-dash" } };
   const tools = panelTools({ children: [ci, files, changes, issues] }, null);
-  assert.deepEqual(tools.more.map(b => [b.id, b.label, b.icon, b.toggle]), [["issues", "Issues", "mods/issues/issues.svg", undefined], ["ci", "CI", "mods/ci-dash/ci.svg", "toggle-ci"]]);
+  assert.deepEqual(tools.more.map(b => [b.id, b.label, b.icon, b.toggle]), [["issues", "GitHub", "mods/issues/issues.svg", undefined], ["ci", "CI", "mods/ci-dash/ci.svg", "toggle-ci"]]);
   assert.ok(tools.enabled.has("ci"), "a space's choice of it is restored");
   const bindings = [{ section: "global", keys: "ctrl-cmd-a", action: "tabs-names.toggle-ci" }];
   assert.equal(tipOf("CI", "toggle-ci", bindings), "CI (⌃⌘A)");
