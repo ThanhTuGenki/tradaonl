@@ -16,6 +16,7 @@ const blocks = [
   ["agent_usage", "usage-side", "agent-usage", false],
   ["agent_usage", "usage-watch", "agent-usage"],
   ["issues", "issues", "issues"],
+  ["ci_dash", "ci", "ci-dash"],
   ["commissions", "commissions-watch", "commissions"],
   ["hub", "hub-watch", "hub"],
 ];

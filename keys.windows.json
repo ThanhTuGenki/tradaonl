@@ -6,6 +6,7 @@
     "alt-e": "tabs-names.toggle-editor",
     "alt-g": "tabs-names.toggle-git",
     "alt-shift-d": "tabs-names.toggle-database",
+    "alt-shift-a": "tabs-names.toggle-ci",
     "alt-c": "tabs-names.panel-commissions",
     "alt-shift-f": "project-search.toggle",
     "f4": "project-search.next",

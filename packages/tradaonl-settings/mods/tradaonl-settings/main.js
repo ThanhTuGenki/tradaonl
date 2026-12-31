@@ -29,7 +29,7 @@ const FEATURES = "tradaonl.features";
 const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
 // The keys of the Features page. A layout's options can hold others, which are its own.
 const FEATURE_KEYS = ["spotify_mini", "music_player", "machine_stats", "stats_interval", "agent_usage", "database_explorer",
-  "container_discovery", "space_git", "agent_tasks", "issues", "holiday_goodies"];
+  "container_discovery", "space_git", "agent_tasks", "issues", "ci_dash", "holiday_goodies"];
 const MUSIC_GENERATION = "spotify-mini.generation";
 const musicPlayer = prefs => prefs?.music_player === "apple_music" ? "apple_music" : "spotify";
 const intervals = [["10", "10s"], ["30", "30s"], ["60", "60s"]];
@@ -331,11 +331,12 @@ export default class TradaonlSettings extends View {
   findUsage(cx) {
     const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
     cx.spawn(async cx => {
-      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, players, support] = await Promise.all([
+      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, players, support, ci] = await Promise.all([
         present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
         present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"), present("compact.js"),
         present("forecast-schedule.js"), present("mod.json", "database-explorer"), present("mod.json", "mark-agents-unread"),
         present("mod.json", "issues"), present("mod.json", "holiday-goodies"), present("players.js", "spotify-mini"), onlineSupport(readTextFile, `${appHome()}/mods/agent-usage`),
+        present("mod.json", "ci-dash"),
       ]);
       // Agent tasks are drawn by the agents list, or by the spaces sidebar under its spaces.
       this.available = {
@@ -348,6 +349,7 @@ export default class TradaonlSettings extends View {
         database_explorer: database,
         agent_tasks: list || spaces,
         issues,
+        ci_dash: ci,
         holiday_goodies: goodies,
       };
       this.hasUsage = installed;
@@ -436,6 +438,7 @@ export default class TradaonlSettings extends View {
       .child(v_flex().w_full().child(heading(t, "Right panel")).child(card(t, [
         feature("issues", "Issues", "Show the open issues of the focused repository. Needs gh for GitHub, or tea for Forgejo."),
         feature("database_explorer", "Database Explorer", "Browse local databases and run SQL in the current space."),
+        feature("ci_dash", "CI Dash", "Show the GitHub Actions runs of the focused repository, start a workflow and download artifacts. Needs gh."),
       ])))
       .child(v_flex().w_full().child(heading(t, "Tabs and pane headers")).child(card(t, tabs))
         .when(festive && Boolean(this.birthdayError), el => el.child(caption(t, this.birthdayError, t.ansi1))))

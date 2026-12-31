@@ -101,6 +101,8 @@ export default class Tabs extends View {
         if (command === "toggle-git") this.togglePanel("changes", cx, "git-panel");
         // names: Databases, as Git: nothing while Database Explorer is switched off or not installed (its block is hidden then).
         else if (command === "toggle-database") { if (shared("tradaonl.features")?.database_explorer !== false) this.togglePanel("database", cx, "database-explorer"); }
+        // names: CI, the same: nothing while CI Dash is switched off or not installed.
+        else if (command === "toggle-ci") { if (shared("tradaonl.features")?.ci_dash !== false) this.togglePanel("ci", cx, "ci-dash"); }
         // names: the more menu (tabs-more) asks for a panel by its id.
         else if (command.startsWith("panel-")) this.togglePanel(command.slice(6), cx);
         else if (this.hasEditor && (command === "toggle-editor" || command === "open-editor")) this.editorAction(focused()?.tab, command);
