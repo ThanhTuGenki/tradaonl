@@ -1,17 +1,18 @@
 // The board panel's pure helpers: what a button runs, how a CLI answer is read, where an agent
 // starts. No imports, so both Herdr and `node --test` can load it (test/board-panel.test.mjs).
 
-// The words on each button. "…" where a dialog asks first (docs/agents/design.md, "Wording").
+// The words on each button. "…" where a dialog asks first (docs/agents/design.md, "Wording"). The
+// flow agent's button says what it does as its tab is (agentLabel()), a PR's its number (prLabel()).
+// Mark answered is `hub resume`: the flow goes on after a question, a hold or a block.
 export const ACTION_LABELS = {
   "approve": "Approve",
   "approve-merge": "Approve & merge…",
-  "continue": "Continue",
-  "resume": "Resume",
+  "agent": "Start",
+  "resume": "Mark answered",
   "finish": "Finish",
   "open-pr": "Open PR",
-  "open-spec": "Open spec",
-  "open-plan": "Open plan",
 };
+export const prLabel = (action) => (action.pr ? `PR #${action.pr}` : ACTION_LABELS["open-pr"]);
 
 // The two that act for the user on GitHub or on a gate: the primary buttons.
 export const PRIMARY = new Set(["approve", "approve-merge", "finish"]);
@@ -33,7 +34,8 @@ export function mergeDialog(row, action) {
 }
 
 // What a button does, as data: `hub` (CLI arguments, the first word the command, so the deny rules
-// `Bash(*hub approve*)` keep matching), `launch` (an agent's first message), `url` or `file`.
+// `Bash(*hub approve*)` keep matching), `launch` (the flow's agent: Start, Go to agent or Resume) or
+// `pr` (the PR in the GitHub panel, else its `url`).
 // Every hub call names its project, since the board runs outside any checkout.
 export function commandFor(action, row) {
   const project = ["--project", row.project];
@@ -46,13 +48,10 @@ export function commandFor(action, row) {
       return { kind: "hub", args: ["resume", row.flow, ...project, "--json"] };
     case "finish":
       return { kind: "hub", args: ["finish", row.flow, ...project, "--from-board", "--json"] };
-    case "continue":
+    case "agent":
       return { kind: "launch", task: `/hub continue ${row.flow}` };
     case "open-pr":
-      return action.url ? { kind: "url", url: action.url } : { kind: "error", error: "This project has no GitHub repository" };
-    case "open-spec":
-    case "open-plan":
-      return row.dir ? { kind: "file", path: `${row.dir}/${action.type === "open-spec" ? "spec" : "plan"}.md` } : { kind: "error", error: "This flow has no folder" };
+      return action.url ? { kind: "pr", repo: action.repo, pr: action.pr, url: action.url } : { kind: "error", error: "This project has no GitHub repository" };
     default:
       return { kind: "error", error: `Unknown action ${action.type}` };
   }
@@ -114,8 +113,21 @@ export function launchCommand(place, argv, task, title, focus = true) {
   return ["space.new", { ...(place.folder ? { folder: place.folder } : {}), machine: "", argv, task, tab: name, focus }];
 }
 
-// What Continue is called while the flow's agent tab is open: it shows that tab.
+// The flow agent's button: Go to agent while the tab the board opened for it has its agent (Starting…,
+// off, while that tab opens); else Start before the plan is approved, a new agent; else Resume: the
+// session that last worked on the flow again (`hub session`), with what it has to do now.
 export const GO_LABEL = "Go to agent";
+export function agentLabel(live, phase) {
+  if (live) return live.tab ? GO_LABEL : "Starting…";
+  return phase === "spec" || phase === "plan" ? "Start" : "Resume";
+}
+
+// A word for a POSIX shell, quoted.
+const q = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`);
+// The agent's command to open a session again: `run` (the agent's argv from programs.json) with
+// `--resume <session>`; as one shell line, going to `cwd` first, for the shell left in its old tab.
+export const resumeArgv = (run, session) => [...run, "--resume", session];
+export const resumeLine = (run, session, cwd) => `${cwd ? `cd ${q(cwd)} && ` : ""}${resumeArgv(run, session).map(q).join(" ")}`;
 
 // The agent of a flow, from its record in shared `hub.agents` (`{ tab, terminal, at, queue }`, the tab
 // the board opened for it): `{ tab, agent }`, or null when there is none: the tab was closed, or its
@@ -131,6 +143,17 @@ export function agentOf(rec, spaceList, agentList, now = Date.now(), born = 0) {
   const agent = (agentList ?? []).find((a) => a.address === rec.terminal && a.tab === rec.tab);
   if (agent) return { tab: rec.tab, agent };
   return opening || now - born < START_MS ? { tab: rec.tab, agent: null } : null;
+}
+
+// The id of the layout block that shows `mod` (the GitHub panel's, for PR #n), or null.
+export function blockOf(node, mod) {
+  if (!node || typeof node !== "object") return null;
+  if (node.content?.mod === mod) return node.id ?? null;
+  for (const c of node.children ?? []) {
+    const id = blockOf(c, mod);
+    if (id) return id;
+  }
+  return null;
 }
 
 // The project names of a status answer, in order.
@@ -235,7 +258,7 @@ export function pressedAgain(recent, once, now = Date.now()) {
 }
 
 // The key of a row, for its error line and its busy button.
-export const rowKey = (row) => (row.flow ? `${row.project}/${row.flow}` : `${row.project}#${row.itemId}`);
+export const rowKey = (row) => `${row.project}/${row.flow}`;
 
 // The line under the board's title, from the shown sections: "2 need you · 1 running".
 export function summaryLine(sections) {

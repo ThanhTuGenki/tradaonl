@@ -22,7 +22,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState, TextareaState } from "gpui-base";
-import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys, knownAgents, notify } from "herdr";
+import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, setShared, nextCommand, openOverlay, run, checking, keys, knownAgents, notify } from "herdr";
 import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoName, keepLogin, loginOf } from "./forge.js";
 import { fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, createLabel, addPriority, tidyBody, branchFor, startArgs, START_TEXT,
@@ -43,6 +43,8 @@ const KEEP_VIEWS = 60;         // repositories whose chosen view is remembered
 const KEEP_BYTES = 900 << 10;  // most UTF-8 bytes the kept issues and pull requests may take together (the store refuses a value over 1 MiB)
 const PULL_BYTES = 300 << 10;  // of these, most the kept pull requests may take
 const KEEP_TABS = 60;          // repositories whose chosen tab is remembered
+const OPEN = `${MOD}.open`; // Hub's PR #n: { repo, pull, url, at } (`wanting`)
+const WANT_MS = 20 * 1000;     // how long a PR Hub asked for may wait for its list, before GitHub opens it
 const MAX_LINKS = 200;         // symbolic links whose targets the launch guard reads, one by one
 const CAPTION = 46;            // width of "Priority" and "Labels" in a card, so that what follows them lines up
 const AGE = 24;                // width of a row's age ("13h", "3mo"), so that every title ends at the same place
@@ -1455,6 +1457,50 @@ export default class Issues extends View {
     cx.notify();
   }
 
+  // Hub's PR #n (shared `issues.open`, not the menu's `issues.request`: { repo, pull, url, at }), taken by the copy that draws it and
+  // cleared. It waits, at most WANT_MS, for the panel to show that repository's pull requests: then its
+  // card is unfolded and brought into view. The panel showing another repository (its folder is
+  // another project's), or the PR not among the open ones (merged or closed), opens it on GitHub.
+  wanting(cx) {
+    const q = shared(OPEN);
+    if (q && typeof q === "object" && q.at !== this.wantedAt) {
+      this.wantedAt = q.at;
+      if (Date.now() - Number(q.at) < WANT_MS && Number.isInteger(q.pull) && typeof q.url === "string") {
+        this.wanted = q;
+        cx.timer.after(WANT_MS + 200, cx => cx.notify());
+      }
+    }
+    if (!this.wanted || this.wantBusy) return;
+    this.wantBusy = true;
+    cx.spawn(async cx => {
+      await cx.sleep(0);
+      this.wantBusy = false;
+      if (shared(OPEN)?.at === this.wanted?.at) setShared(OPEN, null);
+      this.towardWanted(cx);
+      cx.notify();
+    });
+  }
+
+  towardWanted(cx) {
+    const w = this.wanted;
+    if (!w) return;
+    const done = (url) => { this.wanted = null; if (url) this.open(url, cx); };
+    if (Date.now() - Number(w.at) > WANT_MS) return done(w.url);
+    const same = this.repo && String(this.repo).toLowerCase() === String(w.repo ?? "").toLowerCase();
+    if (!same) return this.loading ? undefined : done(w.url);
+    if (this.tab !== "pulls") this.setTab("pulls", cx);
+    if (!this.pullsFetched || this.loading) return;
+    const i = this.pulls.find(p => p.number === w.pull);
+    if (!i) return done(w.url);
+    done(null);
+    if (!searchPulls(this.pulls, this.query.value()).some(p => p.number === i.number)) this.clearSearch();
+    const g = groupedPulls(searchPulls(this.pulls, this.query.value())).find(x => x.issues.some(p => p.number === i.number));
+    if (g && this.folded().has(`pulls:${g.id}`)) this.fold(`pulls:${g.id}`, false);
+    if (!this.expanded.has(i.number)) this.expand(i.number, cx);
+    const rows = this.rows();
+    this.moveTo(rows, rows.findIndex(r => r.i?.number === i.number));
+  }
+
   // A number a pull request says it closes: to that issue in the Issues tab when it is in the list, else on GitHub.
   toIssue(d, cx) {
     if (d.elsewhere || !this.issues.some(i => i.number === d.number)) return this.open(d.url, cx);
@@ -1896,6 +1942,7 @@ export default class Issues extends View {
     if (this.other) return this.other.render(cx);
     // The menu left something to do. Taken in a task, after this draw: `cx.notify()` is refused in it.
     if (!checking() && waiting(this.panelId)) cx.spawn(async cx => { await cx.sleep(0); const q = take(this.panelId); if (q) this.act(q, cx); cx.notify(); });
+    if (!checking()) this.wanting(cx);
     // Shown again, or a new folder while shown: read it after this render. `cx.notify()` throws
     // during render, and a task's body runs at once up to its first await, so it waits a tick
     // first (calling refresh here directly left the panel stuck on "Loading issues…" until ↻).

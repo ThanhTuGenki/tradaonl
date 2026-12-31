@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { commandFor, readAnswer, repoOf, placeFor, launchCommand, filterSections, projectNames, shortHead, rowKey, ACTION_LABELS } from "../mods/hub/board/panel.js";
+import { commandFor, readAnswer, repoOf, placeFor, launchCommand, filterSections, projectNames, shortHead, rowKey, ACTION_LABELS, agentLabel, prLabel, resumeArgv, resumeLine, blockOf } from "../mods/hub/board/panel.js";
 
 const row = { project: "p", flow: "01-x", title: "X", dir: "/h/projects/p/flows/01-x" };
 
@@ -13,13 +13,29 @@ test("approve and merge name the project, pass --from-board and start with the c
   assert.deepEqual(commandFor({ type: "resume" }, row).args, ["resume", "01-x", "--project", "p", "--json"]);
 });
 
-test("Continue launches /hub continue without events; open actions give a url or a file", () => {
-  assert.deepEqual(commandFor({ type: "continue" }, row), { kind: "launch", task: "/hub continue 01-x" });
-  assert.deepEqual(commandFor({ type: "open-pr", pr: 7, url: "https://github.com/o/r/pull/7" }, row), { kind: "url", url: "https://github.com/o/r/pull/7" });
+test("the agent button launches /hub continue; a PR goes to the GitHub panel with its URL", () => {
+  assert.deepEqual(commandFor({ type: "agent" }, row), { kind: "launch", task: "/hub continue 01-x" });
+  assert.deepEqual(commandFor({ type: "open-pr", pr: 7, repo: "o/r", url: "https://github.com/o/r/pull/7" }, row), { kind: "pr", repo: "o/r", pr: 7, url: "https://github.com/o/r/pull/7" });
   assert.equal(commandFor({ type: "open-pr", pr: 7 }, row).kind, "error");
-  assert.deepEqual(commandFor({ type: "open-plan" }, row), { kind: "file", path: "/h/projects/p/flows/01-x/plan.md" });
-  assert.deepEqual(commandFor({ type: "open-spec" }, row), { kind: "file", path: "/h/projects/p/flows/01-x/spec.md" });
+  for (const type of ["continue", "open-plan", "open-spec"]) assert.equal(commandFor({ type }, row).kind, "error", type);
   for (const type of Object.keys(ACTION_LABELS)) assert.notEqual(commandFor({ type, gate: "plan", part: 1, head: "a", url: "u" }, row).kind, undefined);
+});
+
+test("the agent button's word follows its tab and the phase; a PR's is its number; Resume's command", () => {
+  assert.equal(agentLabel({ tab: "tb1", agent: {} }, "build"), "Go to agent");
+  assert.equal(agentLabel({ tab: null, agent: null }, "build"), "Starting…");
+  assert.equal(agentLabel(null, "spec"), "Start");
+  assert.equal(agentLabel(null, "plan"), "Start");
+  for (const phase of ["build", "review", "pr", "clean", "finish"]) assert.equal(agentLabel(null, phase), "Resume", phase);
+  assert.equal(prLabel({ pr: 42 }), "PR #42");
+  assert.equal(ACTION_LABELS.resume, "Mark answered");
+  assert.deepEqual(resumeArgv(["claude", "--x"], "abc"), ["claude", "--x", "--resume", "abc"]);
+  assert.equal(resumeLine(["claude"], "abc", "/w/my app"), "cd '/w/my app' && claude --resume abc");
+  assert.equal(resumeLine(["claude"], "abc", null), "claude --resume abc");
+  assert.equal(resumeLine(["claude"], "a;b", "/w/it's"), "cd '/w/it'\\''s' && claude --resume 'a;b'");
+  const layout = { id: "root", children: [{ id: "sheet", children: [{ id: "issues", content: { mod: "issues" } }] }] };
+  assert.equal(blockOf(layout, "issues"), "issues");
+  assert.equal(blockOf(layout, "nope"), null);
 });
 
 test("readAnswer never throws and prefers the CLI's error text", () => {
@@ -75,7 +91,6 @@ test("filterSections keeps every row for all projects or a project that is gone"
 test("small helpers", () => {
   assert.equal(shortHead("abcdef1234"), "abcdef1");
   assert.equal(rowKey({ project: "p", flow: "01-x" }), "p/01-x");
-  assert.equal(rowKey({ project: "p", flow: null, itemId: "i3" }), "p#i3");
 });
 
 test("merge tokens are long and random", async () => {
@@ -196,7 +211,7 @@ const C = new Proxy({}, { get: (_t, name) => (...a) => {
   if (name === "tabbed") return a[3]();
   const e = el("C", name, ...a.slice(1));
   if (name === "heading") e.kids.push(`${a[2]} ${a[3]}`);
-  else if (name === "button") e.kids.push(a[2]);
+  else if (name === "button" || name === "link") e.kids.push(a[2]);
   else if (name === "message") e.kids.push(a[1]);
   return e;
 } });
@@ -264,24 +279,45 @@ test("the header: Hub in the serif at 17 px in gold, the summary in 11 px dim, t
   assert.equal(call(other, "font_family")[0], "Georgia");
 });
 
-test("a flow is a glass card: head line, ribbon, title with its level, phase with the steps, message, buttons", () => {
-  const root = board({ projects: [projectOf([flowOf()])] });
+const ribbonOf = (card) => card.kids[0].kids[0].kids[0];
+
+test("a flow is a glass card: ribbon and age, the project's chip, title and level, the todo, Files, buttons", () => {
+  const root = board({ projects: [projectOf([flowOf({ docs: ["plan.md", "design.md"] })])] });
   const card = byId(root, "row-demo/01-x");
   assert.deepEqual(card.calls.filter((c) => ["p", "gap", "rounded", "bg", "border_1", "border_color"].includes(c[0])),
-    [["p", 10], ["gap", 6], ["rounded", 13], ["bg", "surface"], ["border_1"], ["border_color", "border"]]);
-  const [head, ribbon, title, phase, message, buttons] = card.kids;
-  assert.deepEqual(texts(head), ["demo · Part 1/2", "3h"]);
-  assert.deepEqual([call(head, "text_size")[0], call(head, "text_color")[0]], [11, "muted"]);
-  assert.deepEqual(texts(ribbon), ["[sparkle]", "Running"]);
+    [["p", 10], ["gap", 7], ["rounded", 13], ["bg", "surface"], ["border_1"], ["border_color", "border"]]);
+  const [head, title, todo, message, files, buttons] = card.kids;
+  assert.deepEqual(texts(head), ["[sparkle]", "Running", "3h"]);
+  const ribbon = ribbonOf(card);
   assert.equal(call(ribbon, "text_color")[0], "working");
-  const word = ribbon.kids[1];
-  assert.deepEqual([call(word, "font_family")[0], call(word, "text_size")[0]], ["Iowan Old Style", 11.5]);
-  assert.deepEqual(texts(title), ["Board look", "medium"]);
-  assert.equal(call(title.kids[0], "text_size")[0], 13);
-  assert.equal(texts(phase)[0], "Code");
-  assert.equal(call(phase.kids[1], "id")[0], "steps-demo/01-x");
-  assert.deepEqual(texts(message), ["Build part 1"]);
-  assert.deepEqual(texts(buttons), ["Continue", "Open plan"]);
+  assert.deepEqual([call(ribbon.kids[1], "font_family")[0], call(ribbon.kids[1], "text_size")[0]], ["Iowan Old Style", 11.5]);
+  assert.deepEqual(texts(title), ["demo", "Board look", "medium"]);
+  assert.deepEqual([call(title.kids[0], "bg")[0], call(title.kids[0], "text_color")[0]], ["accent1f", "accent"]);
+  assert.equal(call(title.kids[1], "text_size")[0], 13);
+  assert.deepEqual(texts(todo), [
+    "[check]", "Plan", "approved", "Code", "part 1 of 2",
+    "Part 1 · A", "Code", "[chevron-right]", "Review", "[chevron-right]", "PR", "[chevron-right]", "Merge",
+    "Part 2 · B", "Code", "[chevron-right]", "Review", "[chevron-right]", "PR", "[chevron-right]", "Merge",
+    "Clean up", "Finish",
+  ]);
+  // the marks are drawn: a gold dot for now, a ring for what is to come
+  const marks = todo.kids.map((line) => line.kids[0].kids[0]);
+  assert.equal(call(marks[1], "bg")[0], "accent");
+  assert.equal(call(marks[4], "border_color")[0], "dim");
+  assert.equal(call(todo, "bg")[0], "hover");
+  // No agent in a tab for it: the card says so.
+  assert.deepEqual(texts(message), ["No agent is running for this flow"]);
+  assert.deepEqual(texts(files), ["Files", "plan.md", "design.md"]);
+  assert.deepEqual(texts(buttons), ["Resume"]);
+});
+
+test("a gate's card: Approve and Start, no message; a PR's button is its number", () => {
+  const ask = flowOf({ status: "needs-you", phase: "plan", waiting_for: "Approve the plan: /d/plan.md", approvals: {}, docs: ["plan.md"] });
+  const card = byId(board({ projects: [projectOf([ask])] }), "row-demo/01-x");
+  assert.deepEqual(texts(card.kids.at(-1)), ["Approve", "Start"]);
+  assert.ok(!texts(card).includes("Approve the plan: /d/plan.md"));
+  const pr = flowOf({ phase: "pr", parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "pr" }], unhandled: ["ci:a"] });
+  assert.deepEqual(texts(byId(board({ projects: [projectOf([pr])] }), "row-demo/01-x").kids.at(-1)), ["Resume", "PR #7"]);
 });
 
 test("each ribbon on the board has its word and color", () => {
@@ -294,12 +330,12 @@ test("each ribbon on the board has its word and color", () => {
     [{ id: "01-x", error: "flow.json: bad" }, "Can't read", "ansi1"],
   ];
   for (const [f, word, color] of cases) {
-    const ribbon = byId(board({ projects: [projectOf([f])] }), "row-demo/01-x").kids[1];
+    const ribbon = ribbonOf(byId(board({ projects: [projectOf([f])] }), "row-demo/01-x"));
     assert.deepEqual([texts(ribbon)[1], call(ribbon, "text_color")[0]], [word, color], word);
   }
   const pr = flowOf({ phase: "pr", parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "pr" }] });
   const facts = { state: "OPEN", headRefOid: "abc", headRefName: "b", baseRefName: "main", isCrossRepository: false, title: "A", checks: "passing", mergeable: true };
-  const ribbon = byId(board({ projects: [projectOf([pr])] }, { flows: [{ project: "demo", flow: "01-x", part: 1, pr: 7, facts, events: [] }] }), "row-demo/01-x").kids[1];
+  const ribbon = ribbonOf(byId(board({ projects: [projectOf([pr])] }, { flows: [{ project: "demo", flow: "01-x", part: 1, pr: 7, facts, events: [] }] }), "row-demo/01-x"));
   assert.deepEqual([texts(ribbon)[1], call(ribbon, "text_color")[0]], ["Ready to merge", "ansi2"]);
 });
 
@@ -308,18 +344,19 @@ test("an active flow under NEEDS YOU for an untrusted comment reads Needs you, n
   const check = { flows: [{ project: "demo", flow: "01-x", part: 1, pr: 7, facts: null, events: [{ type: "comment", key: "c1", trusted: false, login: "eve" }] }] };
   const root = board({ projects: [projectOf([flowOf()])] }, check);
   assert.deepEqual(all(root).filter((n) => n.tag[1] === "heading").map((n) => n.tag[2]), ["section-needs"]);
-  assert.deepEqual(texts(byId(root, "row-demo/01-x").kids[1]), ["[sparkle]", "Needs you"]);
+  assert.deepEqual(texts(ribbonOf(byId(root, "row-demo/01-x"))), ["[sparkle]", "Needs you"]);
 });
 
-test("Continue reads Go to agent while the flow's agent tab is open", () => {
+test("the agent button reads Go to agent while the flow's agent tab is open, else Resume", () => {
   const status = { projects: [projectOf([flowOf()])] };
   const herdr = (address) => ({
     shared: (k) => (k === "hub.agents" ? { "demo/01-x": { tab: "tb1", terminal: "t7", at: 0, queue: [] } } : null),
     spaces: () => [{ id: "s", machine: null, tabs: [{ id: "tb1" }] }], agents: () => [{ address, tab: "tb1", status: "idle" }],
   });
-  const words = (h) => texts(byId(board(status, { flows: [] }, "macos", h), "row-demo/01-x")).filter((s) => ["Continue", "Go to agent", "Starting…"].includes(s));
+  const words = (h) => texts(byId(board(status, { flows: [] }, "macos", h), "row-demo/01-x")).filter((s) => ["Start", "Resume", "Go to agent", "Starting…"].includes(s));
   assert.deepEqual(words(herdr("t7")), ["Go to agent"]);
-  assert.deepEqual(words({}), ["Continue"]);
+  assert.deepEqual(words({}), ["Resume"]);
+  assert.ok(!texts(byId(board(status, { flows: [] }, "macos", herdr("t7")), "row-demo/01-x")).includes("No agent is running for this flow"));
   // while the tab is being opened there is nothing to go to yet
   const opening = { ...herdr("t7"), shared: (k) => (k === "hub.agents" ? { "demo/01-x": { tab: null, terminal: null, at: Date.now(), queue: [] } } : null) };
   assert.deepEqual(words(opening), ["Starting…"]);
@@ -327,13 +364,11 @@ test("Continue reads Go to agent while the flow's agent tab is open", () => {
 
 test("a card with no date shows no age", () => {
   const card = byId(board({ projects: [projectOf([{ id: "01-x", error: "flow.json: bad" }])] }), "row-demo/01-x");
-  assert.deepEqual(texts(card.kids[0]), ["demo"]);
+  assert.deepEqual(texts(card.kids[0]), ["[sparkle]", "Can't read"]);
 });
 
-test("quick items stay 26 px rows and the section headings stay C.heading", () => {
+test("quick items are not on the board, and the section headings stay C.heading", () => {
   const root = board({ projects: [projectOf([flowOf()], [{ id: "i1", text: "Buy milk", done: false }])] });
-  const item = byId(root, "item-demo#i1");
-  assert.equal(call(item, "h")[0], 26);
-  assert.ok(!item.calls.some((c) => c[0] === "bg"));
-  assert.deepEqual(all(root).filter((n) => n.tag[1] === "heading").map((n) => n.tag[2]), ["section-running", "section-items"]);
+  assert.ok(!texts(root).includes("Buy milk"));
+  assert.deepEqual(all(root).filter((n) => n.tag[1] === "heading").map((n) => n.tag[2]), ["section-running"]);
 });

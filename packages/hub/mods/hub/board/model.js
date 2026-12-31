@@ -3,26 +3,57 @@
 //
 // Inputs are the JSON of `hub status --all --json` and `hub pr-check --json`.
 
-export const STEP_LABELS = ["Spec", "Plan", "Code", "Review", "PR", "Merge"];
-const PHASE_LABELS = { spec: "Spec", plan: "Plan", build: "Code", review: "Review", pr: "PR", clean: "Clean up", finish: "Finish", done: "Done" };
-const PHASE_ORDER = ["spec", "plan", "build", "review", "pr", "clean", "finish", "done"];
 const LAUNCH_TYPES = ["ci-failed", "changes-requested", "review-comment", "comment", "merged"];
 
-const SECTION_TITLES = { needs: "NEEDS YOU", running: "RUNNING", items: "QUICK ITEMS" };
+const SECTION_TITLES = { needs: "NEEDS YOU", running: "RUNNING" };
 // What pr-check saw on a PR (`facts.checks`), as `hub.worktrees` and `hub.cards` say it.
 const CI = { passing: "pass", failing: "fail", pending: "pending" };
 
-// "past" | "current" | "todo" for each step. Without GitHub there is no PR/Merge step.
-export function steps(flow, hasGithub = true) {
-  const hasPr = (flow.parts ?? []).some((p) => p.state === "pr" && p.pr);
-  let current;
-  if (flow.phase === "clean" || flow.phase === "finish" || flow.phase === "done") current = 6; // every part merged
-  else if (flow.phase === "pr") current = hasPr ? 5 : 4;
-  else current = PHASE_ORDER.indexOf(flow.phase);
-  const out = STEP_LABELS.map((_, i) => (i < current ? "past" : i === current ? "current" : "todo"));
-  // Medium work has one combined Spec/Plan step: mark both together.
-  if (flow.level === "medium" && flow.phase === "plan") out[0] = "current";
-  return hasGithub ? out : out.slice(0, 4);
+// The steps of each part, as its line in the todo says them; without GitHub only the first two.
+export const PART_STEPS = ["Code", "Review", "PR", "Merge"];
+const BUILDING = ["build", "review", "pr"];
+const AFTER_CODE = ["clean", "finish", "done"];
+const finished = (p) => p.state === "merged" || p.state === "done";
+const parts = (n) => `${n} part${n === 1 ? "" : "s"}`;
+
+// A part's steps: the ones it is past "done", the one it is at `at` ("now", or "wait" while the flow
+// waits for the user), the rest "todo". A PR whose merge the board offers (`ready`) is at Merge.
+function partSteps(p, github, at, ready) {
+  const labels = github ? PART_STEPS : PART_STEPS.slice(0, 2);
+  const i = p.state === "todo" ? -1 : p.state === "doing" ? 0 : p.state === "review" ? 1 : p.state === "pr" ? (ready ? 3 : 2) : labels.length;
+  return labels.map((label, k) => ({ label, state: i < 0 ? "todo" : k < i ? "done" : k === i ? at : "todo" }));
+}
+
+// A flow's progress as a todo list: Spec (large work only), Plan, Code with a line for each part, Clean
+// up, Finish. Each item is { label, state, note, sub, steps }: `state` "done", "now", "wait" (the flow
+// waits for the user there) or "todo"; `sub` for a part's line, with its `steps` (partSteps()).
+// `ready` holds the numbers of the parts whose PR the board offers to merge.
+export function todo(f, github = true, ready = new Set()) {
+  const out = [], held = f.status === "needs-you" || f.status === "blocked" || f.status === "paused";
+  const cur = held ? "wait" : "now", waitNote = (now) => (held ? "waiting for you" : now);
+  const item = (label, state, note = "", more = {}) => out.push({ label, state, note, sub: false, steps: null, ...more });
+  if (f.level === "large") {
+    if (f.approvals?.spec) item("Spec", "done", "approved");
+    else item("Spec", f.phase === "spec" ? cur : "todo", f.phase === "spec" ? waitNote("writing") : "");
+  }
+  if (f.approvals?.plan) item("Plan", "done", "approved");
+  else item("Plan", f.phase === "plan" ? cur : "todo", f.phase === "plan" ? waitNote("writing") : "");
+  const all = f.parts ?? [], n = all.length, building = BUILDING.includes(f.phase);
+  if (AFTER_CODE.includes(f.phase) || (n && all.every(finished))) item("Code", "done", github ? `${parts(n)} merged` : `${parts(n)} done`);
+  else if (building) item("Code", cur, n ? `part ${f.current_part} of ${n}` : "");
+  else item("Code", "todo", n ? parts(n) : "parts come from the plan");
+  for (const p of all) {
+    const label = `Part ${p.n} · ${p.title}`;
+    if (finished(p)) { item(label, "done", p.state === "merged" ? (p.pr ? `merged · PR #${p.pr}` : "merged") : "done", { sub: true }); continue; }
+    const at = building && p.n === f.current_part ? cur : p.state === "todo" ? "todo" : "now";
+    item(label, at, "", { sub: true, steps: partSteps(p, github, at === "todo" ? "now" : at, ready.has(p.n)) });
+  }
+  if (f.phase === "clean") item("Clean up", cur, waitNote("removing worktrees and branches"));
+  else if (f.phase === "finish" || f.phase === "done") item("Clean up", "done", f.kept ? "some kept" : "done");
+  else item("Clean up", "todo");
+  if (f.phase === "finish") item("Finish", "wait", "waiting for you");
+  else item("Finish", f.phase === "done" ? "done" : "todo");
+  return out;
 }
 
 // Same derivation as `hub approve`.
@@ -91,41 +122,42 @@ function waitsForMerge(f) {
   return Boolean(p && p.state === "pr" && p.pr && !f.unhandled?.length);
 }
 
-// Only the buttons that have something to do for the flow as it is.
+// Only the buttons that have something to do for the flow as it is: the user's own step first (Approve,
+// Approve & merge…, Finish), then the flow's agent (Start, Go to agent or Resume, as its tab is: the
+// board decides the word), Mark answered for a hold that is not an approval, and the PR.
 function actionsOf(project, f, entries, extra = []) {
   const a = [...extra];
-  // An approval: Resume would clear the wait without approving it, and the one file to read is the gate's.
+  // An approval: Mark answered would clear the wait without approving it.
   const gate = a.find((x) => x.type === "approve")?.gate;
-  if (gate) return [...a, { type: `open-${gate}` }];
   // Cleaned up: Finish, the user's last step, closes the agent's tab and ends the flow.
   if (f.phase === "finish") a.push({ type: "finish" });
-  else if (f.status === "active") a.push(...(waitsForMerge(f) ? [] : [{ type: "continue" }]));
-  else if (f.status === "paused" || f.status === "needs-you" || f.status === "blocked") a.push({ type: "resume" });
+  // Waiting for the merge, the user's step, the flow has nothing for an agent.
+  if (!(f.status === "active" && waitsForMerge(f))) a.push({ type: "agent" });
+  const held = f.status === "needs-you" || f.status === "blocked";
+  if (f.status === "paused" || (held && !gate && f.phase !== "finish")) a.push({ type: "resume" });
   const parts = f.parts ?? [];
   const part = parts.find((p) => p.n === f.current_part && p.pr) ?? parts.find((p) => p.pr);
   const pr = entries.find((e) => e.pr)?.pr ?? part?.pr;
-  if (pr) a.push({ type: "open-pr", pr, ...(project.github ? { url: `https://github.com/${project.github}/pull/${pr}` } : {}) });
-  const at = PHASE_ORDER.indexOf(f.phase);
-  if (f.level === "large" && at >= PHASE_ORDER.indexOf("spec")) a.push({ type: "open-spec" });
-  if (at >= PHASE_ORDER.indexOf("plan")) a.push({ type: "open-plan" });
+  if (pr) a.push({ type: "open-pr", pr, ...(project.github ? { repo: project.github, url: `https://github.com/${project.github}/pull/${pr}` } : {}) });
   return a;
 }
 
 // `part`, `ci` and `updated` are for shared `hub.cards` (hubCards()): the current part's number, what
 // pr-check last saw on its PR, and when the flow last changed.
+// `todo` is the flow's progress (todo()), `files` its documents for the reader (`docs`, from `hub
+// status`) with their paths.
 const row = (project, f, message, actions, entries = []) => ({
   project: project.name,
   flow: f.id,
   title: f.title,
   level: f.level,
-  phaseLabel: PHASE_LABELS[f.phase] ?? f.phase,
-  steps: steps(f, Boolean(project.github)),
-  partLabel: f.parts?.length ? `Part ${f.current_part}/${f.parts.length}` : "",
+  phase: f.phase,
+  todo: todo(f, Boolean(project.github), new Set(actions.filter((x) => x.type === "approve-merge").map((x) => x.part))),
+  files: f.dir ? (f.docs ?? []).map((name) => ({ name, path: `${f.dir}/${name}` })) : [],
   part: f.parts?.length && Number.isInteger(f.current_part) ? f.current_part : null,
   ci: CI[entries.find((e) => e.part === f.current_part && e.pr)?.facts?.checks] ?? null,
   updated: f.updated ?? null,
   dir: f.dir,
-  itemId: null,
   status: f.status,
   message,
   actions,
@@ -136,14 +168,13 @@ const errorRow = (project, id, error) => ({
   flow: id,
   title: id ?? project,
   level: null,
-  phaseLabel: "",
-  steps: [],
-  partLabel: "",
+  phase: null,
+  todo: [],
+  files: [],
   part: null,
   ci: null,
   updated: null,
   dir: null,
-  itemId: null,
   status: null,
   message: `Can't read ${String(error).split(": ")[0]}`,
   actions: [],
@@ -152,7 +183,6 @@ const errorRow = (project, id, error) => ({
 export function sections(status, prCheck) {
   const needs = [];
   const running = [];
-  const items = [];
   const checks = prCheck?.flows ?? [];
   for (const project of status?.projects ?? []) {
     if (project.error) {
@@ -169,7 +199,9 @@ export function sections(status, prCheck) {
       if (f.status === "needs-you" || f.status === "blocked") {
         const gate = waitingGate(f);
         const extra = gate ? [{ type: "approve", gate }] : [];
-        needs.push(row(project, f, f.waiting_for || f.next_action || "Needs you", actionsOf(project, f, entries, extra), entries));
+        // An approval and Ready to finish say what they wait for in the todo; what was kept stays.
+        const message = gate ? "" : f.phase === "finish" ? (f.kept ? `Kept: ${f.kept}` : "") : f.waiting_for || f.next_action || "Needs you";
+        needs.push(row(project, f, message, actionsOf(project, f, entries, extra), entries));
         continue;
       }
       if (f.status === "active") {
@@ -181,24 +213,19 @@ export function sections(status, prCheck) {
         const e = project.auto_merge === true ? entries.find((x) => ready(project, f, x)) : null;
         if (e) {
           const merge = { type: "approve-merge", part: e.part, pr: e.pr, head: e.facts.headRefOid, title: e.facts.title, branch: e.facts.headRefName, base: e.facts.baseRefName };
-          needs.push(row(project, f, `PR #${e.pr} ready to merge`, actionsOf(project, f, entries, [merge]), entries));
+          needs.push(row(project, f, "", actionsOf(project, f, entries, [merge]), entries));
           continue;
         }
       }
       const isReady = entries.some((x) => ready(project, f, x));
       const message = waitingMessage(project, f, entries)
-        ?? (isReady ? "PR ready — merge it on GitHub" : f.status === "paused" ? "Paused" : f.next_action || "");
+        ?? (isReady ? "PR ready — merge it on GitHub" : f.status === "paused" ? "Paused" : waitsForMerge(f) ? f.next_action || "" : "");
       running.push(row(project, f, message, actionsOf(project, f, entries), entries));
-    }
-    for (const it of project.items ?? []) {
-      if (it.done) continue;
-      items.push({ project: project.name, flow: null, itemId: it.id, title: it.text, level: null, phaseLabel: "", steps: [], partLabel: "", part: null, ci: null, updated: null, dir: null, status: null, message: "", actions: [] });
     }
   }
   return [
     { key: "needs", title: SECTION_TITLES.needs, rows: needs },
     { key: "running", title: SECTION_TITLES.running, rows: running },
-    { key: "items", title: SECTION_TITLES.items, rows: items },
   ];
 }
 

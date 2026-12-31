@@ -34,6 +34,8 @@ The open issues of the project you are in, on GitHub or a Forgejo server, in the
 
 The **Pull requests** tab lists up to 100 open pull requests of the repository, the last changed first. With more, the line above the list says so ("100 of 140 open"). It also counts the ones that wait for your review and the ones whose checks failed.
 
+The **PR #n** button of a [Hub](hub.md) flow opens its pull request here: the panel goes to the Pull requests tab and unfolds that card. When the panel shows another repository, or the pull request is no longer open, it opens on GitHub instead.
+
 - **Groups:** **Needs your review** (your review is asked for, of you or of a team you are in), **Yours** (you opened it) and **Others**. In each group what needs something done comes first (failed checks, then changes requested), drafts last, then the last changed.
 - **A row:** the number, the title and how long ago it changed. Under it what it needs most (`draft`, `checks fail`, `changes requested`, `checks running`, `approved`, `needs review`, `checks pass` or `open`, the words an issue's pull requests use), its author, `branch → base` and the lines it adds and removes. Drafts are dimmed.
 - **Search:** words in the title, the author or a branch, or the start of the number. `#12` is that pull request, `@name` its author.

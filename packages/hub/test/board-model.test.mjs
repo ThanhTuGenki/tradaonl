@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sections, steps, launchRequests, STEP_LABELS } from "../mods/hub/board/model.js";
+import { sections, todo, launchRequests, PART_STEPS } from "../mods/hub/board/model.js";
 
 const proj = (o = {}) => ({ name: "p", github: "o/r", auto_merge: true, require_checks: true, merge_method: "squash", base_branch: "main", items: [], flows: [], ...o });
 const flow = (o = {}) => ({
@@ -14,9 +14,9 @@ const entry = (o = {}) => ({ project: "p", flow: "01-x", part: 1, pr: 7, facts: 
 const status = (projects) => ({ projects });
 const byKey = (s, k) => s.find((x) => x.key === k).rows;
 
-test("sections returns the three titled sections in order", () => {
-  const s = sections(status([proj()]), { flows: [] });
-  assert.deepEqual(s.map((x) => [x.key, x.title]), [["needs", "NEEDS YOU"], ["running", "RUNNING"], ["items", "QUICK ITEMS"]]);
+test("sections returns NEEDS YOU and RUNNING, in order (no quick items)", () => {
+  const s = sections(status([proj({ items: [{ id: "1", text: "a", done: false }] })]), { flows: [] });
+  assert.deepEqual(s.map((x) => [x.key, x.title]), [["needs", "NEEDS YOU"], ["running", "RUNNING"]]);
 });
 
 test("active and paused flows are running, done flows are left out", () => {
@@ -27,9 +27,64 @@ test("active and paused flows are running, done flows are left out", () => {
   assert.equal(r.project, "p");
   assert.equal(r.title, "X");
   assert.equal(r.level, "medium");
-  assert.equal(r.phaseLabel, "Code");
-  assert.equal(r.partLabel, "Part 1/1");
-  assert.deepEqual(r.steps, steps(flow(), true));
+  assert.equal(r.phase, "build");
+  assert.deepEqual(r.todo, todo(flow(), true));
+  assert.deepEqual(r.files, []);
+});
+
+test("a row's files are its flow's documents, with their paths", () => {
+  const s = sections(status([proj({ flows: [flow({ docs: ["plan.md", "design.md"] }), flow({ id: "02-y", dir: undefined, docs: ["plan.md"] })] })]), { flows: [] });
+  assert.deepEqual(byKey(s, "running")[0].files, [{ name: "plan.md", path: "/h/p/flows/01-x/plan.md" }, { name: "design.md", path: "/h/p/flows/01-x/design.md" }]);
+  assert.deepEqual(byKey(s, "running")[1].files, []);
+});
+
+const marks = (items) => items.map((i) => `${i.sub ? "  " : ""}${i.state} ${i.label}${i.note ? ` (${i.note})` : ""}${i.steps ? ` [${i.steps.map((s) => s.state).join(",")}]` : ""}`);
+
+test("todo: a medium flow at its plan gate, then building its second part", () => {
+  const gate = flow({ phase: "plan", status: "needs-you", approvals: { spec: null, plan: null }, parts: [{ n: 1, title: "Limiter", state: "todo" }, { n: 2, title: "Email", state: "todo" }] });
+  assert.deepEqual(marks(todo(gate)), [
+    "wait Plan (waiting for you)", "todo Code (2 parts)",
+    "  todo Part 1 · Limiter [todo,todo,todo,todo]", "  todo Part 2 · Email [todo,todo,todo,todo]",
+    "todo Clean up", "todo Finish",
+  ]);
+  const second = flow({ current_part: 2, parts: [{ n: 1, title: "Export", pr: 7, state: "merged" }, { n: 2, title: "Toggle", state: "review" }] });
+  assert.deepEqual(marks(todo(second)), [
+    "done Plan (approved)", "now Code (part 2 of 2)",
+    "  done Part 1 · Export (merged · PR #7)", "  now Part 2 · Toggle [done,now,todo,todo]",
+    "todo Clean up", "todo Finish",
+  ]);
+});
+
+test("todo: a large flow has Spec first; a plan with no parts says where they come from", () => {
+  const f = flow({ level: "large", phase: "spec", approvals: { spec: null, plan: null }, parts: [] });
+  assert.deepEqual(marks(todo(f)), ["now Spec (writing)", "todo Plan", "todo Code (parts come from the plan)", "todo Clean up", "todo Finish"]);
+});
+
+test("todo: a PR is at PR, at Merge once the board offers it, and waits while the flow needs you", () => {
+  const steps = (f, ready) => todo(f, true, ready).find((i) => i.sub).steps.map((s) => s.state);
+  assert.deepEqual(steps(prFlow(), new Set()), ["done", "done", "now", "todo"]);
+  assert.deepEqual(steps(prFlow(), new Set([1])), ["done", "done", "done", "now"]);
+  assert.deepEqual(steps(prFlow({ status: "needs-you" }), new Set([1])), ["done", "done", "done", "wait"]);
+  assert.deepEqual(todo(prFlow({ status: "needs-you" })).find((i) => i.label === "Code").state, "wait");
+  const s = sections(status([proj({ flows: [prFlow()] })]), { flows: [entry()] });
+  assert.deepEqual(byKey(s, "needs")[0].todo.find((i) => i.sub).steps.map((x) => x.state), ["done", "done", "done", "now"]);
+});
+
+test("todo: without GitHub a part has Code and Review only, and parts are done, not merged", () => {
+  assert.deepEqual(PART_STEPS, ["Code", "Review", "PR", "Merge"]);
+  assert.deepEqual(todo(flow(), false).find((i) => i.sub).steps.map((s) => s.label), ["Code", "Review"]);
+  const done = flow({ phase: "clean", parts: [{ n: 1, title: "A", state: "done" }] });
+  assert.deepEqual(marks(todo(done, false)).slice(1, 3), ["done Code (1 part done)", "  done Part 1 · A (done)"]);
+});
+
+test("todo: the clean-up, Ready to finish with something kept, and a finished flow", () => {
+  const merged = [{ n: 1, title: "A", pr: 7, state: "merged" }, { n: 2, title: "B", pr: 9, state: "merged" }];
+  assert.deepEqual(marks(todo(flow({ phase: "clean", parts: merged }))).slice(1), [
+    "done Code (2 parts merged)", "  done Part 1 · A (merged · PR #7)", "  done Part 2 · B (merged · PR #9)",
+    "now Clean up (removing worktrees and branches)", "todo Finish",
+  ]);
+  assert.deepEqual(marks(todo(flow({ phase: "finish", status: "needs-you", kept: "x", parts: merged }))).slice(-2), ["done Clean up (some kept)", "wait Finish (waiting for you)"]);
+  assert.deepEqual(marks(todo(flow({ phase: "done", status: "done", parts: merged }))).slice(-2), ["done Clean up (done)", "done Finish"]);
 });
 
 test("needs-you and blocked flows are needs rows with their message", () => {
@@ -37,6 +92,7 @@ test("needs-you and blocked flows are needs rows with their message", () => {
   const rows = byKey(s, "needs");
   assert.deepEqual(rows.map((r) => r.message), ["Pick one", "No access"]);
   assert.ok(rows[0].actions.some((a) => a.type === "resume"));
+  assert.ok(rows[0].actions.some((a) => a.type === "agent"));
 });
 
 test("an approval gate waiting gives an approve action carrying the gate", () => {
@@ -62,12 +118,6 @@ test("an unreadable flow and an unreadable project become needs rows", () => {
   assert.deepEqual(rows.map((r) => r.message), ["Can't read /h/projects/p/flows/02-two/flow.json", "Can't read /h/projects/q/project.md"]);
   assert.deepEqual(rows.map((r) => r.project), ["p", "q"]);
   assert.equal(rows[0].flow, "02-two");
-});
-
-test("items come from every project's open items only", () => {
-  const items = (t) => [{ id: "1", text: t, done: false }, { id: "2", text: "old", done: true }];
-  const s = sections(status([proj({ items: items("a") }), proj({ name: "q", items: items("b") })]), { flows: [] });
-  assert.deepEqual(byKey(s, "items").map((r) => [r.project, r.title]), [["p", "a"], ["q", "b"]]);
 });
 
 test("a ready PR with auto_merge gives an approve-merge row in needs with part, pr and head", () => {
@@ -159,37 +209,11 @@ test("a trusted event keeps the flow in running", () => {
 
 test("row actions follow status and phase", () => {
   const types = (f) => byKey(sections(status([proj({ flows: [f] })]), { flows: [] }), f.status === "needs-you" || f.status === "blocked" ? "needs" : "running")[0].actions.map((a) => a.type);
-  assert.deepEqual(types(flow()), ["continue", "open-plan"]);
-  assert.deepEqual(types(flow({ status: "paused" })), ["resume", "open-plan"]);
-  assert.ok(types(flow({ status: "needs-you" })).includes("resume"));
-  assert.ok(types(flow({ level: "large", phase: "spec", approvals: { spec: null, plan: null }, parts: [] })).includes("open-spec"));
-  assert.ok(!types(flow({ level: "medium", phase: "plan" })).includes("open-spec"));
-  assert.ok(types(flow({ level: "medium", phase: "plan" })).includes("open-plan"));
-  assert.ok(!types(flow({ level: "large", phase: "spec", approvals: { spec: null, plan: null }, parts: [] })).includes("open-plan"));
-});
-
-test("steps: six labels, large flow marks past, current, todo", () => {
-  assert.deepEqual(STEP_LABELS, ["Spec", "Plan", "Code", "Review", "PR", "Merge"]);
-  assert.deepEqual(steps(flow({ level: "large", phase: "build" }), true), ["past", "past", "current", "todo", "todo", "todo"]);
-  assert.deepEqual(steps(flow({ level: "large", phase: "spec" }), true), ["current", "todo", "todo", "todo", "todo", "todo"]);
-});
-
-test("steps: medium marks Spec and Plan together", () => {
-  assert.deepEqual(steps(flow({ phase: "plan" }), true), ["current", "current", "todo", "todo", "todo", "todo"]);
-  assert.deepEqual(steps(flow({ phase: "build" }), true), ["past", "past", "current", "todo", "todo", "todo"]);
-});
-
-test("steps: pr phase is PR current, or Merge current once the PR exists", () => {
-  const noPr = flow({ phase: "pr", parts: [{ n: 1, pr: null, state: "pr" }] });
-  assert.deepEqual(steps(noPr, true), ["past", "past", "past", "past", "current", "todo"]);
-  assert.deepEqual(steps(prFlow(), true), ["past", "past", "past", "past", "past", "current"]);
-  assert.deepEqual(steps(flow({ phase: "done", status: "done" }), true), Array(6).fill("past"));
-});
-
-test("steps: a project without github has four steps", () => {
-  assert.deepEqual(steps(flow({ level: "large", phase: "review" }), false), ["past", "past", "past", "current"]);
-  const s = sections(status([proj({ github: undefined, flows: [flow()] })]), { flows: [] });
-  assert.equal(byKey(s, "running")[0].steps.length, 4);
+  assert.deepEqual(types(flow()), ["agent"]);
+  assert.deepEqual(types(flow({ status: "paused" })), ["agent", "resume"]);
+  assert.deepEqual(types(flow({ status: "needs-you" })), ["agent", "resume"]);
+  // The documents are Files links now, not buttons.
+  assert.ok(!types(flow({ level: "large", phase: "spec", approvals: { spec: null, plan: null }, parts: [] })).some((t) => t.startsWith("open-") && t !== "open-pr"));
 });
 
 test("launchRequests: one request per flow with the event keys in order", () => {
@@ -241,17 +265,19 @@ test("a stale spec approval request after the spec was approved offers no approv
 });
 
 test("every row has the same keys", () => {
-  const s = sections(status([proj({ items: [{ id: "1", text: "a", done: false }], flows: [flow(), { id: "02", error: "/x/flow.json: bad" }] }), { name: "q", error: "/y: bad" }]), { flows: [] });
+  const s = sections(status([proj({ flows: [flow(), { id: "02", error: "/x/flow.json: bad" }] }), { name: "q", error: "/y: bad" }]), { flows: [] });
   const keys = s.flatMap((x) => x.rows).map((r) => Object.keys(r).sort().join());
-  assert.equal(keys.length, 4);
+  assert.equal(keys.length, 3);
   assert.equal(new Set(keys).size, 1);
 });
 
-test("an approval row has Approve but neither Pause nor Resume", () => {
+test("an approval row has Approve and the agent, but neither Pause nor Mark answered, and no message", () => {
   const med = flow({ phase: "plan", status: "needs-you", approvals: { spec: null, plan: null }, parts: [], waiting_for: "Approve the plan: /d/plan.md" });
   const types = byKey(sections(status([proj({ flows: [med] })]), { flows: [] }), "needs")[0].actions.map((a) => a.type);
   assert.ok(types.includes("approve") && !types.includes("pause"));
   assert.ok(!types.includes("resume"));
+  assert.ok(types.includes("agent"));
+  assert.equal(byKey(sections(status([proj({ flows: [med] })]), { flows: [] }), "needs")[0].message, "");
 });
 
 test("a flow waiting on an untrusted comment launches nothing, even for a trusted event", () => {
@@ -307,12 +333,12 @@ test("each kind of card has its ribbon: word and theme color", () => {
   assert.deepEqual(ribbonOfRow(sections(status([{ name: "p", error: "project.json: gone" }]), { flows: [] }), "needs"), ["Can't read", "ansi1"]);
 });
 
-test("every ribbon word is a theme color name, and the hub-only kinds are running, paused, unreadable and finish", () => {
+test("every ribbon word is a theme color name, and the hub-only kinds are running, paused, unreadable, finish and clean", () => {
   for (const [word, color] of Object.values(RIBBONS)) {
     assert.equal(typeof word, "string");
     assert.match(color, /^(ansi\d|muted|working|accent|done|blocked)$/);
   }
-  assert.deepEqual(Object.keys(RIBBONS).sort(), ["approve-merge", "approve-plan", "approve-spec", "finish", "needs", "paused", "running", "unreadable"]);
+  assert.deepEqual(Object.keys(RIBBONS).sort(), ["approve-merge", "approve-plan", "approve-spec", "clean", "finish", "needs", "paused", "running", "unreadable"]);
 });
 
 // Each mod ships its own code, so Hub keeps a copy of the Commissions ribbons it shares: they must not drift.
@@ -333,56 +359,63 @@ const typesOf = (f, check = { flows: [] }, p = {}) => {
   return [...byKey(secs, "needs"), ...byKey(secs, "running")][0].actions.map((a) => a.type);
 };
 
-test("a flow whose PR waits to be merged has no Continue, whatever its checks say, and says what it waits for", () => {
+test("a flow whose PR waits to be merged has no agent button, whatever its checks say, and says what it waits for", () => {
   const waiting = prFlow({ next_action: "Wait for PR #7 to be merged" });
-  assert.deepEqual(typesOf(waiting), ["open-pr", "open-plan"]); // before the first pr-check
+  assert.deepEqual(typesOf(waiting), ["open-pr"]); // before the first pr-check
   assert.equal(byKey(sections(status([proj({ flows: [waiting] })]), { flows: [] }), "running")[0].message, "Wait for PR #7 to be merged");
-  for (const checks of ["pending", "failing", "none"]) assert.deepEqual(typesOf(waiting, { flows: [entry({ facts: facts({ checks }) })] }), ["open-pr", "open-plan"], checks);
-  assert.deepEqual(typesOf(waiting, { flows: [entry()] }), ["approve-merge", "open-pr", "open-plan"]);
-  assert.deepEqual(typesOf(waiting, { flows: [entry()] }, { auto_merge: false }), ["open-pr", "open-plan"]);
+  for (const checks of ["pending", "failing", "none"]) assert.deepEqual(typesOf(waiting, { flows: [entry({ facts: facts({ checks }) })] }), ["open-pr"], checks);
+  assert.deepEqual(typesOf(waiting, { flows: [entry()] }), ["approve-merge", "open-pr"]);
+  assert.deepEqual(typesOf(waiting, { flows: [entry()] }, { auto_merge: false }), ["open-pr"]);
+  // The PR names its repository, for the GitHub panel.
+  const pr = byKey(sections(status([proj({ flows: [waiting] })]), { flows: [] }), "running")[0].actions[0];
+  assert.deepEqual(pr, { type: "open-pr", pr: 7, repo: "o/r", url: "https://github.com/o/r/pull/7" });
 });
 
-test("a PR event no agent handled brings Continue back", () => {
-  assert.deepEqual(typesOf(prFlow({ unhandled: ["ci:abc"] })), ["continue", "open-pr", "open-plan"]);
-  assert.deepEqual(typesOf(prFlow({ unhandled: [] })), ["open-pr", "open-plan"]);
+test("a PR event no agent handled brings the agent button back", () => {
+  assert.deepEqual(typesOf(prFlow({ unhandled: ["ci:abc"] })), ["agent", "open-pr"]);
+  assert.deepEqual(typesOf(prFlow({ unhandled: [] })), ["open-pr"]);
 });
 
-test("a part in phase pr with no PR yet, and a flow at work on its next part, have Continue", () => {
+test("a part in phase pr with no PR yet, and a flow at work on its next part, have the agent button; a running flow has no message", () => {
   const unopened = prFlow({ parts: [{ n: 1, title: "A", branch: "b", pr: null, state: "pr", review_rounds: 0 }] });
-  assert.deepEqual(typesOf(unopened), ["continue", "open-plan"]);
+  assert.deepEqual(typesOf(unopened), ["agent"]);
   const next = flow({ current_part: 2, parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "merged" }, { n: 2, title: "B", branch: "c", pr: null, state: "doing" }] });
-  assert.equal(typesOf(next)[0], "continue");
+  assert.equal(typesOf(next)[0], "agent");
+  assert.equal(byKey(sections(status([proj({ flows: [next] })]), { flows: [] }), "running")[0].message, "");
 });
 
-test("an approval has Approve and the one file it approves", () => {
+test("an approval has Approve and the agent", () => {
   const ask = (gate, level) => flow({ phase: gate, level, status: "needs-you", parts: [], waiting_for: `Approve the ${gate}`, approvals: { spec: level === "large" && gate === "plan" ? "t" : null, plan: null } });
-  assert.deepEqual(typesOf(ask("plan", "medium")), ["approve", "open-plan"]);
-  assert.deepEqual(typesOf(ask("spec", "large")), ["approve", "open-spec"]);
-  assert.deepEqual(typesOf(ask("plan", "large")), ["approve", "open-plan"]);
+  assert.deepEqual(typesOf(ask("plan", "medium")), ["approve", "agent"]);
+  assert.deepEqual(typesOf(ask("spec", "large")), ["approve", "agent"]);
+  assert.deepEqual(typesOf(ask("plan", "large")), ["approve", "agent"]);
 });
 
 test("the buttons of every phase and status", () => {
   const doing = { build: "doing", review: "review" };
   for (const phase of ["build", "review"]) {
     const f = (st) => flow({ phase, status: st, waiting_for: st === "active" ? null : "Q", parts: [{ n: 1, title: "A", branch: "b", pr: null, state: doing[phase] }] });
-    assert.deepEqual(typesOf(f("active")), ["continue", "open-plan"], phase);
-    assert.deepEqual(typesOf(f("paused")), ["resume", "open-plan"], phase);
-    assert.deepEqual(typesOf(f("needs-you")), ["resume", "open-plan"], phase);
-    assert.deepEqual(typesOf(f("blocked")), ["resume", "open-plan"], phase);
+    assert.deepEqual(typesOf(f("active")), ["agent"], phase);
+    assert.deepEqual(typesOf(f("paused")), ["agent", "resume"], phase);
+    assert.deepEqual(typesOf(f("needs-you")), ["agent", "resume"], phase);
+    assert.deepEqual(typesOf(f("blocked")), ["agent", "resume"], phase);
   }
-  assert.deepEqual(typesOf(flow({ phase: "plan", parts: [], approvals: {} })), ["continue", "open-plan"]);
-  assert.deepEqual(typesOf(flow({ phase: "spec", level: "large", parts: [], approvals: {} })), ["continue", "open-spec"]);
-  assert.deepEqual(typesOf(prFlow({ status: "paused" })), ["resume", "open-pr", "open-plan"]);
+  assert.deepEqual(typesOf(flow({ phase: "plan", parts: [], approvals: {} })), ["agent"]);
+  assert.deepEqual(typesOf(flow({ phase: "spec", level: "large", parts: [], approvals: {} })), ["agent"]);
+  assert.deepEqual(typesOf(prFlow({ status: "paused" })), ["agent", "resume", "open-pr"]);
   const merged = [{ n: 1, title: "A", branch: "b", pr: 7, state: "merged" }];
-  // The clean-up is the agent's (Continue while no agent runs); then Finish, the user's.
-  assert.deepEqual(typesOf(flow({ phase: "clean", parts: merged })), ["continue", "open-pr", "open-plan"]);
-  assert.deepEqual(typesOf(flow({ phase: "finish", status: "needs-you", waiting_for: "Ready to finish", parts: merged })), ["finish", "open-pr", "open-plan"]);
-  assert.deepEqual(steps(flow({ phase: "finish", parts: merged }), true), Array(6).fill("past"));
+  // The clean-up is the agent's; then Finish, the user's, with the agent still there to go to.
+  assert.deepEqual(typesOf(flow({ phase: "clean", parts: merged })), ["agent", "open-pr"]);
+  assert.deepEqual(typesOf(flow({ phase: "finish", status: "needs-you", waiting_for: "Ready to finish", parts: merged })), ["finish", "agent", "open-pr"]);
 });
 
 test("a flow ready to finish is in NEEDS YOU with its own ribbon, and Finish is primary", () => {
   const f = flow({ phase: "finish", status: "needs-you", waiting_for: "Ready to finish", parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "merged" }] });
   const row = byKey(sections(status([proj({ flows: [f] })]), { flows: [] }), "needs")[0];
-  assert.equal(row.message, "Ready to finish");
+  assert.equal(row.message, "", "the todo says it waits");
   assert.deepEqual(ribbonFor(row, "needs"), ["Ready to finish", "ansi2"]);
+  const kept = flow({ phase: "finish", status: "needs-you", kept: "worktree w has changes not committed", waiting_for: "Ready to finish. Kept: …", parts: [] });
+  assert.equal(byKey(sections(status([proj({ flows: [kept] })]), { flows: [] }), "needs")[0].message, "Kept: worktree w has changes not committed");
+  const clean = byKey(sections(status([proj({ flows: [flow({ phase: "clean", parts: [] })] })]), { flows: [] }), "running")[0];
+  assert.deepEqual(ribbonFor(clean, "running"), ["Cleaning up", "working"]);
 });

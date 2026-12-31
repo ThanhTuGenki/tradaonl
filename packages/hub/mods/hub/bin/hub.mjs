@@ -19,6 +19,7 @@ import { withLock } from "../lib/fsx.mjs";
 import { prCheck, prepareMerge, executeMerge, fetchPr, notThePartsPr, mergeQuestion } from "../lib/github.mjs";
 import { printable } from "../lib/text.mjs";
 import { setup } from "../lib/setup.mjs";
+import { flowDocs, findSession } from "../lib/session.mjs";
 
 
 const { HubRuleError } = F;
@@ -186,7 +187,7 @@ function statusCmd(flags) {
     const flows = listFlows(p.name).map((e) => {
       if (e.error) return { id: e.id, error: e.error };
       const dir = flowDir(p.name, e.flow.id);
-      return { ...e.flow, dir, unhandled: unhandledEvents(e.flow, dir) }; // the board's Continue at a PR
+      return { ...e.flow, dir, docs: flowDocs(dir), unhandled: unhandledEvents(e.flow, dir) }; // Continue at a PR; Files
     });
     return { ...p, items: listItems(p.name), flows };
   });
@@ -334,6 +335,15 @@ const HANDLERS = {
   async wait(pos, flags) { need(pos, 2, 'wait <flow> "<text>"'); change(pos, flags, "wait", (cur) => F.wait(cur, pos[1])); },
   async block(pos, flags) { need(pos, 2, 'block <flow> "<text>"'); change(pos, flags, "block", (cur) => F.block(cur, pos[1])); },
   async cleaned(pos, flags) { need(pos, 1, 'cleaned <flow> [--kept "<what was left and why>"]'); change(pos, flags, "cleaned", (cur) => F.cleaned(cur, flags.kept ?? "")); },
+  // Read only: the Claude Code session that last worked on the flow, for the board's Resume.
+  async session(pos, flags) {
+    need(pos, 1, "session <flow>");
+    const project = currentProject(flags);
+    const id = resolveFlow(project.name, pos[0]);
+    const claudeHome = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+    const found = findSession(id, project.repos ?? [], { claudeHome, home: os.homedir() });
+    emit({ flow: id, session: found?.session ?? null, cwd: found?.cwd ?? null }, found ? `${found.session} in ${pt(found.cwd ?? "?")}` : "no session found");
+  },
   async rename(pos, flags) { need(pos, 2, 'rename <flow> "<title>"'); change(pos, flags, "rename", (cur) => F.rename(cur, pos[1])); },
   async finish(pos, flags) {
     need(pos, 1, "finish <flow> [--from-board]");

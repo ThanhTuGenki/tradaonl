@@ -1,6 +1,6 @@
 // Hub: the board of the work tracked in ~/hub, a child of the right panel's stack (id "hub"; the tab
-// bar's Hub button opens it). It lists the flows that need the user, the ones running and the quick
-// items, runs the buttons of a row, and starts agents for pull request events.
+// bar's Hub button opens it). It lists the flows that need the user and the ones running, each with
+// its progress as a todo, runs the buttons of a card, and starts agents for pull request events.
 //
 // Everything goes through the hub CLI of this mod (`node <app home>/mods/hub/bin/hub.mjs`, not `hub`
 // from PATH, so it works before `hub setup` and never depends on an agent's PATH). Every call has
@@ -16,13 +16,13 @@
 // board/panel.js.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Popover } from "gpui-base";
+import { v_flex, h_flex, Popover, InputState } from "gpui-base";
 import { theme, exec, hc, home, appHome, layout, spaces, panes, agents, machines, focused, run, checking, props, openOverlay, nextCommand,
   knownAgents, watchFolder, window, readTextFile, setShared, shared, closeOverlay } from "herdr";
-import { sections, launchRequests, worktreeMap, hubCards, STEP_LABELS } from "./board/model.js";
+import { sections, launchRequests, worktreeMap, hubCards } from "./board/model.js";
 import { ACTION_LABELS, PRIMARY, commandFor, readAnswer, placeFor, launchCommand, projectNames, filterSections, rowKey, mergeDialog,
   MERGE_TTL_MS, newToken, confirmedMerge, pressedAgain, needsEvents, continueTask, afterMerge, requestFor, enterMerges, cardsValue,
-  HEARTBEAT_MS, NO_FOLDER_MS, fallbackRead, summaryLine, age, agentOf, GO_LABEL } from "./board/panel.js";
+  HEARTBEAT_MS, NO_FOLDER_MS, fallbackRead, summaryLine, age, agentOf, agentLabel, prLabel, resumeArgv, resumeLine, blockOf } from "./board/panel.js";
 import { ribbonFor } from "./board/ribbons.js";
 import { exists } from "fs/promises";
 import * as C from "./controls.js";
@@ -37,7 +37,10 @@ const TICK = 15000, VISIBLE_MS = 90000, HIDDEN_MS = 180000;
 const TIMEOUT = { status: 30000, check: 300000, act: 120000 };
 const EMPTY = "No tracked work. Type /hub in an agent to start.";
 // The sparkle of the ribbons and of the gold line under the title (a copy of Commissions').
-const SPARKLE = `mods/${MOD}/sparkle.svg`;
+const SPARKLE = `mods/${MOD}/sparkle.svg`, PENCIL = `mods/${MOD}/pencil.svg`;
+const CHECK = "mods/workspace-chrome/check.svg", CHEVRON = "mods/workspace-chrome/chevron-right.svg";
+// The GitHub panel (the issues mod), where PR #n opens: its request in shared state (issues.open; issues.request is the menu's).
+const ISSUES = "issues";
 // The guide's serif chain is Iowan Old Style, Palatino, Georgia; font_family() takes one family, so
 // the first one the system has (as Commissions does).
 const serif = () => (!window() || window().platform === "macos" ? "Iowan Old Style" : "Georgia");
@@ -129,6 +132,8 @@ export default class Hub extends View {
     this.handle = cx.focus_handle();
     this.menuFocus = cx.focus_handle();
     this.menu = null; // the project list: { at }
+    this.renaming = null; // the title being renamed: { key, row, state }
+    this.hovered = null; // the card under the pointer (its pencil shows)
     // Opened as the merge confirmation dialog (confirmMerge()): only that, nothing of the panel.
     this.dialog = props()?.confirm ? ASKING : null;
     if (props()?.confirm && !this.dialog) this.dialog = { id: 0, token: "", gone: true };
@@ -441,9 +446,8 @@ export default class Hub extends View {
     const key = rowKey(row), c = commandFor(action, row);
     this.errors.delete(key);
     if (c.kind === "error") this.errors.set(key, c.error);
-    else if (c.kind === "launch") this.continueFlow(row, cx);
-    else if (c.kind === "url") this.openUrl(c.url, key, cx);
-    else if (c.kind === "file") this.openFile(c.path, key, cx);
+    else if (c.kind === "launch") this.agentButton(row, cx);
+    else if (c.kind === "pr") this.openPr(c, key, cx);
     else if (action.type === "approve-merge") this.confirmMerge(row, action, c.args, cx);
     else this.runHub(key, action.type, c.args, cx, action.type === "approve" ? (json, cx) => this.afterApprove(row, json, cx)
       : action.type === "finish" ? (_json, cx) => this.afterFinish(row, cx) : undefined);
@@ -479,10 +483,11 @@ export default class Hub extends View {
     });
   }
 
-  // Continue, or Go to agent while the flow's agent tab is open: that tab is shown and nothing is
-  // typed. Else a new agent: `/hub continue <flow>`, with `--events` for the events handed out and not handled yet
-  // when the flow's current part waits on its PR (asked of `hub show --json`).
-  continueFlow(row, cx) {
+  // The flow agent's button (agentLabel()): Go to agent shows the tab the board opened for it, and
+  // types nothing. Start, before the plan is approved, opens a new agent. Resume opens the session that
+  // last worked on the flow again (resumeFlow()). Both give it `/hub continue <flow>`, with `--events`
+  // for the events handed out and not handled yet when the flow's current part waits on its PR.
+  agentButton(row, cx) {
     const key = rowKey(row), live = this.agentFor(key);
     if (live) {
       this.errors.delete(key);
@@ -492,21 +497,63 @@ export default class Hub extends View {
       this.errors.set(key, "Herdr is still reading this computer's tabs. Try again in a moment.");
       return this.changed(cx);
     }
-    const flow = this.status?.projects?.find((p) => p.name === row.project)?.flows?.find((f) => f.id === row.flow);
-    if (!needsEvents(flow)) return this.launch(row, continueTask(row.flow), cx, false);
     if (this.busy.has(key)) return;
-    this.busy.set(key, "continue");
+    const resume = agentLabel(null, row.phase) === "Resume";
+    const flow = this.status?.projects?.find((p) => p.name === row.project)?.flows?.find((f) => f.id === row.flow);
+    if (!resume && !needsEvents(flow)) return this.launch(row, continueTask(row.flow), cx, false);
+    this.busy.set(key, "agent");
     this.mine?.add(key);
     cx.spawn(async (cx) => {
-      const { json, error } = await this.hub(["show", row.flow, "--project", row.project, "--json"], TIMEOUT.act);
+      let task = continueTask(row.flow), session = null, error = null;
+      if (needsEvents(flow)) {
+        const shown = await this.hub(["show", row.flow, "--project", row.project, "--json"], TIMEOUT.act);
+        if (shown.error) error = `Couldn't read the flow: ${shown.error}`;
+        else task = continueTask(row.flow, Array.isArray(shown.json.unhandled) ? shown.json.unhandled : []);
+      }
+      if (!error && resume) session = (await this.hub(["session", row.flow, "--project", row.project, "--json"], TIMEOUT.act)).json ?? null;
       this.busy.delete(key);
       this.mine?.delete(key);
       const started = this.agentFor(key); // by a check, meanwhile
       if (started) this.goTo(started);
-      else if (error) this.errors.set(key, `Couldn't read the flow: ${error}`);
-      else this.launch(row, continueTask(row.flow, Array.isArray(json.unhandled) ? json.unhandled : []), cx, false);
+      else if (error) this.errors.set(key, error);
+      else if (session?.session) await this.resumeFlow(row, task, session, cx);
+      else this.launch(row, task, cx, false);
       this.changed(cx);
     });
+  }
+
+  // Resume: Claude Code opens the session again (`--resume <id>`) where it ran, with its whole context.
+  // In the old tab when the board's tab for the flow is still there with only a shell in its terminal
+  // (typed there, as a person would), else in a new tab; then it is given `task` (handOver()).
+  async resumeFlow(row, task, found, cx) {
+    const key = rowKey(row);
+    try {
+      const claude = (await knownAgents()).find((a) => a.key === "claude");
+      if (!claude?.installed) throw new Error("Claude Code isn't installed on this computer");
+      const rec = this.record(key), queue = rec?.queue ?? [];
+      const shell = rec?.tab && rec.terminal && window()?.platform !== "windows"
+        && panes().some((p) => p.tab === rec.tab && p.terminal === rec.terminal && p.program?.key === "shell");
+      if (shell) {
+        const r = await hc(["send", "--json", "--", rec.terminal, resumeLine(claude.run, found.session, found.cwd)]).catch(() => null);
+        if (r?.code === 0) {
+          this.setRecord(key, { ...rec, at: Date.now(), queue: queue.includes(task) ? queue : [...queue, task] });
+          this.goTo({ tab: rec.tab, agent: null });
+          return;
+        }
+      }
+      const project = this.status?.projects?.find((p) => p.name === row.project);
+      const place = placeFor(project?.repos ?? [], spaces(), panes());
+      if (found.cwd) place.folder = found.cwd;
+      if (!place.folder) throw new Error(`${row.project} has no repository folder`);
+      this.setRecord(key, { tab: null, terminal: null, at: Date.now(), queue });
+      const [name, args] = launchCommand(place, resumeArgv(claude.run, found.session), task, row.title ?? row.flow, true);
+      const made = await this.openTab(name, args);
+      this.setRecord(key, made ? { tab: made.tab, terminal: made.terminal, at: Date.now(), queue } : null);
+      this.errors.delete(key);
+    } catch (e) {
+      this.errors.set(key, `Couldn't resume the agent: ${e?.message ?? e}`);
+    }
+    this.changed(cx);
   }
 
   // The confirmation dialog (this mod, opened with `{ confirm: true }`) names the pull request and
@@ -684,6 +731,48 @@ export default class Hub extends View {
     });
   }
 
+  // PR #n: in the GitHub panel (the issues mod), on its Pull requests tab with that PR's card unfolded,
+  // when the layout has that panel and it is on. The panel opens the PR on GitHub itself when it shows
+  // another repository or the PR is no longer open. Without the panel, on GitHub.
+  openPr(c, key, cx) {
+    const id = blockOf(layout(), ISSUES);
+    if (!id || shared("tradaonl.features")?.issues === false || !c.repo) return this.openUrl(c.url, key, cx);
+    setShared(`${ISSUES}.open`, { repo: c.repo, pull: c.pr, url: c.url, at: Date.now() });
+    run("layout.select", { stack: "panel-body", child: id });
+    run("layout.show", { id: "panel" });
+  }
+
+  // ---- renaming a flow
+
+  startRename(row, cx) {
+    this.stopRename();
+    const state = InputState.new({ value: row.title ?? "", placeholder: "Flow title" });
+    state.on("submit", (_e, cx) => this.saveRename(cx));
+    this.renaming = { key: rowKey(row), row, state };
+    cx.timer.after(40, () => state.focus());
+    this.changed(cx);
+  }
+
+  stopRename() {
+    this.renaming?.state.release();
+    this.renaming = null;
+  }
+
+  // Enter: `hub rename`, then the agent's tab takes the new title too. An empty or unchanged title
+  // changes nothing; the CLI refuses one over 120 characters, and the card says so.
+  saveRename(cx) {
+    const r = this.renaming;
+    if (!r) return;
+    const title = r.state.value().replace(/\s+/g, " ").trim();
+    this.stopRename();
+    this.handle.focus();
+    if (!title || title === r.row.title) return this.changed(cx);
+    const tab = this.record(r.key)?.tab;
+    this.runHub(r.key, "rename", ["rename", r.row.flow, title, "--project", r.row.project, "--json"], cx, () => {
+      if (tab && spaces().some((s) => !s.machine && (s.tabs ?? []).some((x) => x.id === tab))) run("tab.rename", { id: tab, name: title.slice(0, 40) });
+    });
+  }
+
   // In the shown tab's File Editor, beside the focused pane, as editor-links opens a path.
   openFile(path, key, cx) {
     cx.spawn(async (cx) => {
@@ -754,14 +843,62 @@ export default class Hub extends View {
     return C.tabbed(this, cx, this.handle, () => this.draw());
   }
 
-  // Six steps (four without GitHub): done, the current one, still to come. The tooltip says which.
-  stepBar(t, row) {
-    const now = row.status === "needs-you" || row.status === "blocked" ? t.blocked : row.status === "paused" ? t.muted : t.working;
-    const color = { past: t.muted, current: now, todo: t.border };
-    const word = { past: "done", current: "now", todo: "to do" };
-    const tip = row.steps.map((s, i) => `${STEP_LABELS[i]} ${word[s]}`).join(" · ");
-    return h_flex().id(`steps-${rowKey(row)}`).flex_none().gap(2).py(4).tooltip(tip)
-      .children(row.steps.map((s) => div().w(10).h(4).rounded(2).bg(color[s] ?? t.border)));
+  // The flow's progress as a todo (todo() in board/model.js): a mark and the step, then what it says
+  // or, for a part, its own steps with the one it is at in color. A part's line is set in.
+  todoView(t, row) {
+    // Drawn marks (the design guide's): a check, a gold dot, a red "!", a ring.
+    const mark = (state) => {
+      const box = div().w(14).h(14).flex_none().flex().items_center().justify_center();
+      if (state === "done") return box.child(svg(CHECK).size(11).text_color(t.muted));
+      if (state === "now") return box.child(div().size(6).rounded(3).bg(t.accent));
+      if (state === "wait") return box.text_size(11).font_semibold().text_color(t.blocked).child("!");
+      return box.child(div().size(7).rounded(4).border_1().border_color(t.dim));
+    };
+    const words = { done: t.muted, now: t.foreground, wait: t.foreground, todo: t.dim };
+    const step = { done: t.muted, now: t.accent, wait: t.blocked, todo: t.dim };
+    const line = (it, i) => {
+      const el = h_flex().id(`todo-${rowKey(row)}-${i}`).min_h(20).gap(8).items_center().text_size(it.sub ? 11.5 : 12).text_color(words[it.state] ?? t.muted)
+        .when(it.sub, (el) => el.pl(22))
+        .child(mark(it.state))
+        .child(div().flex_1().min_w(0).truncate().child(it.label));
+      if (it.steps) {
+        const kids = [];
+        it.steps.forEach((s, k) => {
+          if (k) kids.push(svg(CHEVRON).size(8).text_color(t.dim));
+          kids.push(div().text_color(step[s.state] ?? t.dim).when(s.state === "now" || s.state === "wait", (d) => d.font_semibold()).child(s.label));
+        });
+        return el.child(h_flex().flex_none().gap(3).items_center().text_size(10.5).children(kids));
+      }
+      return el.when(Boolean(it.note), (el) => el.child(div().flex_none().max_w(170).truncate().text_size(11).text_color(t.dim).child(it.note)));
+    };
+    return v_flex().gap(1).px(8).py(6).rounded(9).bg(t.hover).children((row.todo ?? []).map(line));
+  }
+
+  // The title, or while it is renamed the field (Enter saves, Esc puts it back). A double-click on the
+  // title, or its pencil (shown while the pointer is on the card), starts renaming it.
+  titleView(t, row, key) {
+    const r = this.renaming?.key === key ? this.renaming : null;
+    const chip = div().flex_none().px(6).py(1).rounded(5).bg(t.accent + "1f").text_size(11).font_semibold().text_color(t.accent).child(row.project);
+    const level = Boolean(row.level) && div().flex_none().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10.5).text_color(t.muted).child(row.level);
+    if (r) {
+      return v_flex().gap(4)
+        .on_key_down((e, cx) => {
+          if (e.key !== "escape") return;
+          cx.stop_propagation();
+          this.stopRename();
+          this.handle.focus();
+          this.changed(cx);
+        })
+        .child(h_flex().gap(7).items_center().child(chip).child(div().flex_1().min_w(0).child(C.field(t, r.state, { place: "panel" }))))
+        .child(div().text_size(11).text_color(t.dim).child("Enter to save · Esc to cancel"));
+    }
+    const canRename = Boolean(row.status) && !this.busy.has(key);
+    return h_flex().gap(7).items_start()
+      .child(chip)
+      .child(div().id(`title-${key}`).flex_1().min_w(0).text_size(13).line_height("18px").whitespace_normal().text_color(t.foreground).child(row.title)
+        .on_click((e, cx) => { if (canRename && e.click_count === 2) this.startRename(row, cx); }))
+      .when(canRename && this.hovered === key, (el) => el.child(C.icon(t, `rename-${key}`, PENCIL, "Rename", (cx) => this.startRename(row, cx), { place: "row" })))
+      .when(Boolean(level), (el) => el.child(level));
   }
 
   // A card's ribbon: the sparkle, then its word in the serif (as ribbon() in commissions/main.js).
@@ -772,42 +909,41 @@ export default class Hub extends View {
       .child(div().flex_none().font_family(serif()).text_size(11.5).child(word));
   }
 
-  // A quick item is a 26 px row. A flow is a glass card, as a Hub card in Commissions: the project and
-  // part with its age, the ribbon, the title with its level, the phase with its steps, the message
-  // (red for a file Hub couldn't read), the buttons, and a failed button's error.
+  // A flow is a glass card, as a Hub card in Commissions: the ribbon with the flow's age, the project's
+  // chip, the title and its level, the todo, the message (red for a file Hub couldn't read), the flow's
+  // own documents (Files, opened in File Editor), the buttons, and a failed button's error.
   rowView(t, row, section) {
     const key = rowKey(row), error = this.errors.get(key), busy = this.busy.get(key);
-    const failed = row.status == null && row.itemId == null; // a file hub couldn't read
-    if (row.itemId != null) {
-      return h_flex().id(`item-${key}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7)
-        .child(div().flex_1().min_w(0).truncate().child(row.title))
-        .child(div().flex_none().max_w(120).truncate().text_size(11).text_color(t.muted).child(row.project));
-    }
-    const where = [row.project, row.partLabel].filter(Boolean).join(" · ");
+    const failed = row.status == null; // a file hub couldn't read
     const since = Date.parse(row.updated ?? "");
     // While its merge waits for the dialog, a row's Approve & merge is disabled.
     const asking = this.pending?.key === key;
-    const live = (row.actions ?? []).some((a) => a.type === "continue") ? this.agentFor(key) : null;
-    const starting = (a) => a.type === "continue" && Boolean(live) && !live.tab; // no tab to go to yet
-    const label = (a) => (a.type !== "continue" || !live ? ACTION_LABELS[a.type] : live.tab ? GO_LABEL : "Starting…");
+    const live = (row.actions ?? []).some((a) => a.type === "agent") ? this.agentFor(key) : null;
+    const label = (a) => (a.type === "agent" ? agentLabel(live, row.phase) : a.type === "open-pr" ? prLabel(a) : ACTION_LABELS[a.type]);
     const buttons = (row.actions ?? []).filter((a) => ACTION_LABELS[a.type]).map((a) =>
       C.button(t, `${a.type}-${key}`, label(a), (cx) => this.act(row, a, cx),
         { place: "panel", kind: PRIMARY.has(a.type) ? "primary" : undefined, spin: busy === a.type, still: Boolean(busy),
-          off: starting(a) || (asking && a.type === "approve-merge"), tip: asking && a.type === "approve-merge" ? "Waiting for the merge dialog" : undefined }));
-    return v_flex().id(`row-${key}`).flex_none().p(10).gap(6).rounded(13).bg(t.surface).border_1().border_color(t.border)
-      .child(h_flex().gap(6).items_center().text_size(11).text_color(t.muted)
-        .child(div().flex_1().min_w(0).truncate().child(where))
-        .when(Number.isFinite(since), (el) => el.child(div().flex_none().child(age(Date.now() - since)))))
-      .child(this.ribbon(t, row, section))
-      .child(h_flex().gap(7).items_center()
-        .child(div().flex_1().min_w(0).text_size(13).whitespace_normal().text_color(t.foreground).child(row.title))
-        .when(Boolean(row.level), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).border_1().border_color(t.border)
-          .text_size(10.5).text_color(t.muted).child(row.level))))
-      .when(Boolean(row.phaseLabel) || row.steps.length > 0, (el) => el.child(h_flex().gap(7).items_center().text_size(11).text_color(t.muted)
-        .child(div().flex_1().min_w(0).truncate().child(row.phaseLabel))
-        .when(row.steps.length > 0, (el) => el.child(this.stepBar(t, row)))))
-      .when(Boolean(row.message), (el) => el.child(div().text_size(12).line_height("17px").whitespace_normal()
-        .text_color(failed ? t.ansi1 : t.muted).child(row.message)))
+          off: (a.type === "agent" && Boolean(live) && !live.tab) || (asking && a.type === "approve-merge"),
+          tip: asking && a.type === "approve-merge" ? "Waiting for the merge dialog" : undefined }));
+    // A flow with no agent while it should have one says so, under its todo.
+    const idle = row.status === "active" && row.phase !== "spec" && row.phase !== "plan" && (row.actions ?? []).some((a) => a.type === "agent") && !live;
+    const message = row.message || (idle ? "No agent is running for this flow" : "");
+    const files = (row.files ?? []).map((f, i) => C.link(t, `file-${key}-${i}`, f.name, (cx) => this.openFile(f.path, key, cx), { name: `Open ${f.name}` }).text_size(11.5));
+    return v_flex().id(`row-${key}`).flex_none().p(10).gap(7).rounded(13).bg(t.surface).border_1().border_color(t.border)
+      .on_hover((on, cx) => {
+        if (on ? this.hovered === key : this.hovered !== key) return;
+        this.hovered = on ? key : null;
+        cx.notify();
+      })
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).child(this.ribbon(t, row, section)))
+        .when(Number.isFinite(since), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(age(Date.now() - since)))))
+      .child(this.titleView(t, row, key))
+      .when((row.todo ?? []).length > 0, (el) => el.child(this.todoView(t, row)))
+      .when(Boolean(message), (el) => el.child(div().text_size(12).line_height("17px").whitespace_normal()
+        .text_color(failed ? t.ansi1 : t.muted).child(message)))
+      .when(files.length > 0, (el) => el.child(h_flex().flex_wrap().gap(10).items_center().text_size(11.5).text_color(t.muted)
+        .child(div().child("Files")).children(files)))
       .when(buttons.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(buttons)))
       .when(Boolean(error), (el) => el.child(div().text_size(12).line_height("17px").whitespace_normal().text_color(t.ansi1).child(error)));
   }
