@@ -199,8 +199,8 @@
     "agents": {
       "kind": "choice",
       "label": "Agents",
-      "description": "Where agents are listed: in a list of their own under the spaces, or under each space.",
-      "default": "list",
+      "description": "Where agents are listed: under each space, or in a list of their own under the spaces.",
+      "default": "spaces",
       "choices": [
         {
           "value": "list",

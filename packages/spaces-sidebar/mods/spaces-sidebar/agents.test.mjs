@@ -710,3 +710,15 @@ test("the rail folds two or more idle agents into one +N cell until the space's 
   u.all = [live("h", "i1", "blocked")]; u.groups = bySpace(list, u.all);
   assert.ok(u.rail({}, "a").map(id).includes("rail-agent-i1"));
 });
+
+test("the tradaonl layout puts the agents under their spaces by default, and keeps the separate list as a choice", async () => {
+  const { readFileSync } = await import("node:fs");
+  const layout = JSON.parse(readFileSync(new URL("../../../../layouts/tradaonl.json", import.meta.url), "utf8"));
+  const option = layout.options.agents;
+  assert.equal(option.default, "spaces");
+  assert.deepEqual(option.choices.map((c) => c.value), ["list", "spaces"]);
+  assert.ok(option.set.spaces, "the spaces choice still folds the agents block away");
+  // under() reads what layoutOptions() answers, which is the declared default until someone chooses.
+  const { under: on } = functionsFrom(source("./agents.js"), { ...rows, TaskReader, TaskView, startDetails, layoutOptions: () => ({ agents: option.default }) }, ["under"]);
+  assert.equal(on(), true);
+});
