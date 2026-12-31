@@ -282,3 +282,46 @@ test("a merge held back only by missing checks says how to allow it", () => {
   const both = sections(status([proj({ flows: [prFlow()] })]), { flows: [entry({ facts: facts({ checks: "none", mergeable: false }) })] });
   assert.equal(byKey(both, "running")[0].message, "No checks reported");
 });
+
+// ---- the ribbon of a flow's card (board/ribbons.js)
+
+import { readFileSync } from "node:fs";
+import { RIBBONS, ribbonFor } from "../mods/hub/board/ribbons.js";
+
+const ribbonOfRow = (s, key, i = 0) => ribbonFor(byKey(s, key)[i], key);
+
+test("each kind of card has its ribbon: word and theme color", () => {
+  const ask = (gate) => flow({ phase: gate, status: "needs-you", waiting_for: `Approve the ${gate}`, level: gate === "spec" ? "large" : "medium", approvals: {} });
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [ask("plan")] })]), { flows: [] }), "needs"), ["Approve plan", "ansi5"]);
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [ask("spec")] })]), { flows: [] }), "needs"), ["Approve spec", "ansi5"]);
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [prFlow()] })]), { flows: [entry()] }), "needs"), ["Ready to merge", "ansi2"]);
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [flow({ status: "needs-you", waiting_for: "Which DB?" })] })]), { flows: [] }), "needs"), ["Needs you", "muted"]);
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [flow({ status: "blocked" })] })]), { flows: [] }), "needs"), ["Needs you", "muted"]);
+  // an active flow with a comment from someone not trusted is in NEEDS YOU: it needs the user
+  const untrusted = entry({ events: [{ type: "comment", key: "c1", trusted: false, login: "eve" }] });
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [prFlow()] })]), { flows: [untrusted] }), "needs"), ["Needs you", "muted"]);
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [flow()] })]), { flows: [] }), "running"), ["Running", "working"]);
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [flow({ status: "paused" })] })]), { flows: [] }), "running"), ["Paused", "muted"]);
+  // a flow or a project Hub couldn't read
+  assert.deepEqual(ribbonOfRow(sections(status([proj({ flows: [{ id: "09-bad", error: "bad.md: no front matter" }] })]), { flows: [] }), "needs"), ["Can't read", "ansi1"]);
+  assert.deepEqual(ribbonOfRow(sections(status([{ name: "p", error: "project.json: gone" }]), { flows: [] }), "needs"), ["Can't read", "ansi1"]);
+});
+
+test("every ribbon word is a theme color name, and the hub-only kinds are running, paused and unreadable", () => {
+  for (const [word, color] of Object.values(RIBBONS)) {
+    assert.equal(typeof word, "string");
+    assert.match(color, /^(ansi\d|muted|working|accent|done|blocked)$/);
+  }
+  assert.deepEqual(Object.keys(RIBBONS).sort(), ["approve-merge", "approve-plan", "approve-spec", "needs", "paused", "running", "unreadable"]);
+});
+
+// Each mod ships its own code, so Hub keeps a copy of the Commissions ribbons it shares: they must not drift.
+test("the ribbons Hub shares with Commissions have the same word and color in both", () => {
+  const source = readFileSync(new URL("../../commissions/mods/commissions/cards.js", import.meta.url), "utf8");
+  const literal = /const RIBBONS = (\{[\s\S]*?\n\});/.exec(source)?.[1];
+  assert.ok(literal, "RIBBONS in commissions/cards.js");
+  const theirs = new Function(`return ${literal};`)();
+  const shared = Object.keys(RIBBONS).filter((k) => Object.hasOwn(theirs, k));
+  assert.deepEqual(shared.sort(), ["approve-merge", "approve-plan", "approve-spec", "needs"]);
+  for (const k of shared) assert.deepEqual(RIBBONS[k], theirs[k], k);
+});

@@ -215,3 +215,17 @@ export function pressedAgain(recent, once, now = Date.now()) {
 
 // The key of a row, for its error line and its busy button.
 export const rowKey = (row) => (row.flow ? `${row.project}/${row.flow}` : `${row.project}#${row.itemId}`);
+
+// The line under the board's title, from the shown sections: "2 need you · 1 running".
+export function summaryLine(sections) {
+  const count = (key) => (sections ?? []).find((s) => s.key === key)?.rows.length ?? 0;
+  const needs = count("needs");
+  return `${needs} ${needs === 1 ? "needs" : "need"} you · ${count("running")} running`;
+}
+
+// How long ago, short: "now", "5m", "3h", "2d" (as age() in commissions/cards.js).
+export function age(ms) {
+  if (!Number.isFinite(ms) || ms < 60000) return "now";
+  const m = Math.floor(ms / 60000);
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+}

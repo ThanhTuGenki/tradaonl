@@ -6,12 +6,14 @@ Part of [tradaonl](../README.md): maximise your agentic productivity and visibil
 
 A side panel in the right sheet (stack `panel-body`, block id `hub`), drawn bare there: no background, border or radius of its own; elsewhere `rounded(10)`, `background`, a 1px `border`.
 
-- **Header**, 32px, `pl(14) pr(8)`: "Hub" at 12.5px `font_medium`; at the right end the project dropdown (24px, `raised`, "All projects" or a project's name, a chevron in `dim`) and a 24px Refresh icon button (`refresh.svg`), which becomes the spinner while a read runs.
+- **Header**, 40px, `pl(14) pr(8)`: "Hub" at 17px in the serif (Iowan Old Style on macOS, else Georgia), `accent`; at the right end the project dropdown (24px, `raised`, "All projects" or a project's name, a chevron in `dim`) and a 24px Refresh icon button (`refresh.svg`), which becomes the spinner while a read runs. Under it the summary, "2 need you · 1 running" (11px `dim`, the shown projects), then a 1px gold line (`accent` + `55`) with a 9px sparkle (`sparkle.svg`, `accent`) in its middle.
 - **Errors** of `hub status` or `hub pr-check`: 12px `ansi1` lines under the header; the last good list stays under them.
 - **Sections** in this order, each only when it has rows: **NEEDS YOU**, **RUNNING**, **QUICK ITEMS**. A heading is 26px, 11px capitals, `muted` `font_medium`, its count in `dim`.
-- **A flow row**, `px(8) py(6)`, `rounded(7)`, 12.5px:
-  - the title (`foreground`, cut to one line) and its size in an outlined pill (10.5px `muted`, `border`);
-  - the project, phase and part ("hub-smoke · Plan", "Part 2/3") in 11px `muted`, and the step bar at the right: six 10×4px segments (four without GitHub), `muted` when done, `blocked` (needs you), `working` (running) or `muted` (paused) for the current one, `border` for the rest, with a tooltip naming each step's state;
+- **A flow card**, `p(10) gap(6) rounded(13)`, `surface`, a 1px `border`, 6px between cards:
+  - the project and part ("hub-smoke · Part 2/3"), 11px `muted`, and at the right how long ago the flow changed ("now", "5m", "3h", "2d");
+  - the ribbon: an 11px sparkle and its word in 11.5px serif, in one color: Approve plan and Approve spec `ansi5`, Ready to merge `ansi2`, Needs you `muted`, Running `working`, Paused `muted`, Can't read `ansi1`;
+  - the title (13px `foreground`, wraps) and its size in an outlined pill (10.5px `muted`, `border`);
+  - the phase in 11px `muted`, and the step bar at the right: six 10×4px segments (four without GitHub), `muted` when done, `blocked` (needs you), `working` (running) or `muted` (paused) for the current one, `border` for the rest, with a tooltip naming each step's state;
   - the message (what it waits for, or why a file could not be read, then in `ansi1`), 12px;
   - the buttons, 24px panel buttons that wrap: **Approve** and **Approve & merge…** primary (`solid`), the rest secondary: **Continue**, **Pause**, **Resume**, **Open PR**, **Open spec**, **Open plan**;
   - a failed button's error in 12px `ansi1`.
@@ -29,7 +31,7 @@ A side panel in the right sheet (stack `panel-body`, block id `hub`), drawn bare
 ## Built from
 
 - The layout block `{"id":"hub","type":"block","content":{"mod":"hub"}}`, last child of `panel-body`, and `hub-watch`, a 0 px block with props `{ "headless": true }` beside `commissions-watch` at the end of the work column, `"hidden": true` in the file so the feature switch can turn it off (the status row's `manageFeatures` shows it once the hub package is installed, preference `hub` in shared `tradaonl.features`; the panel's `hub` block is not hidden, so the full layout still needs this package): the one copy that polls (the copies share the board in module scope; the first live one leads); the tab bar button in `tabs-names/panels.js` (`label: "Hub"`, `icon: "mods/hub/hub.svg"`, width 60).
-- `mods/hub/mod.json` `{"place":"none","focusable":true}`; `main.js` (the view), `board/model.js` (sections, rows, buttons, launch requests), `board/panel.js` (commands, answer parsing, where agents start), `controls.js`, `sh.js`, `hub.svg`, `refresh.svg`, and the CLI (`bin/hub.mjs`, `lib/`) and skill (`skill/`).
+- `mods/hub/mod.json` `{"place":"none","focusable":true}`; `main.js` (the view), `board/model.js` (sections, rows, buttons, launch requests), `board/panel.js` (commands, answer parsing, where agents start), `board/ribbons.js` (a card's ribbon), `controls.js`, `sh.js`, `hub.svg`, `refresh.svg`, `sparkle.svg`, and the CLI (`bin/hub.mjs`, `lib/`) and skill (`skill/`).
 - `herdr`: `exec` (`node <appHome()>/mods/hub/bin/hub.mjs …`), `watchFolder`, `knownAgents` (the `claude` entry), `spaces`, `panes`, `focused`, `run` (`tab.new`, `space.new`, `pane.split`, `pane.focus`), `openOverlay` (this mod as the merge dialog), `closeOverlay`, `nextCommand`, `setShared` (`file-editor.open`, `hub.mergeYes`, `hub.mergeClosed`), `shared`, `readTextFile`, `window`, `layout`, `theme`.
 - Programs: `node`, `gh` (through the CLI), `open`/`xdg-open`.
 

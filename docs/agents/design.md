@@ -38,7 +38,7 @@ New text never has another size than these. A use that is named here has only th
 | 10 | A count badge |
 | 10.5 | A pill with a word ("Needs you"), the letter on a space's square |
 | 11 | In side panels and panes: a section heading, and the folder beside a file name. A heading in a menu. "Esc". A key at the end of a menu item or a row. The footer line of a picker. At the end of a row: a status letter, `+3 −1`, `↑3 ↓1`, a date. Notes about a limit. The machine header. The power, the temperature and the card of Machine Stats |
-| 11.5 | Sidebar headings. In a small dialog: a field's label and the hint under a field. The dropdown button. Segmented controls in side panels and panes. The ribbon of a Commissions card, in the serif font |
+| 11.5 | Sidebar headings. In a small dialog: a field's label and the hint under a field. The dropdown button. Segmented controls in side panels and panes. The ribbon of a Commissions card and of a flow card on the Hub board, in the serif font |
 | 11.8 | Text in the status row |
 | 12 | Empty and loading text. Toolbar buttons. Primary, secondary and red buttons in side panels, panes and the sidebar, apart from "Commit" and "Push". Dropdown lists outside a large window. Filter fields. The commit message. The match rows of Search. Descriptions and captions in settings. The figures of the usage widget and of the machine stats, except in their small forms, such as the rail |
 | 12.5 | Panel headers. Dense rows. The base text of Git, Databases, Issues and CI. Panel fields. Primary, secondary and red buttons in small dialogs and large windows, "Commit" and "Push" |
@@ -54,7 +54,7 @@ New text never has another size than these. A use that is named here has only th
 
 - Code in the editor and the diff has the font and the size of the terminals: `settings().font_family` and `settings().font_size`. Code, SQL and logs elsewhere have that font and a size of the table.
 - An emoji that stands for an icon has the size of its slot. The table is for text.
-- Serif text (the 17 px panel and sidebar titles, the 13.5 px project name, the 11.5 px ribbon of a Commissions card) uses the chain `Iowan Old Style`, `Palatino`, `Georgia`, in this order, set with `.font_family(...)` on the text. Everything else keeps the interface font.
+- Serif text (the 17 px panel and sidebar titles, the 13.5 px project name, the 11.5 px ribbon of a Commissions or Hub card) uses the chain `Iowan Old Style`, `Palatino`, `Georgia`, in this order, set with `.font_family(...)` on the text. Everything else keeps the interface font.
 - Never set `.font_family(".SystemUIFont")`. It ignores the interface font the person chose.
 
 ## Colors
@@ -83,7 +83,7 @@ Use theme colors only. Write no hex color, `rgb()` or color name outside the fil
 | `t.chrome` | Surfaces without a card of their own. In the tradaonl layout the sidebar and the panel are glass cards (`t.hover` fill, `t.border` line, radius 14) and the status row has no fill: all three sit on the desk |
 | Portraits | The ring and the dot of an agent's portrait use the status colors: `t.working`, `t.blocked`, `t.done`, `t.ansi2` for success, `t.idle` at rest. A portrait never has a color of its own |
 
-The `fantasy-glass` theme (`themes/fantasy-glass.json`) is the dark half of the layout's theme (`paper` is the light half). Its hex values live in that file and in the layout, nowhere else: gold `t.accent` `#cdb27a`, rose `t.blocked` `#d88a8a`, `t.working` `#d9b878`, sky `t.done` `#93aed8`, green `t.ansi2` `#93c4a8`, violet `t.ansi5` `#b9a6e0`. A Commissions card's ribbon has the color of its kind: Question `t.accent`, Decision `t.done`, Approval `t.blocked`, Approve plan (Hub) `t.ansi5`, Ready to merge (Hub) `t.ansi2`, Needs you (Hub) `t.muted`, always with its word beside it. The card the keys act on has a `t.accent` border.
+The `fantasy-glass` theme (`themes/fantasy-glass.json`) is the dark half of the layout's theme (`paper` is the light half). Its hex values live in that file and in the layout, nowhere else: gold `t.accent` `#cdb27a`, rose `t.blocked` `#d88a8a`, `t.working` `#d9b878`, sky `t.done` `#93aed8`, green `t.ansi2` `#93c4a8`, violet `t.ansi5` `#b9a6e0`. A Commissions card's ribbon has the color of its kind: Question `t.accent`, Decision `t.done`, Approval `t.blocked`, Approve plan (Hub) `t.ansi5`, Ready to merge (Hub) `t.ansi2`, Needs you (Hub) `t.muted`, always with its word beside it. A flow card on the Hub board has the same Hub ribbons (`RIBBONS` in `hub/board/ribbons.js`, kept equal by a test), Approve spec `t.ansi5`, and three of its own: Running `t.working`, Paused `t.muted`, Can't read `t.ansi1`. The card the keys act on has a `t.accent` border.
 
 The files that may hold hex colors, by mod:
 
