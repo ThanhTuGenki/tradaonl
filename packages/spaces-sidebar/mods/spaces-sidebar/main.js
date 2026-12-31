@@ -117,7 +117,41 @@ function spaceLocations(sp, ps) {
   }
   return { spaceByTab, locations };
 }
-const rowHeight = ({ tree }) => (tree ? 28 : 30);
+const rowHeight = ({ tree }) => (tree ? CHILD_ROW : 30);
+// A child row (a worktree under its checkout, or a space under its project row): 22 px, a branch icon
+// and the branch, or the space's own name when someone named it.
+const CHILD_ROW = 22;
+
+// The words of a child row, as real names: the space's own name when someone named it, or for a place
+// outside Git; else its branch ("detached" without one). Drawn through `names` (hide names).
+export function childName(w, g) {
+  return w.named || !g ? w.name : g.branch ?? "detached";
+}
+
+// Spaces of one project at one level (the same folder, or the root) become one node, drawn as a project
+// row with each space a child row under it (`section()`): the first space's node, with `project` its key,
+// `members` the other spaces' ids and `kids` those spaces, then their worktrees, then the first one's own
+// worktrees. Worktrees already hang under their checkout's space as `kids`: a project is the same nesting
+// with a row of its own above it. `keyOf(node)`: the project's key (projectKey(): the repo, else the
+// folder; null at home or before Git answers), which names the machine, so other machines never group.
+// Entries without `r` (folders) and a project of one space are passed through as they are.
+export function groupProjects(nodes, keyOf) {
+  const key = (n) => (n?.r ? keyOf(n) : null);
+  const groups = new Map();
+  for (const n of nodes) {
+    const k = key(n);
+    if (k) groups.set(k, [...(groups.get(k) ?? []), n]);
+  }
+  const out = [];
+  for (const n of nodes) {
+    const k = key(n), group = k ? groups.get(k) : null;
+    if (!group || group.length < 2) { out.push(n); continue; }
+    if (group[0] !== n) continue;
+    const rest = group.slice(1);
+    out.push({ r: n.r, kids: [...rest.flatMap((o) => [o.r, ...o.kids]), ...n.kids], project: k, members: rest.map((o) => o.r.w.id) });
+  }
+  return out;
+}
 const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
@@ -921,16 +955,22 @@ export default class Spaces extends View {
       return { r, kids };
     };
     this.tree = m;
+    // Spaces of one project (its repo, else its folder) at one level: one project row, the spaces under
+    // it (groupProjects). Only once Git has answered for the space, on its own machine (the key says).
+    const keyOf = (n) => (n.r.known && !n.r.failed ? keys[n.r.w.id] : null);
+    const projects = (nodes) => groupProjects(nodes, keyOf).map((n) => (n.project
+      ? { ...n, title: n.r.g?.name ?? (base(loc(n.r.w).cwd ?? "") || n.r.w.name) } : n));
     // A folder's subfolders come before its spaces, as they are drawn (worktrees go under the first of
     // their repo's spaces drawn).
-    const build = (f) => ({ f, subs: model.subfolders(m, f.id).map(build), members: f.spaces.map(node).filter(Boolean) });
-    const top = [];
+    const build = (f) => ({ f, subs: model.subfolders(m, f.id).map(build), members: projects(f.spaces.map(node).filter(Boolean)) });
+    let top = [];
     for (const e of m.root) {
       if (typeof e === "string") {
         const n = node(e);
         if (n) top.push(n);
       } else if (model.parentOf(m, e.id) === null) top.push(build(e));
     }
+    top = projects(top);
     // Still waiting for their git: last meanwhile.
     for (const r of list) {
       const n = model.has(m, r.w.id) ? null : node(r.w.id);
@@ -1031,13 +1071,28 @@ export default class Spaces extends View {
     // `closes`: the folders whose last row this block's last row is.
     const block = (n, f, depth, closes) => {
       const kids = n.kids.filter((k) => this.shown.has(k.w.id));
-      const rows = [{ ...n.r, tree: null }, ...kids.map((k, j) => ({ ...k, tree: j === kids.length - 1 ? "└─" : "├─" }))];
+      const branch = (list) => list.map((k, j) => ({ ...k, tree: j === list.length - 1 ? "└─" : "├─" }));
+      // A project row once another of its spaces shows (not on the rail, where each space is a cell).
+      const project = !collapsed && n.project && n.members.some((id) => this.shown.has(id)) ? n : null;
+      const folded = project ? this.projectFolded(n.project) : false;
+      const rows = project
+        ? [{ ...n.r, tree: null, head: true }, ...(folded ? [] : branch([n.r, ...kids]).map((k) => {
+          const member = k.w.id === n.r.w.id || n.members.includes(k.w.id);
+          return { ...k, member, plain: member && Boolean(k.g && n.r.g && k.g.top === n.r.g.top) };
+        }))]
+        : [{ ...n.r, tree: null }, ...branch(kids)];
       rows.forEach((r, j) => {
         const last = j === rows.length - 1;
-        // Its agents (agents.js): lined up with the name, after the mark (or a worktree's branch icon).
-        const below = this.showAgents && !collapsed ? this.agentsUnder.rows(t, r.w.id, 8 + INDENT * depth + (r.tree ? WORKTREE_INSET : 0) + MARK_SIZE + MARK_GAP) : [];
+        // Its agents (agents.js): lined up with the name, after the mark (or a child's branch icon). A
+        // project row has none of its own: they are under its spaces.
+        const below = this.showAgents && !collapsed && !r.head ? this.agentsUnder.rows(t, r.w.id, 8 + INDENT * depth + (r.tree ? WORKTREE_INSET : 0) + MARK_SIZE + MARK_GAP) : [];
         const ends = last && !below.length;
         const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, depth, first: j === 0, last: ends, closes: ends ? closes : [] };
+        if (r.head) {
+          const all = [n.r, ...kids];
+          out.push({ el: this.projectRow(n, all, t, at, folded), reveal: folded && all.some((k) => k.w.active) });
+          return;
+        }
         out.push({ el: collapsed ? this.compact(r, t) : this.row(r, t, at), reveal: r.w.active });
         // On the rail, the space's agents as portraits under its mark (agents.js).
         if (collapsed && this.showAgents) this.agentsUnder.rail(t, r.w.id).forEach((el) => out.push({ el, reveal: false }));
@@ -1226,12 +1281,14 @@ export default class Spaces extends View {
     const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
     const repo = tree || same(g.name) ? "" : g.name;
     // Hide names: decided on the real names, drawn made up.
-    const where = [repo && names.repo(repo), branch && names.branch(branch)].filter(Boolean).join(" \u00b7 ");
+    const where = extra.quiet ? "" : [repo && names.repo(repo), branch && names.branch(branch)].filter(Boolean).join(" \u00b7 ");
     const counts = [g.ahead > 0 ? `\u2191${g.ahead}` : "", g.behind > 0 ? `\u2193${g.behind}` : ""].filter(Boolean).join(" ");
     const dirty = g.dirty > 0 ? g.dirty : 0;
     const { hub, pr } = extra;
     const review = pr?.review > 0;
-    const marks = Boolean(dirty || counts || pr?.open > 0 || hub);
+    // `plain`: a child row in its project's own checkout, whose row above already shows these.
+    const own = !extra.plain;
+    const marks = Boolean((own && (dirty || counts)) || pr?.open > 0 || hub);
     // Hub's part: its PR and the CI result ("pass", "fail", else still waiting or unknown).
     const ci = hub && hub.pr !== null ? hub.ci : null;
     const said = [
@@ -1257,9 +1314,9 @@ export default class Spaces extends View {
         .items_center()
         .tooltip(full)
         .when(Boolean(where), (el) => el.child(div().min_w(0).truncate().child(where)))
-        .when(dirty > 0, (el) => el.child(div().flex_none().text_color(t.working).child(`\u270e${dirty}`)))
-        .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
-        .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`\u2193${g.behind}`)))
+        .when(own && dirty > 0, (el) => el.child(div().flex_none().text_color(t.working).child(`\u270e${dirty}`)))
+        .when(own && g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
+        .when(own && g.behind > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`\u2193${g.behind}`)))
         .when(pr?.open > 0, (el) => el.child(div().flex_none().text_color(review ? t.blocked : t.muted).child(`PR ${pr.open}`)))
         .when(Boolean(hub), (el) => el.child(h_flex().flex_none().gap(4).items_center()
           .child(div().text_color(t.ansi5).child("\u2756"))
@@ -1482,7 +1539,7 @@ export default class Spaces extends View {
   // `at`: the row's place. { node: the space it's drawn under (itself, or its repo's for a worktree
   // row), kids: the worktree spaces under that one, folder, first/last: of its node's rows,
   // closes: the last row of its folder }.
-  row({ w, i, g, tree }, t, at) {
+  row({ w, i, g, tree, member, plain }, t, at) {
     const on = w.active;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "space" && o.id === at.node;
@@ -1497,7 +1554,9 @@ export default class Spaces extends View {
     // Leave the fold and container buttons reachable when the branch and name compete for room.
     const compact = foldSlot && this.width - inset < 230;
     const urgent = this.statusOf(w);
-    const label = names.space(w.name); // hide names
+    // A child row (a worktree, a space under its project row): its branch, or its own name when named.
+    const real = tree ? childName(w, g) : w.name;
+    const label = tree && !w.named && g ? names.branch(real) : names.space(real); // hide names
     // With dots, a leading emoji is the mark and leaves the name (as sheet-side).
     const emoji = !icon && !letters && !tree ? EMOJI.exec(label)?.[0] : null;
     const text = emoji ? label.slice(emoji.length).trimStart() : label;
@@ -1527,7 +1586,8 @@ export default class Spaces extends View {
         this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === w.id) run("space.select", { id: w.id }); }))
-      .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: Boolean(tree), kids: tree ? [] : at.kids, open: this.project(w, g), stacks: own.map((s) => ({ ...s, acting: this.acting[s.id] ?? null })), on: w.machine ?? null, local: !w.machine }))
+      // A space of a project row can move on its own (Move to); a worktree goes where its checkout goes.
+      .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: Boolean(tree) && !member, kids: tree ? [] : at.kids, open: this.project(w, g), stacks: own.map((s) => ({ ...s, acting: this.acting[s.id] ?? null })), on: w.machine ?? null, local: !w.machine }))
       .child(
         h_flex()
           .gap(MARK_GAP)
@@ -1544,12 +1604,95 @@ export default class Spaces extends View {
             .when(Boolean(tree), (el) => el.text_color(on ? t.foreground : t.muted))
             .when(!tree, (el) => el.font_family(serif()).text_size(13.5).text_color(fill))
             .child(text))
-          .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact, this.extras(w, g, tree)) : div().flex_1())
+          .child(g ? this.gitTail(g, tree, real, t, w.id, compact, { ...this.extras(w, g, tree), plain }) : div().flex_1())
           // A dev container's stacks have a button of their own, after the project's.
           .when(own.some((s) => !s.dev), el => el.child(this.stackButton(w, own.filter((s) => !s.dev), t, "stack")))
           .when(own.some((s) => s.dev), el => el.child(this.stackButton(w, own.filter((s) => s.dev), t, "dev", own.some((s) => !s.dev))))
           .when(foldSlot, el => el.child(this.agentsFold(w, t, canFold))),
       );
+  }
+
+  // Whether a project row is folded (localStorage `projects.folded`: [project key]), and the fold's toggle.
+  projectFolded(key) {
+    if (!this.foldedProjects) {
+      try { this.foldedProjects = new Set(JSON.parse(localStorage.getItem("projects.folded") ?? "[]")); } catch { this.foldedProjects = new Set(); }
+    }
+    return this.foldedProjects.has(key);
+  }
+
+  toggleProject(key) {
+    this.projectFolded(key);
+    this.foldedProjects.has(key) ? this.foldedProjects.delete(key) : this.foldedProjects.add(key);
+    try { localStorage.setItem("projects.folded", JSON.stringify([...this.foldedProjects])); } catch {}
+  }
+
+  // A project row: the spaces of one repo (or one folder) at one level, `all` (the first one's row
+  // `n.r` first). The repo's name in the serif at 13.5 in the first space's color, the first space's
+  // mark with every space's agent count and most urgent state (so a fold never hides a warning), the
+  // first space's marks (its checkout's uncommitted files, ahead and behind) and the repo's open pull
+  // requests, then a chevron that folds the spaces under it. A click selects the first space, a drag
+  // moves the whole project, a right-click opens the first space's menu.
+  projectRow(n, all, t, at, folded) {
+    const { w, g } = n.r;
+    const d = this.drag, o = this.over;
+    const aimed = o?.on === "space" && o.id === at.node;
+    const inset = INDENT * (at.depth ?? 0);
+    const letters = lettersOn();
+    const icon = this.spaceIcons?.[w.id];
+    const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
+    const sessions = all.reduce((sum, k) => sum + (this.activity.get(k.w.id)?.count ?? 0), 0);
+    const urgent = all.map((k) => this.statusOf(k.w)).reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a), null);
+    const label = names.repo(n.title); // hide names
+    const on = folded && all.some((k) => k.w.active);
+    const key = n.project;
+    return v_flex()
+      .relative()
+      .id(`project-${w.id}`)
+      .pl(8 + inset)
+      .pr(8)
+      .h(30)
+      .flex_none()
+      .justify_center()
+      .rounded(7)
+      .when(on, (el) => el.bg(t.selected))
+      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(Boolean(o) && d?.kind === "space" && d.id === at.node, (el) => el.opacity(0.5))
+      .when(aimed && o.pos === "before" && at.first, (el) => el.child(this.line(t, "top", inset)))
+      .when(aimed && o.pos === "after" && at.last, (el) => el.child(this.line(t, "bottom", inset)))
+      .when(o?.on === "folder" && o.pos === "after" && at.closes.includes(o.id), (el) => el.child(this.line(t, "bottom", 0)))
+      .on_mouse_down("left", () => {
+        // The whole project moves: its spaces and worktrees go along (model.file's kids).
+        this.drag = { kind: "space", id: at.node, kids: at.kids, fixed: false, row: `project:${w.id}`, on: w.machine ?? null };
+        this.over = null;
+      })
+      .on_mouse_move((e, cx) => {
+        if (!this.drag) return;
+        const upper = (e.local_position?.y ?? 0) < (e.bounds?.height ?? 0) / 2;
+        this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
+      })
+      .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === `project:${w.id}`) run("space.select", { id: w.id }); }))
+      .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: false, kids: at.kids, open: this.project(w, g), stacks: [], on: w.machine ?? null, local: !w.machine }))
+      .child(h_flex()
+        .gap(MARK_GAP)
+        .items_center()
+        .when(letters || Boolean(icon), (el) => el.child(markSlot()
+          .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))
+          .when(sessions > 0, (el) => el.child(this.sessionBadge(sessions, urgent, on, t)))))
+        .when(!letters && !icon, (el) => el.child(this.dotMark(null, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
+        .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_family(serif()).text_size(13.5).text_color(fill).child(label))
+        .child(g ? this.gitTail(g, false, n.title, t, `project-${w.id}`, false, { pr: w.machine ? null : this.pulls.get(g.repo), quiet: true }) : div().flex_1())
+        .child(h_flex().id(`project-fold-${w.id}`).size(18).mr(-4).flex_none().rounded(4).items_center().justify_center()
+          .text_color(t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(folded ? "Show spaces" : "Hide spaces")
+          // Its own press: the row's would begin a drag, and the release would select the space.
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            this.toggleProject(key);
+            cx.notify();
+          })
+          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())));
   }
 
   // Where a drag over a space's row (or an agent row under it) would land. `pos`: "before" or "after".

@@ -37,7 +37,7 @@ A space's row also says what runs in it:
 Turn off **Git state in Spaces** in **[tradaonl Settings](tradaonl-settings.md) → Features** to stop running Git for the spaces and watching their repos. A read already running finishes, but its answer is dropped. Turn it back on and every space's repo is read again, without restarting Herdr. While it is off:
 
 - Rows show no branch and no ahead and behind counts.
-- Worktree spaces are no longer drawn under their repo's space.
+- Worktree spaces are no longer drawn under their repo's space, and spaces are grouped under a project row by folder only.
 - A space is filed and remembered by its folder, not its repo. A new space in another folder of the same repo does not join that repo's folder by itself.
 - The space menu has no **New worktree…**, **Open worktree…** or **Remove worktree…**. **New worktree…** and **Open worktree…** in the tab bar's **+** menu still work.
 - Containers are looked for, and **Open in** opens, the space's current folder, not its repo's top folder. A terminal in a subfolder finds no Compose file at the repo's root.
@@ -80,7 +80,9 @@ In a layout of your own, add the same `agents` option with its `set`, and keep a
 
 ## Git updates
 
-Spaces in the same folder on the same machine share a Git check. Each worktree keeps its own branch and counts. A linked worktree appears under its main checkout when both are open.
+Spaces in the same folder on the same machine share a Git check. Each worktree keeps its own branch and counts. A linked worktree appears under its main checkout when both are open, on a row of 22 px with a branch icon and its branch.
+
+**One row per project.** Two or more spaces of the same repository (or, outside Git, of the same folder) on the same machine and in the same folder of the sidebar are drawn as one project row, the repository's name in the space's color, with each space on a row of its own under it: its branch, or its own name if you named it, and its own marks and agents. The repository's worktrees join them, after the spaces. The project row shows the first space's uncommitted files, ahead and behind, and the repository's pull requests; its number counts every space's agents in the color of the most urgent one, so a warning shows also when it is folded. Click it to go to its first space, click its arrow to fold the spaces under it, drag it to move the whole project, and right-click it for the first space's menu. A space of a project moves on its own with **Move to** in its menu. Spaces at home are never grouped.
 
 The sidebar checks new folders and checks again when a machine reconnects. It watches local repositories for changes. On any machine, it refreshes when it sees a command or agent finish. A short command can start and finish between checks. On a remote machine, there’s no file watch to catch that change.
 
