@@ -11,7 +11,7 @@ import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, setCount, getCount, waitingOf, fitPanels, countWords, badgeText, moreBadge, TOOL_ICON_WIDTH } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, setCount, getCount, waitingOf, fitPanels, countWords, badgeText, moreBadge, TOOL_ICON_WIDTH, PINNABLE, pinnedList, withPin, withoutPin } from "./panels.js";
 // names: the key in a toolbar button's tooltip.
 import { formatShortcut } from "./shortcut.js";
 
@@ -72,6 +72,8 @@ export default class Tabs extends View {
       return;
     }
     this.pressed = null;
+    // names: the panels a pick in the ⋯ popup put on the bar (panels.js, Pin), in the order picked.
+    this.pinned = pinnedList(localStorage.getItem("pinned"));
     // names: the tab held, for the drag's feedback: { id, x, y } where it was pressed (window px);
     // `moving` once the pointer left that spot; `gap`, where it would land (0: before the first
     // tab, the tab count: after the last; null: nowhere, a release there moves nothing); `pane`,
@@ -105,6 +107,10 @@ export default class Tabs extends View {
         else if (command === "toggle-ci") { if (shared("tradaonl.features")?.ci_dash !== false) this.togglePanel("ci", cx, "ci-dash"); }
         // names: the more menu (tabs-more) asks for a panel by its id.
         else if (command.startsWith("panel-")) this.togglePanel(command.slice(6), cx);
+        // names: a pick in the more menu pins what it picked to the bar, then opens it as a click would.
+        else if (command.startsWith("pick-")) this.pick(command.slice(5), cx);
+        // names: Unpin, from the right-click menu of a pinned pill: back into the ⋯ popup.
+        else if (command.startsWith("unpin-")) this.setPinned(withoutPin(this.pinned, command.slice(6)), cx);
         else if (this.hasEditor && (command === "toggle-editor" || command === "open-editor")) this.editorAction(focused()?.tab, command);
       }
     });
@@ -181,11 +187,25 @@ export default class Tabs extends View {
     if (beside) run("pane.split", { pane: beside.pane, direction: "right", mod: "file-editor", props: { tab } });
   }
 
+  setPinned(list, cx) {
+    if (list.length === this.pinned.length && list.every((id, i) => id === this.pinned[i])) return;
+    this.pinned = list;
+    if (!checking()) localStorage.setItem("pinned", JSON.stringify(list));
+    cx.notify();
+  }
+
+  // names: a pick in the ⋯ popup: what can be pinned goes on the bar and stays there; then it opens.
+  pick(id, cx) {
+    if (PINNABLE.has(id)) this.setPinned(withPin(this.pinned, id), cx);
+    if (id === "editor") { if (this.hasEditor) this.editorAction(focused()?.tab, "toggle-editor"); }
+    else this.togglePanel(id, cx);
+  }
+
   // names: the toolbar and the Git shortcut use the same panel switch. Search opens
   // through `project-search`, which takes the keyboard; Git is the Changes slot's `git-panel`.
   togglePanel(id, cx, requiredMod) {
     const root = layout(), panel = findNode(root, "panel"), body = findNode(panel, "panel-body");
-    const tools = panelTools(body, shared("workspace.panels")), button = [...tools.main, ...tools.more].find(b => b.id === id);
+    const tools = panelTools(body, shared("workspace.panels"), this.pinned), button = [...tools.main, ...tools.more].find(b => b.id === id);
     if (!button || (requiredMod && button.mod !== requiredMod)) return;
     const space = spaces().find(p => p.active);
     if (shownPanel(panel, body) === id) this.choosePanel(space, null, cx);
@@ -434,7 +454,7 @@ export default class Tabs extends View {
     }
     // names: measure, restore and draw the same panels, even when only icons fit.
     setCount("commissions", waitingOf(shared("commissions")));
-    const { main, more: moreTools, enabled } = panelTools(body, shared("workspace.panels"));
+    const { main, more: moreTools, enabled } = panelTools(body, shared("workspace.panels"), this.pinned);
     const buttons = [...main, ...moreTools];
     const countOf = button => { const n = button.count?.(); return Number.isFinite(n) && n > 0 ? n : 0; };
     const editor = Boolean(this.hasEditor && selected);
@@ -454,7 +474,7 @@ export default class Tabs extends View {
     // Keep room for the active tab before giving any of it to the panels.
     // names: the main buttons are pills with a label and a count; the rest go behind one ⋯ button.
     // Labels when they fit, else icons, else Editor and the main panels join the ⋯ popup (see fitPanels()).
-    const fit = fitPanels({ room: tabRoom - 110, main, more: moreTools, editor, labels: toolbarLabels(shared(TOOLBAR_LABELS)), count: countOf });
+    const fit = fitPanels({ room: tabRoom - 110, main, more: moreTools, editor, labels: toolbarLabels(shared(TOOLBAR_LABELS)), count: countOf, pinned: this.pinned });
     const panelLabels = fit.mode === "labels";
     const panelIcons = fit.mode !== "popup";
     const popupItems = [...fit.popup, ...(fit.tail ?? []), ...moreTools.map(b => ({ ...b, group: "more" }))];
@@ -584,7 +604,17 @@ export default class Tabs extends View {
       const { id, label, icon, toggle } = button;
       const on = panel && !panel.hidden && body?.active === id;
       const n = countOf(button), words = countWords(id, n);
-      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx), panelLabels ? null : tipOf(n ? `${label}: ${words}` : label, toggle, bindings), n, words);
+      // names: Editor, once pinned, is a pill too: on while this tab's editor is open.
+      const editorPill = id === "editor";
+      const click = editorPill ? () => this.editorAction(selected, "toggle-editor") : (_e, cx) => this.togglePanel(id, cx);
+      const tip = panelLabels ? null : tipOf(n ? `${label}: ${words}` : label, editorPill ? "toggle-editor" : toggle, bindings);
+      return toolButton(`panel-${id}`, label, icon, editorPill ? editorOpen : on, click, tip, n, words)
+        // names: a pinned pill's right-click menu has Unpin, which puts it back into the ⋯ popup.
+        .when(Boolean(button.pinned), el => el.on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: 41, at: "pointer",
+            props: { items: [{ id: `unpin-${id}`, label: `Unpin ${label}`, icon: "mods/workspace-chrome/pin-off.svg", command: `unpin-${id}`, group: "more" }] } });
+        }));
     };
     // names: the ⋯ button lists the other panels in the tabs-more popup, which runs tabs-names.panel-<id>.
     const moreOn = panel && !panel.hidden && popupItems.some(b => b.id === body?.active);
@@ -595,7 +625,9 @@ export default class Tabs extends View {
       .border_1().border_color(moreOn ? t.border : t.chrome + "00").when(moreOn, el => el.bg(t.raised)).text_color(moreOn ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(() => openOverlay({ mod: "tabs-more", kind: "popup", width: 200, height: popupItems.length * 31 + 10 + (fit.popup.length && (moreTools.length || fit.tail?.length) ? 7 : 0), at: "pointer",
-        props: { items: popupItems.map(b => ({ id: b.id, label: b.label, icon: b.icon, command: b.command, group: b.group,
+        // names: a pick of what can be pinned runs pick-<id> (pins it, then opens it); Files and Changes, folded
+        // in on a narrow bar, keep their own command.
+        props: { items: popupItems.map(b => ({ id: b.id, label: b.label, icon: b.icon, command: PINNABLE.has(b.id) && !b.pinned ? `pick-${b.id}` : b.command, group: b.group,
           count: countOf(b), words: countWords(b.id, countOf(b)),
           on: b.id === "editor" ? editorOpen : Boolean(panel && !panel.hidden && body?.active === b.id) })) } }))
       .child(svg("mods/tabs-names/more.svg").size(15))

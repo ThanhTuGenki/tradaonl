@@ -68,7 +68,22 @@ export function countPorcelain(stdout) {
   return stdout.split("\n").filter(line => line.trim()).length;
 }
 
-export function panelTools(body, workspace) {
+// Pins: panels of the more group, and Editor, that a pick in the ⋯ popup put on the bar (Pin, below).
+// Kept in this mod's localStorage `pinned`, in the order picked; right-click a pinned pill to unpin it.
+export const PINNABLE = new Set(["editor", ...definitions.filter(d => d.group === "more").map(d => d.id)]);
+// The stored pins, read safely: a list of pinnable ids, each once. Anything else is no pins.
+export function pinnedList(text) {
+  try {
+    const value = JSON.parse(text ?? "[]");
+    return Array.isArray(value) ? [...new Set(value.filter(id => PINNABLE.has(id)))] : [];
+  } catch { return []; }
+}
+export const withPin = (list, id) => PINNABLE.has(id) && !list.includes(id) ? [...list, id] : list;
+export const withoutPin = (list, id) => list.filter(x => x !== id);
+
+// `pinned`: the pinned ids. A pinned panel of the more group goes to the end of main, in pin order,
+// marked `pinned`; a pin whose panel is not there shows nothing (and stays stored).
+export function panelTools(body, workspace, pinned = []) {
   // Keep other panels a personal layout lists for restoration, without inventing buttons for them.
   const enabled = new Set(workspace ?? ["files", "changes"]);
   const main = [], more = [];
@@ -83,7 +98,8 @@ export function panelTools(body, workspace) {
     enabled.add(button.id);
     (button.group === "main" ? main : more).push(button.variant && button.variant.mod === mod ? { ...button, ...button.variant } : button);
   }
-  return { main, more, enabled };
+  const pins = (pinned ?? []).map(id => more.find(b => b.id === id)).filter(Boolean);
+  return { main: [...main, ...pins.map(b => ({ ...b, pinned: true }))], more: more.filter(b => !pins.includes(b)), enabled };
 }
 
 // How the panel buttons share `room` px (what the tab strip leaves once the active tab has its minimum).
@@ -93,8 +109,19 @@ export function panelTools(body, workspace) {
 // popup (`tail`), or the main group when the main panels are in the popup too.
 // `count(button)` is the badge number of a button (0: none). `need` says how much room each mode takes.
 export const EDITOR_ITEM = { id: "editor", label: "Editor", icon: "mods/workspace-chrome/square-pen.svg", command: "toggle-editor", group: "main" };
-export function fitPanels({ room, main, more, editor, labels, count = () => 0 }) {
+// A pinned Editor (`pinned` holds "editor") is a pill of the bar like a pinned panel, at its place
+// among the pins, and is no longer in the popup's more group.
+export function fitPanels({ room, main: panels, more, editor, labels, count = () => 0, pinned = [] }) {
   const moreWidth = MORE_WIDTH + EDITOR_GAP;
+  const editorPinned = Boolean(editor) && (pinned ?? []).includes("editor");
+  let main = panels;
+  if (editorPinned) {
+    const at = pinned.indexOf("editor");
+    const after = panels.findIndex(b => b.pinned && pinned.indexOf(b.id) > at);
+    const pill = { ...EDITOR_ITEM, width: EDITOR_WIDTH, pinned: true };
+    main = after < 0 ? [...panels, pill] : [...panels.slice(0, after), pill, ...panels.slice(after)];
+  }
+  editor = editor && !editorPinned;
   const need = {
     labels: main.reduce((sum, b) => sum + b.width + (count(b) > 0 ? COUNT_WIDTH : 0) + EDITOR_GAP, moreWidth),
     popup: moreWidth,

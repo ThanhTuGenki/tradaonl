@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, fitPanels, setCount, waitingOf, countWords, badgeText, moreBadge } from "./panels.js";
+import { panelTools, toolbarLabels, countPorcelain, statusArgs, filterArgs, filtersOk, fitPanels, setCount, waitingOf, countWords, badgeText, moreBadge, pinnedList, withPin, withoutPin, EDITOR_WIDTH, PINNABLE } from "./panels.js";
 import { formatShortcut } from "./shortcut.js";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
@@ -163,7 +163,7 @@ test("a repository's own git filter hides the Changes count; global ones and no 
     const calls = [];
     const counts = { changes: 9 };
     const host = {
-      View: class {}, countPorcelain, statusArgs, filterArgs, filtersOk, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
+      View: class {}, countPorcelain, statusArgs, filterArgs, filtersOk, PINNABLE: new Set(), pinnedList: () => [], withPin: l => l, withoutPin: l => l, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
       spaces: () => [{ active: true, machine: null }], focused: () => ({ cwd: "/a" }),
       exec: async (cmd, args) => { calls.push(args); return args.includes("config") ? config : { code: 0, stdout: " M x\n?? y\n" }; },
     };
@@ -196,7 +196,7 @@ test("a git answer for a folder that is no longer the current one is dropped", a
   let focus = "/a", release, counts = { changes: 7 };
   const { statusArgs: args } = { statusArgs };
   const host = {
-    View: class {}, countPorcelain, statusArgs: args, filterArgs, filtersOk, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
+    View: class {}, countPorcelain, statusArgs: args, filterArgs, filtersOk, PINNABLE: new Set(), pinnedList: () => [], withPin: l => l, withoutPin: l => l, getCount: id => counts[id], setCount: (id, n) => { counts[id] = n; },
     spaces: () => [{ active: true, machine: null }], focused: () => ({ cwd: focus }),
     exec: (cmd, a) => a.includes("config") ? Promise.resolve({ code: 0, stdout: "" }) : new Promise(resolve => { release = () => resolve({ code: 0, stdout: " M x\n" }); }),
   };
@@ -304,4 +304,71 @@ test("CI stands after Issues, with its own icon and Ctrl+Cmd+A, only while its b
   const windows = JSON.parse(readFileSync(new URL("../../../../keys.windows.json", import.meta.url), "utf8"));
   assert.equal(keys["layout:tradaonl"]["ctrl-cmd-a"], "tabs-names.toggle-ci");
   assert.equal(windows["layout:tradaonl"]["alt-shift-a"], "tabs-names.toggle-ci");
+});
+
+test("a picked panel of the more group is pinned: it leaves ⋯ for the bar, after Files and Changes, in the order picked", () => {
+  const issues = { id: "issues", content: { mod: "issues" } }, ci = { id: "ci", content: { mod: "ci-dash" } };
+  const tools = panelTools({ children: [files, changes, search, issues, ci] }, null, ["ci", "search"]);
+  assert.deepEqual(tools.main.map(b => b.id), ["files", "changes", "ci", "search"]);
+  assert.deepEqual(tools.main.map(b => Boolean(b.pinned)), [false, false, true, true]);
+  assert.deepEqual(tools.more.map(b => b.id), ["issues"]);
+  // A pin whose panel is not there (switched off, not installed) shows nothing and keeps its place.
+  assert.deepEqual(panelTools({ children: [files, changes] }, null, ["ci"]).main.map(b => b.id), ["files", "changes"]);
+});
+
+test("pins are read safely and only for panels that can be pinned", () => {
+  assert.deepEqual(pinnedList(null), []);
+  assert.deepEqual(pinnedList("not json"), []);
+  assert.deepEqual(pinnedList('{"a":1}'), []);
+  assert.deepEqual(pinnedList('["ci","files","nope","ci","editor"]'), ["ci", "editor"], "Files, unknown ids and repeats are dropped");
+  assert.deepEqual(withPin(["ci"], "hub"), ["ci", "hub"]);
+  assert.deepEqual(withPin(["ci"], "ci"), ["ci"]);
+  assert.deepEqual(withPin(["ci"], "files"), ["ci"], "a main panel is never a pin");
+  assert.deepEqual(withoutPin(["ci", "hub"], "ci"), ["hub"]);
+});
+
+test("a pinned Editor is a pill on the bar at its place among the pins, and leaves the popup", () => {
+  const tools = panelTools({ children: [files, changes, search] }, null, ["editor", "search"]);
+  const fit = fitPanels({ room: 800, main: tools.main, more: tools.more, editor: true, labels: true, pinned: ["editor", "search"] });
+  assert.equal(fit.mode, "labels");
+  assert.deepEqual(fit.pills.map(b => b.id), ["files", "changes", "editor", "search"]);
+  assert.equal(fit.pills[2].width, EDITOR_WIDTH);
+  assert.deepEqual(fit.tail, []);
+  // Narrow: every pill, the pinned ones too, folds into the popup, Editor in its pinned place.
+  const narrow = fitPanels({ room: 40, main: tools.main, more: tools.more, editor: true, labels: true, pinned: ["editor", "search"] });
+  assert.deepEqual(narrow.popup.map(b => b.id), ["files", "changes", "editor", "search"]);
+  // Without a tab selected there is no Editor to pin.
+  assert.deepEqual(fitPanels({ room: 800, main: tools.main, more: tools.more, editor: false, labels: true, pinned: ["editor"] }).pills.map(b => b.id), ["files", "changes", "search"]);
+});
+
+test("a pick in ⋯ pins and opens it, an unpin puts it back, and both are stored", () => {
+  const stored = new Map(), toggled = [], edited = [];
+  const host = {
+    View: class {}, PINNABLE, pinnedList, withPin, withoutPin, checking: () => false, focused: () => ({ tab: "t1" }),
+    localStorage: { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
+  };
+  const { Tabs } = functionsFrom(new URL("./main.js", import.meta.url), host, ["Tabs"]);
+  const view = new Tabs();
+  view.pinned = [];
+  view.hasEditor = true;
+  view.togglePanel = id => toggled.push(id);
+  view.editorAction = (tab, command) => edited.push([tab, command]);
+  const cx = { notify() {} };
+  view.pick("ci", cx);
+  view.pick("editor", cx);
+  view.pick("ci", cx);
+  assert.deepEqual(view.pinned, ["ci", "editor"], "pinned once, in the order picked");
+  assert.equal(stored.get("pinned"), '["ci","editor"]');
+  assert.deepEqual(toggled, ["ci", "ci"], "each pick also opens (or closes) it, as a click");
+  assert.deepEqual(edited, [["t1", "toggle-editor"]]);
+  view.pick("files", cx);
+  assert.deepEqual(view.pinned, ["ci", "editor"], "a main panel is never pinned");
+  view.setPinned(withoutPin(view.pinned, "ci"), cx);
+  assert.equal(stored.get("pinned"), '["editor"]');
+});
+
+test("the popup's items pick (pin) what can be pinned, and a pinned pill offers Unpin on right-click", () => {
+  const source = readFileSync(new URL("./main.js", import.meta.url), "utf8");
+  assert.match(source, /command: PINNABLE\.has\(b\.id\) && !b\.pinned \? `pick-\$\{b\.id\}` : b\.command/);
+  assert.match(source, /button\.pinned[\s\S]{0,200}on_mouse_down\("right"[\s\S]{0,400}command: `unpin-\$\{id\}`/);
 });

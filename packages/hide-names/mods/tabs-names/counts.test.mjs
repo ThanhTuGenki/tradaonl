@@ -37,7 +37,7 @@ function mount(mode, main = [commissions, files, git]) {
     ScrollHandle: { new: () => ({ scroll_to_item() {} }) },
     SIDEBAR: { id: "sidebar" }, DEFAULT_SIDEBAR_WIDTH: 252, expanded: () => true, findNode: () => null, sidebarMode: () => "rail", rememberWidth() {},
     panelTools: () => ({ main, more: [search], enabled: new Set() }), toolbarLabels: value => value !== false, fitPanels, TOOL_ICON_WIDTH: 28,
-    countWords, badgeText, moreBadge,
+    countWords, badgeText, moreBadge, PINNABLE: new Set(), pinnedList: () => [], withPin: l => l, withoutPin: l => l,
     statusArgs: () => [], filterArgs: () => [], filtersOk: () => true, setCount() {}, getCount: () => null, waitingOf: () => null,
     exec: async () => ({ code: 1, stdout: "" }), agents: () => [], goodie: () => null, toggleSidebar() {},
     spaces: () => [{ id: "s1", active: true, tabs }],
