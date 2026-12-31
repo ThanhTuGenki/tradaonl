@@ -169,20 +169,44 @@ export function forPullAgent(repo, p, most = Infinity, trusted = true) {
   return withBody(`${lines.join("\n")}\n\nDescription:`, p.body, most, trusted);
 }
 
-// The pull request by someone outside the repository whose head a checkout is on (`at`: { oid, branch }, from
-// `git rev-parse HEAD --abbrev-ref HEAD`), or null. An agent started there would load that branch's agent
-// instructions, hooks and MCP servers. The commit always counts. The branch name counts for a branch of
-// this repository, and for a fork's as `gh pr checkout` may name it (`owner/branch`, `owner-branch`), or as
-// itself unless it is the base's name: a fork's `main` must not stop every launch from one's own `main`.
-export function outsiderHead(pulls, at) {
-  return pulls.find(p => {
-    if (p.outsider === false) return false;
-    if (p.headOid && p.headOid === at.oid) return true;
-    if (!p.head) return false;
-    const owner = p.headRepo?.split("/")[0];
-    const names = !p.cross ? [p.head] : [...(owner ? [`${owner}/${p.head}`, `${owner}-${p.head}`] : []), ...(p.head !== p.base ? [p.head] : [])];
-    return names.includes(at.branch);
-  }) ?? null;
+// The open pull request by someone outside the repository whose branch, in this repository, has the name of
+// the branch a checkout is on, or null. Only a branch of this repository: there the name is that pull
+// request's alone. A fork's branch name says nothing about a local branch of the same name (one's own
+// `develop` beside a fork's `develop`), and anyone could open such a pull request to block launches.
+export function outsiderBranch(pulls, branch) {
+  return pulls.find(p => p.outsider !== false && !p.cross && p.head && p.head === branch) ?? null;
+}
+
+// Of the pull requests GitHub lists as containing a commit (hub.js, commitPulls()), those that block a launch:
+// not merged (a merged one passed a maintainer) and by someone who is not the repository's owner, a member,
+// a collaborator or the reader (`viewer`).
+export const blockingPulls = (list, viewer) => list.filter(p => !p.merged_at && isOutsider(p.author_association) && !(viewer && p.user === viewer));
+
+// What `git rev-list --parents HEAD --not --remotes=<remote>` says, for the launch guard: `local`, the commits
+// of HEAD on no fetched branch of the repository, newest first, and `under`, the fetched commits they grow
+// from (their parents outside `local`). With no local commit, `under` is HEAD (`head`) itself.
+export function localCommits(out, head) {
+  const rows = out.split("\n").filter(Boolean).map(line => line.split(" "));
+  const local = rows.map(r => r[0]), mine = new Set(local);
+  const under = local.length ? [...new Set(rows.flatMap(r => r.slice(1)).filter(c => !mine.has(c)))] : [head];
+  return { local, under };
+}
+
+// What `git worktree list --porcelain` says: [{ path, branch }], `branch` without `refs/heads/`, null when detached.
+export function worktreesOf(porcelain) {
+  const out = [];
+  for (const line of porcelain.split("\n")) {
+    if (line.startsWith("worktree ")) out.push({ path: line.slice(9), branch: null });
+    else if (line.startsWith("branch refs/heads/") && out.length) out.at(-1).branch = line.slice(18);
+  }
+  return out;
+}
+
+// A branch name no local branch has (`taken`): the name, else `-2`, `-3`… after it. A new worktree for an
+// issue then always grows from the checkout's HEAD, which was checked, never from a branch that was there.
+export function freeBranch(name, taken) {
+  if (!taken.has(name)) return name;
+  for (let k = 2; ; k++) if (!taken.has(`${name}-${k}`)) return `${name}-${k}`;
 }
 
 // Can the pull request be checked out in a worktree of this repository? `{ branch }` for one whose head is

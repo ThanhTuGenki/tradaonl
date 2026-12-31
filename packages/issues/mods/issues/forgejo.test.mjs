@@ -503,6 +503,20 @@ test("the panel shows and changes the issues of a Forgejo repository, and names 
   assert.ok(menu.rows(app.commands.at(-1)[1].props.menu).some(r => r.label === "Open on Forgejo"));
 });
 
+test("Forgejo can't say which pull requests hold a commit: an agent starts only from a commit already on origin's default branch", async () => {
+  const { panel: it, cx } = await panel({ issues: [issue(7)] });
+  it.startWith = { agent: "claude", name: "Claude Code", place: "tab" };
+  const start = async () => { it.launch(it.issues[0], cx); await settle(); return app.commands.splice(0).filter(c => c[0] === "tab.new").length; };
+  assert.equal(await start(), 1, "on origin/main or under it");
+  assert.deepEqual(app.asks, [], "GitHub is not asked");
+  app.onDefault = false;
+  assert.equal(await start(), 0);
+  assert.match(it.failed.get(7), /^Forgejo can't say which pull requests hold this checkout's commit, so the panel starts agents only from a commit already on origin\/main, and this one isn't\. /);
+  app.originHead = null;
+  assert.equal(await start(), 0);
+  assert.match(it.failed.get(7), /^Couldn't read origin's default branch \(`git remote set-head origin --auto` sets it\) \(fatal: /);
+});
+
 test("an exclusive label shows without the one it replaced, also before the next read", async () => {
   const [todo, done] = ["Status/Todo", "Status/Done"].map((name, k) => label(k + 1, name, { exclusive: true })), bug = label(3, "bug");
   const { panel: it, cx, s } = await panel({ labels: [todo, done, bug], issues: [issue(7, { labels: [bug, todo] })] });

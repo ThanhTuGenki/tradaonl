@@ -28,6 +28,9 @@ export const loginOf = forgejo.loginOf;
 
 // Pull requests are read from GitHub only: null for a Forgejo repository.
 export const readPulls = (repo, ...rest) => forgejo.is(repo) ? null : hub.readPulls(repo, ...rest);
+// GitHub only too: which pull requests hold a commit, and the login (main.js, guardLaunch()).
+export const commitPulls = hub.commitPulls;
+export const viewerLogin = hub.viewerLogin;
 export const readIssues = (repo, ...rest) => forgeOf(repo).readIssues(repo, ...rest);
 export const readIssue = (repo, ...rest) => forgeOf(repo).readIssue(repo, ...rest);
 export const writeIssue = (repo, ...rest) => forgeOf(repo).writeIssue(repo, ...rest);

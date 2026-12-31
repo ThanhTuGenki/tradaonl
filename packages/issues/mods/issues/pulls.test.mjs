@@ -169,8 +169,12 @@ test("the Pull requests tab writes nothing to GitHub: its read is one GraphQL qu
   assert.doesNotMatch(source("pulls.js"), /(^|[^.\w])exec\(|from "herdr"|"-X"|mutation|--method/m);
   assert.doesNotMatch(source("main.js"), /exec\("gh"|"-X"|mutation|--method|"push"|"pr", "(merge|review|comment|edit|close|ready)"/);
   // The git commands of a worktree: a fetch, a new local branch, and reads.
-  const git = [...source("main.js").matchAll(/exec\("git", \["([a-z-]+)"/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(git)].sort(), ["for-each-ref", "remote", "rev-parse", "show-ref"]);
+  const git = [...source("main.js").matchAll(/(?:exec\("git", |git\()\["([a-z-]+)"/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(git)].sort(), ["for-each-ref", "merge-base", "remote", "rev-list", "rev-parse", "show-ref", "worktree"]);
+  // The launch guard's question to GitHub is a GET: no method, and no field (which would make it a POST).
+  const asked = hub.slice(hub.indexOf("export async function commitPulls"), hub.indexOf("// `gh api` on the host of `repo`."));
+  assert.match(asked, /commits\/\$\{oid\}\/pulls\?per_page=100`, "--jq"/);
+  assert.doesNotMatch(asked, /"-X"|--method|"-f"|"-F"|--field|--raw-field|--input/);
   assert.deepEqual([...source("pulls.js").matchAll(/\[\["?([a-z]+)"?, |\["(branch)", "--track"/g)].map(m => m[1] ?? m[2]), ["fetch", "branch"]);
 });
 
@@ -499,54 +503,120 @@ test("a tab whose read failed is read again on coming back to it, and a failed l
   app.exec = run;
 });
 
-test("no agent starts from a checkout on an outsider's pull request, for an issue or a pull request; a failed read refuses too", async () => {
-  const outsider = { author: { login: "bot" }, authorAssociation: "NONE", headRefName: "deps/update", headRefOid: "badc0de" };
-  const p = await onPulls({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })], pulls: [pr(1, outsider), pr(2)] });
-  const [, member] = p.panel.pulls;
-  const started = () => app.commands.splice(0).map(([kind, spec]) => kind === "tab.new" ? spec.name : spec.mod);
-  // On the outsider's branch, by name: the worktree Check out made, or a checkout switched to it.
-  app.head = { oid: "1234", branch: "deps/update" };
-  p.panel.begin(member, p.cx); await settle();
-  assert.deepEqual(started(), []);
-  assert.match(p.panel.failed.get(2), /^This checkout is on the branch of pull request #1 by @bot, who is not a member of me\/a\. .*Start it from a checkout on another branch\.$/);
-  // On its commit, on another branch name: an issue is refused too.
-  app.head = { oid: "badc0de", branch: "detached-copy" };
-  p.panel.setTab("issues", p.cx); await settle();
-  const issue = p.panel.issues[0];
-  p.panel.begin(issue, p.cx); await settle();
-  assert.deepEqual(started(), []);
-  assert.match(p.panel.failed.get(3), /^This checkout is on the branch of pull request #1/);
-  // A worktree place is refused as well: what it would branch from is this checkout.
+// What GitHub lists for a commit (`GET repos/{o}/{r}/commits/{sha}/pulls`).
+const listed = (number, user, association, more = {}) => ({ number, state: "open", merged_at: null, author_association: association, user, ...more });
+const startedOf = () => app.commands.splice(0).map(([kind, spec]) => kind === "tab.new" ? spec.name : `${spec.mod} ${spec.props.branch}`);
+
+test("every launch asks GitHub which pull requests hold HEAD's commit, and refuses an outsider's that isn't merged", async () => {
+  // No pull request list was ever read: the Issues tab only.
+  const p = await open({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })] });
+  const issue = p.panel.issues[0], start = async () => { p.panel.begin(issue, p.cx); await settle(); return startedOf(); };
+  // Nothing holds it: it starts, after asking.
+  assert.deepEqual(await start(), ["#3 t3"]);
+  assert.deepEqual(app.asks.splice(0), ["repos/me/a/commits/c0ffee0/pulls?per_page=100"]);
+  // An outsider's pull request, closed without being merged: refused, and said what was found.
+  app.commitPulls.c0ffee0 = [listed(9, "eve", "NONE", { state: "closed" })];
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(3), /^GitHub lists this checkout's commit c0ffee0 in pull request #9 by @eve, who is not a member of me\/a, and it was closed without being merged\. An agent started here would load .*Start it from a checkout on another branch\.$/);
+  // Open: refused too.
+  app.commitPulls.c0ffee0 = [listed(9, "eve", "CONTRIBUTOR")];
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(3), /#9 by @eve, .* and it is open without being merged\./);
+  // Merged: a maintainer took it in. A member's, and the reader's own, count neither.
+  for (const list of [[listed(9, "eve", "NONE", { state: "closed", merged_at: "2026-12-01T00:00:00Z" })], [listed(8, "dev", "MEMBER")], [listed(7, "me", "NONE")], [listed(6, "o", "OWNER"), listed(5, "c", "COLLABORATOR")]]) {
+    app.commitPulls.c0ffee0 = list;
+    assert.deepEqual(await start(), ["#3 t3"], JSON.stringify(list));
+  }
+  // Commits made here, on top of an outsider's fetched branch: each is asked about, and the one under them.
+  app.head = { oid: "aaaa111", branch: "main" }; app.local = ["aaaa111 bbbb222", "bbbb222 c0ffee0"];
+  app.commitPulls = { aaaa111: null, bbbb222: null, c0ffee0: [listed(9, "eve", "NONE")] }; app.asks = [];
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(3), /^GitHub lists commit c0ffee0, under this checkout's HEAD, in pull request #9 by @eve/);
+  assert.deepEqual(app.asks.map(a => a.split("/")[4]), ["aaaa111", "bbbb222", "c0ffee0"]);
+  app.commitPulls.c0ffee0 = [];
+  assert.deepEqual(await start(), ["#3 t3"], "made here, on a branch nobody's pull request holds");
+  // A commit on no fetched branch that GitHub knows: a fork's pull request's, which GitHub doesn't list by commit.
+  app.commitPulls.bbbb222 = [];
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(3), /^Commit bbbb222, under this checkout's HEAD, is on no branch of me\/a that this checkout fetched, yet GitHub knows it: it may come from a fork's pull request/);
+  // A fetched commit GitHub doesn't know: refused.
+  app.commitPulls = { aaaa111: null, bbbb222: null, c0ffee0: null };
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(3), /^GitHub doesn't know commit c0ffee0, under this checkout's HEAD, though this checkout has it from me\/a/);
+  // Too many commits to ask about.
+  app.local = Array.from({ length: 31 }, (_, k) => `${(k + 1).toString(16).padStart(7, "a")} ${(k + 2).toString(16).padStart(7, "a")}`);
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(3), /^This checkout has more than 30 commits on no branch of me\/a/);
+  // The question fails, or HEAD can't be read: refused, and said so.
+  app.head = { oid: "c0ffee0", branch: "main" }; app.local = []; app.commitPulls = {}; app.commitFails = true;
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(3), /^Couldn't ask GitHub which pull requests hold this checkout's commit c0ffee0 \(gh: Bad credentials \(HTTP 401\)\), so no agent was started\.$/);
+  app.commitFails = false; app.headFails = true;
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(3), /^Couldn't read which commit this checkout is on \(fatal: not a git repository\), so no agent was started\.$/);
+  // A worktree start is guarded the same way: it would grow from this HEAD.
+  app.headFails = false; app.commitPulls.c0ffee0 = [listed(9, "eve", "NONE")];
   p.panel.startWith = { ...claude, place: "worktree" };
-  p.panel.begin(issue, p.cx); await settle();
-  assert.deepEqual(started(), []);
-  // A normal branch: both start.
-  app.head = { oid: "c0ffee", branch: "main" }; p.panel.startWith = claude;
-  p.panel.begin(issue, p.cx); await settle();
-  p.panel.setTab("pulls", p.cx); await settle();
-  p.panel.begin(p.panel.pulls[1], p.cx); await settle();
-  assert.deepEqual(started(), ["#3 t3", "PR #2 p2"]);
-  // A member's own branch is no reason to refuse.
-  app.head = { oid: "oid2", branch: "b2" };
-  p.panel.begin(p.panel.pulls[1], p.cx); await settle();
-  assert.deepEqual(started(), ["PR #2 p2"]);
-  // The read fails: refused, and said so.
-  app.headFails = true;
-  p.panel.begin(p.panel.pulls[1], p.cx); await settle();
-  assert.deepEqual(started(), []);
-  assert.match(p.panel.failed.get(2), /^Couldn't read which branch this checkout is on \(fatal: not a git repository\), so no agent was started\.$/);
+  assert.deepEqual(await start(), []);
 });
 
-test("an outsider's head: its commit always, its branch name as gh may name it, never a fork's base name", () => {
-  const fork = one(5, { isCrossRepository: true, headRepository: { name: "a", owner: { login: "kai" } }, headRefName: "main", headRefOid: "f00d", author: { login: "kai" }, authorAssociation: "NONE" });
-  const forkFeat = one(6, { isCrossRepository: true, headRepository: { name: "a", owner: { login: "kai" } }, headRefName: "feat", author: { login: "kai" }, authorAssociation: "NONE" });
-  const member = one(7, { headRefName: "b7" });
-  const list = [fork, forkFeat, member];
-  const hit = (oid, branch) => pulls.outsiderHead(list, { oid, branch })?.number ?? null;
-  assert.equal(hit("x", "main"), null, "one's own main is not a fork's main");
-  assert.equal(hit("f00d", "main"), 5, "but its commit is");
-  assert.equal(hit("x", "kai/main"), 5);
-  assert.equal(hit("x", "feat"), 6);
-  assert.equal(hit("x", "kai-feat"), 6);
-  assert.equal(hit("x", "b7"), null, "a member's branch");
+test("a fork's branch named like one's own doesn't block it; a same-repository outsider branch's name does", async () => {
+  const fork = { author: { login: "eve" }, authorAssociation: "NONE", isCrossRepository: true, headRepository: { name: "a", owner: { login: "eve" } }, headRefName: "develop", headRefOid: "dead000" };
+  const own = { author: { login: "bot" }, authorAssociation: "NONE", headRefName: "deps/update", headRefOid: "badc0de" };
+  const p = await onPulls({ kept: { start: claude }, pulls: [pr(1, fork), pr(2), pr(4, own)] });
+  const member = p.panel.pulls.find(x => x.number === 2), start = async () => { p.panel.begin(member, p.cx); await settle(); return startedOf(); };
+  // R1: the owner's own develop, while eve's develop → main is open.
+  app.head = { oid: "c0ffee0", branch: "develop" };
+  assert.deepEqual(await start(), ["PR #2 p2"]);
+  // A branch of this repository is that pull request's alone.
+  app.head = { oid: "1234abc", branch: "deps/update" };
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.failed.get(2), /^This checkout's branch deps\/update is the branch of pull request #4 by @bot, who is not a member of me\/a\. /);
+  assert.equal(pulls.outsiderBranch(p.panel.pulls, "develop"), null);
+});
+
+test("a checkout made with Check out anyway is refused for good, by its branch or its folder, after a restart too", async () => {
+  const outsider = { author: { login: "bot" }, authorAssociation: "NONE", headRefName: "x/y", headRefOid: "badc0de" };
+  const p = await onPulls({ kept: { start: claude }, pulls: [pr(1, outsider)] });
+  p.panel.checkOut(p.panel.pulls[0], p.cx, true); await settle();
+  assert.deepEqual(startedOf(), ["worktree x/y"]);
+  const kept = JSON.parse(stored.getItem("outsiders"));
+  assert.deepEqual(kept.map(o => [o.branch, o.oid, o.number, o.author]), [["x/y", "badc0de", 1, "bot"]]);
+  // After a restart, with no list read, and GitHub listing nothing for the commit (closed, rebased, forgotten).
+  const q = await open({ kept: { start: claude, outsiders: kept }, issues: [node(3, { authorAssociation: "MEMBER" })] });
+  const issue = q.panel.issues[0], start = async () => { q.panel.begin(issue, q.cx); await settle(); return startedOf(); };
+  app.head = { oid: "c0ffee0", branch: "x/y" };
+  assert.deepEqual(await start(), []);
+  assert.match(q.panel.failed.get(3), /^This checkout was made with Check out anyway for pull request #1 by @bot, who is not a member of me\/a \(branch x\/y\)\. /);
+  // Its folder, once git lists it, also when the branch there was renamed.
+  app.worktrees = "worktree /a\nbranch refs/heads/main\n\nworktree /w/x-y\nbranch refs/heads/x/y\n";
+  app.head = { oid: "c0ffee0", branch: "main" };
+  assert.deepEqual(await start(), ["#3 t3"], "another checkout starts");
+  assert.deepEqual(JSON.parse(stored.getItem("outsiders"))[0].paths, ["/w/x-y"]);
+  app.repos["/w/x-y"] = "me/a"; app.folder = "/w/x-y"; app.worktrees = "worktree /a\nbranch refs/heads/main\n\nworktree /w/x-y\nbranch refs/heads/renamed\n";
+  app.head = { oid: "c0ffee0", branch: "renamed" };
+  await q.draw(); await settle();
+  q.panel.begin(q.panel.issues[0], q.cx); await settle();
+  assert.deepEqual(startedOf(), []);
+  assert.match(q.panel.failed.get(3), /^This checkout was made with Check out anyway for pull request #1/);
+  // Kept within a bound.
+  for (let k = 0; k < 60; k++) q.panel.rememberOutsider("me/a", null, { number: k }, `b${k}`);
+  assert.equal(JSON.parse(stored.getItem("outsiders")).length, 50);
+});
+
+test("a worktree's destination: an issue's branch name that is taken gets a number, a pull request's local branch must be its own", async () => {
+  const p = await onPulls({ kept: { start: { ...claude, place: "worktree" } }, issues: [node(3, { authorAssociation: "MEMBER" })], pulls: [pr(2)], branches: ["issue-3-t3", "issue-3-t3-2", "b2"] });
+  p.panel.begin(p.panel.pulls[0], p.cx); await settle();
+  assert.deepEqual(startedOf(), []);
+  assert.match(p.panel.failed.get(2), /^A local branch b2 is already there, and it neither tracks origin\/b2 nor is at its commit/);
+  // At the fetched commit, or tracking it: used.
+  app.refOids = { "refs/heads/b2": "e1", "refs/remotes/origin/b2": "e1" };
+  p.panel.begin(p.panel.pulls[0], p.cx); await settle();
+  app.refOids = {}; app.upstreams = { b2: "origin/b2" };
+  p.panel.begin(p.panel.pulls[0], p.cx); await settle();
+  assert.deepEqual(startedOf(), ["worktree b2", "worktree b2"]);
+  p.panel.setTab("issues", p.cx); await settle();
+  p.panel.begin(p.panel.issues[0], p.cx); await settle();
+  assert.deepEqual(startedOf(), ["worktree issue-3-t3-3"]);
+  assert.deepEqual([pulls.freeBranch("a", new Set()), pulls.freeBranch("a", new Set(["a", "a-3"]))], ["a", "a-2"]);
 });

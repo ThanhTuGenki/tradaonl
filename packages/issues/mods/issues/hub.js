@@ -107,6 +107,26 @@ function parts(repo) {
   return { owner, name, host, base: `repos/${owner}/${name}` };
 }
 
+// The pull requests GitHub lists as containing a commit (`GET …/commits/{sha}/pulls`, open, closed and
+// merged), as [{ number, state, merged_at, author_association, user }], or null when GitHub doesn't know the
+// commit (a commit made here and not pushed). Read before every agent the panel starts (main.js,
+// guardLaunch()). A GET: the page size is in the address, since a `-f` field would make it a POST.
+export async function commitPulls(repo, root, on, oid) {
+  if (!/^[0-9a-f]{7,64}$/.test(oid)) throw new Error(`Not a commit: ${oid}`);
+  try {
+    const out = await api(repo, [`${parts(repo).base}/commits/${oid}/pulls?per_page=100`, "--jq", "[.[] | {number, state, merged_at, author_association, user: .user.login}]"], root, on);
+    return JSON.parse(out.trim() || "[]");
+  } catch (e) {
+    if (/No commit found|HTTP 422/.test(e.message)) return null;
+    throw e;
+  }
+}
+
+// The login `gh` reads with on that host.
+export async function viewerLogin(repo, root, on) {
+  return (await api(repo, ["user", "--jq", ".login"], root, on)).trim();
+}
+
 // `gh api` on the host of `repo`.
 const api = (repo, args, root, on) => gh(["api", "--hostname", parts(repo).host, ...args], root, on);
 

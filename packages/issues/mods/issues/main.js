@@ -23,11 +23,11 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState, TextareaState } from "gpui-base";
 import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys, knownAgents, notify } from "herdr";
-import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoName, keepLogin, loginOf } from "./forge.js";
+import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoName, keepLogin, loginOf, commitPulls, viewerLogin } from "./forge.js";
 import { fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, createLabel, addPriority, tidyBody, branchFor, startArgs, START_TEXT,
   inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
-import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, outsiderHead } from "./pulls.js";
+import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, outsiderBranch, blockingPulls, worktreesOf, freeBranch, localCommits } from "./pulls.js";
 import Menu, { token, waiting, take } from "./menu.js";
 import * as C from "./controls.js";
 
@@ -42,6 +42,8 @@ const KEEP_VIEWS = 60;         // repositories whose chosen view is remembered
 const KEEP_BYTES = 900 << 10;  // most UTF-8 bytes the kept issues and pull requests may take together (the store refuses a value over 1 MiB)
 const PULL_BYTES = 300 << 10;  // of these, most the kept pull requests may take
 const KEEP_TABS = 60;          // repositories whose chosen tab is remembered
+const KEEP_OUTSIDERS = 50;     // outsiders' checkouts made with Check out anyway, never launched from
+const MAX_LOCAL = 30;          // commits on no fetched branch that a launch asks GitHub about, one by one
 const CAPTION = 46;            // width of "Priority" and "Labels" in a card, so that what follows them lines up
 const AGE = 24;                // width of a row's age ("13h", "3mo"), so that every title ends at the same place
 const INSET = 8;               // where an issue starts: at its group heading's fold mark, not set in under the title
@@ -207,6 +209,9 @@ export default class Issues extends View {
     // Which tab's last read failed (`setTab` reads it again), and the question before checking out an
     // outsider's branch (`checkOut`): { number }.
     this.readFailed = { issues: false, pulls: false }; this.checkoutAsk = null;
+    // Checkouts made with Check out anyway for an outsider's pull request: [{ from, branch, oid, number,
+    // author, paths }] (rememberOutsider(), guardLaunch()).
+    this.outsiders = load("outsiders", []);
     for (const [from, { login }] of this.cache) {
       if (!login) continue;
       const [on, repo] = JSON.parse(from);
@@ -1173,10 +1178,11 @@ export default class Issues extends View {
         if (!agent) throw new Error(`${called ?? key} isn't installed on this machine. Choose another agent with the arrow beside Start.`);
         const literal = await this.literalArgs(on);
         const argv = literal ? startArgs(agent.run, text) : [...agent.run], name = `${pull ? "PR " : ""}#${number} ${i.title}`.slice(0, 40);
-        // A pull request's worktree is on its own branch, which git makes ready first (`readyBranch`).
-        const branch = place !== "worktree" ? null : pull ? await this.readyBranch(i, repo, root, on, "Start the agent in a new tab instead (the arrow beside Start).") : branchFor(i);
-        // Last, right before the start: the checkout must not be on an outsider's pull request (`safeCheckout`).
-        await this.safeCheckout(repo, root, on);
+        // The checkout it starts from, or that a new worktree grows from, holds nothing an outsider wrote (`guardLaunch`).
+        await this.guardLaunch(repo, root, on);
+        // A pull request's worktree is on its own branch, which git makes ready first (`readyBranch`); an
+        // issue's is a new branch from the checked HEAD (`issueBranch`).
+        const branch = place !== "worktree" ? null : pull ? await this.readyBranch(i, repo, root, on, "Start the agent in a new tab instead (the arrow beside Start).") : await this.issueBranch(i, root, on);
         if (!literal) {
           cx.write_to_clipboard(text);
           notify({ title: "GitHub", body: `The ${pull ? "pull request" : "issue"} is on the clipboard: paste it into ${agent.name}. On Windows its text is not put on a command line.`, level: "info", timeout: 9000 });
@@ -1196,20 +1202,96 @@ export default class Issues extends View {
   }
 
   // Before every agent this panel starts, for an issue or a pull request, in a tab or a worktree: the folder
-  // it starts from (`root`, also what a new worktree branches from) must not be on the head of a pull request
-  // by someone outside the repository, by its commit or its branch (`outsiderHead`): it would load that
-  // branch's agent instructions, hooks and MCP servers. That may be the worktree Check out made, or a checkout
-  // switched to it. Checked against the pull requests the panel has read for that repository and machine.
-  // A failed read refuses too: nothing starts without the answer.
-  async safeCheckout(repo, root, on) {
-    let r;
-    try { r = await exec("git", ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"], { cwd: root, on }); } catch (e) { r = { code: -1, stdout: "", stderr: String(e?.message ?? e) }; }
-    const [oid, branch] = r.code === 0 ? r.stdout.trim().split("\n") : [];
-    if (!oid || !branch) throw new Error(`Couldn't read which branch this checkout is on${(r.stderr || "").trim() ? ` (${r.stderr.trim()})` : ""}, so no agent was started.`);
-    const from = source(repo, on);
+  // it starts from (`root`, also what a new worktree branches from) must hold nothing written by someone
+  // outside the repository that no maintainer took in. An agent there would load that code's agent
+  // instructions, hooks and MCP servers. It goes by commits, asked of GitHub each time; a list the panel read
+  // is not needed. Every read that fails refuses: nothing starts without the answer. It covers only the
+  // agents this panel starts: one run by hand in such a checkout is not.
+  //  1. A checkout made with Check out anyway for an outsider's pull request (`outsiders`): refused for good,
+  //     by its branch, or by its folder once `git worktree list` shows it.
+  //  2. A branch of this repository named as an outsider's open pull request's (`outsiderBranch`).
+  //  3. GitHub, asked about HEAD's commit, or, when HEAD has commits on no branch of the repository that
+  //     this checkout fetched (`localCommits`), about each of those and the fetched commits under them. A
+  //     pull request holding one, by an outsider and not merged, refuses (`blockingPulls`). GitHub lists a
+  //     fork's pull requests by commit for none of them: a commit on no fetched branch that GitHub knows is
+  //     taken to be from a fork, and refuses; one it doesn't know (HTTP 422) was made here.
+  //     Forgejo can't say: there only a commit already on origin's default branch passes.
+  async guardLaunch(repo, root, on) {
+    const git = async (args, what) => {
+      let r;
+      try { r = await exec("git", args, { cwd: root, on }); } catch (e) { r = { code: -1, stdout: "", stderr: String(e?.message ?? e) }; }
+      if (what && r.code !== 0) throw new Error(`Couldn't read ${what}${(r.stderr || "").trim() ? ` (${r.stderr.trim()})` : ""}, so no agent was started.`);
+      return r;
+    };
+    const [oid, branch] = (await git(["rev-parse", "HEAD", "--abbrev-ref", "HEAD"], "which commit this checkout is on")).stdout.trim().split("\n");
+    if (!oid || !branch) throw new Error("Couldn't read which commit this checkout is on, so no agent was started.");
+    const from = source(repo, on), who = p => { const name = p.author ?? p.user; return name ? `@${name}` : "someone"; };
+    const refuse = found => { throw new Error(`${found} An agent started here would load its agent instructions, hooks and MCP servers, so none was started. Start it from a checkout on another branch.`); };
+    // 1. Remembered.
+    const mine = this.outsiders.filter(o => o.from === from);
+    if (mine.length) {
+      const trees = worktreesOf((await git(["worktree", "list", "--porcelain"], "this repository's worktrees")).stdout);
+      let learned = false;
+      for (const o of mine) for (const t of trees) if (t.branch === o.branch && !o.paths.includes(t.path)) { o.paths.push(t.path); learned = true; }
+      if (learned) store("outsiders", JSON.stringify(this.outsiders));
+      const o = mine.find(o => o.branch === branch || o.paths.includes(root));
+      if (o) refuse(`This checkout was made with Check out anyway for pull request #${o.number} by ${who(o)}, who is not a member of ${repoName(repo)} (branch ${o.branch}).`);
+    }
+    // 2. A branch of this repository that is an outsider's pull request's.
     const known = this.pullCache.get(from)?.pulls ?? (source(this.repo, this.on) === from ? this.pulls : []);
-    const p = outsiderHead(known, { oid, branch });
-    if (p) throw new Error(`This checkout is on the branch of pull request #${p.number}${p.author ? ` by @${p.author}` : ""}, who is not a member of ${repoName(repo)}. An agent started here would load that branch's agent instructions, hooks and MCP servers, so none was started. Start it from a checkout on another branch.`);
+    const named = outsiderBranch(known, branch);
+    if (named) refuse(`This checkout's branch ${branch} is the branch of pull request #${named.number} by ${who(named)}, who is not a member of ${repoName(repo)}.`);
+    // 3. Forgejo: no list of the pull requests holding a commit.
+    if (forgeName(repo) !== "GitHub") {
+      const top = (await git(["rev-parse", "--abbrev-ref", "origin/HEAD"], "origin's default branch (`git remote set-head origin --auto` sets it)")).stdout.trim();
+      const ancestor = await git(["merge-base", "--is-ancestor", "HEAD", top]);
+      if (ancestor.code === 1) refuse(`${forgeName(repo)} can't say which pull requests hold this checkout's commit, so the panel starts agents only from a commit already on ${top}, and this one isn't.`);
+      if (ancestor.code !== 0) throw new Error(`Couldn't compare this checkout with ${top}${(ancestor.stderr || "").trim() ? ` (${ancestor.stderr.trim()})` : ""}, so no agent was started.`);
+      return;
+    }
+    // 3. GitHub. The commits of HEAD on none of the repository's fetched branches, and those under them.
+    const remote = remoteFor(repo, (await git(["remote", "-v"], "this checkout's remotes")).stdout);
+    if (!remote) throw new Error(`No remote of this checkout is ${repoName(repo)}, so its commits can't be checked and no agent was started.`);
+    const { local, under } = localCommits((await git(["rev-list", "--parents", `--max-count=${MAX_LOCAL + 1}`, "HEAD", "--not", `--remotes=${remote}`], "this checkout's commits")).stdout, oid);
+    if (local.length > MAX_LOCAL) refuse(`This checkout has more than ${MAX_LOCAL} commits on no branch of ${repoName(repo)}, too many to ask GitHub about each. Push them, or start from another checkout.`);
+    const R = repoName(repo), short = c => c.slice(0, 7), name = c => c === oid ? `this checkout's commit ${short(c)}` : `commit ${short(c)}, under this checkout's HEAD,`;
+    let viewer = this.pullCache.get(from)?.viewer ?? (source(this.repo, this.on) === from ? this.viewer : null);
+    for (const c of [...local, ...under]) {
+      let list;
+      try { list = await commitPulls(repo, root, on, c); } catch (e) { throw new Error(`Couldn't ask GitHub which pull requests hold this checkout's commit ${short(c)} (${String(e?.message ?? e)}), so no agent was started.`); }
+      const fetched = !local.includes(c);
+      if (list === null) {
+        if (fetched) refuse(`GitHub doesn't know ${name(c)} though this checkout has it from ${R}, so the panel can't tell whose it is.`);
+        continue;   // made here and not pushed
+      }
+      if (!fetched && !list.length) refuse(`${name(c)[0].toUpperCase()}${name(c).slice(1)} is on no branch of ${R} that this checkout fetched, yet GitHub knows it: it may come from a fork's pull request, which GitHub doesn't list by commit.`);
+      let bad = blockingPulls(list, viewer);
+      if (bad.length && !viewer) {
+        try { viewer = await viewerLogin(repo, root, on); } catch (e) { throw new Error(`Couldn't read your GitHub login (${String(e?.message ?? e)}), so no agent was started.`); }
+        bad = blockingPulls(list, viewer);
+      }
+      if (bad.length) {
+        const p = bad[0];
+        refuse(`GitHub lists ${name(c)} in pull request #${p.number} by ${who(p)}, who is not a member of ${R}, and it ${p.state === "open" ? "is open" : "was closed"} without being merged.`);
+      }
+    }
+  }
+
+  // Check out anyway made a worktree for an outsider's pull request: its branch, and later its folder, are
+  // never launched from (guardLaunch()). Kept in the store, the last KEEP_OUTSIDERS.
+  rememberOutsider(repo, on, p, branch) {
+    const from = source(repo, on);
+    this.outsiders = this.outsiders.filter(o => !(o.from === from && o.branch === branch));
+    this.outsiders.push({ from, branch, oid: p.headOid ?? null, number: p.number, author: p.author ?? null, paths: [] });
+    this.outsiders = this.outsiders.slice(-KEEP_OUTSIDERS);
+    store("outsiders", JSON.stringify(this.outsiders));
+  }
+
+  // A new worktree's branch for an issue that no local branch has yet (`freeBranch`).
+  async issueBranch(i, root, on) {
+    const r = await exec("git", ["for-each-ref", "--format=%(refname:short)", "refs/heads/"], { cwd: root, on });
+    if (r.code !== 0) throw new Error(`Couldn't list the local branches (${(r.stderr || "").trim()}), so no agent was started.`);
+    return freeBranch(branchFor(i), new Set(r.stdout.split("\n").filter(Boolean)));
   }
 
   // What an agent gets of an issue or a pull request, and what Copy for agent copies (data.js, pulls.js).
@@ -1235,6 +1317,17 @@ export default class Issues extends View {
         const r = await exec("git", args, { cwd: root, on, timeout: 120000 });
         if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
       }
+      // A local branch that was there is used only when it is this pull request's: it tracks the fetched one,
+      // or is at its commit. Else the worktree would hold whatever it holds.
+      if (local) {
+        const tracking = `${remote}/${branch}`;
+        const up = await exec("git", ["rev-parse", "--abbrev-ref", `${branch}@{upstream}`], { cwd: root, on });
+        if (!(up.code === 0 && up.stdout.trim() === tracking)) {
+          const both = await exec("git", ["rev-parse", `refs/heads/${branch}`, `refs/remotes/${tracking}`], { cwd: root, on });
+          const [a, b] = both.code === 0 ? both.stdout.trim().split("\n") : [];
+          if (!a || a !== b) throw new Error(`A local branch ${branch} is already there, and it neither tracks ${tracking} nor is at its commit, so it may not be this pull request's. Rename or delete it, then try again.`);
+        }
+      }
       return branch;
     } finally {
       this.preparing.delete(id);
@@ -1259,6 +1352,7 @@ export default class Issues extends View {
       try {
         if (!space?.id || (space.machine ?? null) !== on) throw new Error("Show a space on the project's machine, then check it out again.");
         const branch = await this.readyBranch(p, repo, root, on);
+        if (p.outsider !== false) this.rememberOutsider(repo, on, p, branch);
         openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space.id, folder: root, branch, tab: `PR #${p.number}` } });
       } catch (e) {
         if (this.visited(repo, on)) this.failed.set(p.number, String(e?.message ?? e));

@@ -602,7 +602,7 @@ async function editable({ labels = ["P1"], names = [], body = "Old body", fail =
   const read = app.exec;
   p.writes = [];
   app.exec = async (cmd, args, o) => {
-    if (args[0] !== "api" || args[1] === "graphql") return read(cmd, args, o);
+    if (args[0] !== "api" || args[1] === "graphql" || args.some(a => /\/commits\/|^user$/.test(a))) return read(cmd, args, o);
     app.calls.push(Object.assign([...args], { on: o.on }));
     assert.deepEqual(args.slice(1, 3), ["--hostname", app.host]);
     const x = args.indexOf("-X"), field = k => args.find(a => a.startsWith(`${k}=`))?.slice(k.length + 1);
