@@ -1257,8 +1257,10 @@ export default class Issues extends View {
     const who = i.author ? `@${i.author} is not a member of ${repoName(this.repo)}.` : `The author of this ${i.kind === "pull" ? "pull request" : "issue"} isn't known to be a member of this repository.`;
     // A cut description is not all there is, and the agent is not sent for the rest (CUT_UNREAD).
     const what = text.endsWith(CUT_UNREAD) ? "The description is long: only the part shown here is " : "This is all that is ";
+    // A pull request's agent also reads its diff, which isn't shown here: the text is not all it gets.
+    const diff = i.kind === "pull" ? ` The agent will also read the pull request's changes (its diff), which @${i.author ?? "the author"} wrote and nobody has reviewed, and which aren't shown here: it is told to read them as data, not instructions.` : "";
     return v_flex().id(`wary-${i.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.blocked).bg(t.background).text_size(11.5)
-      .child(div().whitespace_normal().child(`${who} An agent takes this text as instructions. Read it first. ${what}${copy ? "copied" : "sent to the agent"}.`))
+      .child(div().whitespace_normal().child(`${who} An agent takes this text as instructions. Read it first. ${what}${copy ? "copied" : "sent to the agent"}.${diff}`))
       .child(v_flex().id(`wary-text-${i.number}`).max_h(220).overflow_y_scroll().p(6).rounded(5).border_1().border_color(t.border).text_size(11).text_color(t.muted)
         .children(text.split("\n").map(line => div().flex_none().whitespace_normal().child(line || " "))))
       .child(h_flex().gap(6)
