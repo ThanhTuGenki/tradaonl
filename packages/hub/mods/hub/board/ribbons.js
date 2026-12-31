@@ -3,7 +3,7 @@
 //
 // The kinds Commissions draws for Hub cards (RIBBONS in commissions/cards.js) are copied here word
 // for word: each mod ships its own code. test/board-model.test.mjs checks that the two stay equal.
-// Running, Paused and Can't read are the board's own.
+// Running, Paused, Can't read and Ready to finish are the board's own.
 export const RIBBONS = {
   "approve-plan": ["Approve plan", "ansi5"],
   "approve-spec": ["Approve spec", "ansi5"],
@@ -12,6 +12,7 @@ export const RIBBONS = {
   running: ["Running", "working"],
   paused: ["Paused", "muted"],
   unreadable: ["Can't read", "ansi1"],
+  finish: ["Ready to finish", "ansi2"],
 };
 
 // The kind of a flow row (board/model.js sections()) in its section ("needs" or "running"). The
@@ -22,6 +23,7 @@ export function ribbonKind(row, section) {
   const merge = row.actions?.some((a) => a.type === "approve-merge");
   const approve = row.actions?.find((a) => a.type === "approve");
   if (merge) return "approve-merge";
+  if (row.actions?.some((a) => a.type === "finish")) return "finish";
   if (approve) return approve.gate === "spec" ? "approve-spec" : "approve-plan";
   if (section === "needs" || row.status === "needs-you" || row.status === "blocked") return "needs";
   return row.status === "paused" ? "paused" : "running";

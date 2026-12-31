@@ -4,8 +4,8 @@
 // Inputs are the JSON of `hub status --all --json` and `hub pr-check --json`.
 
 export const STEP_LABELS = ["Spec", "Plan", "Code", "Review", "PR", "Merge"];
-const PHASE_LABELS = { spec: "Spec", plan: "Plan", build: "Code", review: "Review", pr: "PR", done: "Done" };
-const PHASE_ORDER = ["spec", "plan", "build", "review", "pr", "done"];
+const PHASE_LABELS = { spec: "Spec", plan: "Plan", build: "Code", review: "Review", pr: "PR", clean: "Clean up", finish: "Finish", done: "Done" };
+const PHASE_ORDER = ["spec", "plan", "build", "review", "pr", "clean", "finish", "done"];
 const LAUNCH_TYPES = ["ci-failed", "changes-requested", "review-comment", "comment", "merged"];
 
 const SECTION_TITLES = { needs: "NEEDS YOU", running: "RUNNING", items: "QUICK ITEMS" };
@@ -16,7 +16,7 @@ const CI = { passing: "pass", failing: "fail", pending: "pending" };
 export function steps(flow, hasGithub = true) {
   const hasPr = (flow.parts ?? []).some((p) => p.state === "pr" && p.pr);
   let current;
-  if (flow.phase === "done") current = 6;
+  if (flow.phase === "clean" || flow.phase === "finish" || flow.phase === "done") current = 6; // every part merged
   else if (flow.phase === "pr") current = hasPr ? 5 : 4;
   else current = PHASE_ORDER.indexOf(flow.phase);
   const out = STEP_LABELS.map((_, i) => (i < current ? "past" : i === current ? "current" : "todo"));
@@ -96,10 +96,11 @@ function actionsOf(project, f, entries, extra = []) {
   const a = [...extra];
   // An approval: Resume would clear the wait without approving it, and the one file to read is the gate's.
   const gate = a.find((x) => x.type === "approve")?.gate;
-  if (gate) return [...a, { type: "pause" }, { type: `open-${gate}` }];
-  if (f.status === "active") a.push(...(waitsForMerge(f) ? [] : [{ type: "continue" }]), { type: "pause" });
-  else if (f.status === "paused") a.push({ type: "resume" });
-  else if (f.status === "needs-you" || f.status === "blocked") a.push({ type: "resume" }, { type: "pause" });
+  if (gate) return [...a, { type: `open-${gate}` }];
+  // Cleaned up: Finish, the user's last step, closes the agent's tab and ends the flow.
+  if (f.phase === "finish") a.push({ type: "finish" });
+  else if (f.status === "active") a.push(...(waitsForMerge(f) ? [] : [{ type: "continue" }]));
+  else if (f.status === "paused" || f.status === "needs-you" || f.status === "blocked") a.push({ type: "resume" });
   const parts = f.parts ?? [];
   const part = parts.find((p) => p.n === f.current_part && p.pr) ?? parts.find((p) => p.pr);
   const pr = entries.find((e) => e.pr)?.pr ?? part?.pr;

@@ -74,8 +74,9 @@ test("requestFor refuses an approval of another gate, and any request after the 
   assert.equal(requestFor(ask("p/02-plan", "approve", { gate: "spec" }), cards, now), null);
   assert.equal(requestFor(ask("p/02-plan", "approve", { gate: undefined }), cards, now), null);
   assert.ok(requestFor(ask("p/02-plan", "approve", { gate: "spec" }), specCards, now));
-  // A flow changed since the card (another `updated`): approve, pause and merge are refused; open is not.
-  for (const action of ["approve", "pause", "approve-merge"]) {
+  // A flow changed since the card (another `updated`): approve and merge are refused; open is not.
+  assert.equal(requestFor(ask("p/02-plan", "pause"), cards, now), null, "pause is gone");
+  for (const action of ["approve", "approve-merge"]) {
     const id = action === "approve-merge" ? "p/03-merge" : "p/02-plan";
     assert.equal(requestFor(ask(id, action, { since: SINCE - 1000 }), cards, now), null, action);
     assert.equal(requestFor(ask(id, action, { since: undefined }), cards, now), null, action);
@@ -219,16 +220,16 @@ test("a request for an action the card does not offer is ignored", async () => {
   }
 });
 
-test("approve and pause run the board's own buttons; open shows the Hub panel", async () => {
+test("approve runs the board's own button; open shows the Hub panel", async () => {
   const seen = [];
-  for (const [id, action] of [["p/02-plan", "approve"], ["p/04-blocked", "pause"]]) {
+  for (const [id, action] of [["p/02-plan", "approve"]]) {
     const { hub } = hubView({ request: ask(id, action) });
     hub.act = (row, a) => seen.push([rowKeyOf(row), a]);
     const { cx, settle } = tasks();
     hub.takeRequest(cx);
     await settle();
   }
-  assert.deepEqual(plain(seen), [["p/02-plan", { type: "approve", gate: "plan" }], ["p/04-blocked", { type: "pause" }]]);
+  assert.deepEqual(plain(seen), [["p/02-plan", { type: "approve", gate: "plan" }]]);
   const { hub, spy } = hubView({ request: ask("p/04-blocked", "open") });
   hub.act = () => assert.fail("open acts on nothing");
   const { cx, settle } = tasks();

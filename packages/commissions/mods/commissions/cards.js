@@ -60,10 +60,9 @@ export const ribbonOf = (kind, gate = null) => RIBBONS[kind === "approve-plan" &
 
 // A Hub card's button as the request it writes in shared `hub.request`: { id, action, at, since },
 // with action "approve" (approve-plan cards, plus the card's `gate`: spec and plan share the id),
-// "approve-merge" (approve-merge cards: Hub opens its merge dialog), "pause" or "open" (every Hub
-// card). `since` is the card's: Hub refuses the request when the flow changed since. Null for
+// "approve-merge" (approve-merge cards: Hub opens its merge dialog) or "open" (every Hub card). `since` is the card's: Hub refuses the request when the flow changed since. Null for
 // anything else, and for an agent card.
-const HUB_REQUEST = { approve: "approve", confirmMerge: "approve-merge", pause: "pause", openHub: "open" };
+const HUB_REQUEST = { approve: "approve", confirmMerge: "approve-merge", openHub: "open" };
 export function hubRequest(card, action, now = Date.now()) {
   if (!isHub(card) || !HUB_REQUEST[action]) return null;
   if (action === "approve" && card.kind !== "approve-plan") return null;
@@ -153,7 +152,7 @@ export function actionsFor(card) {
   if (isHub(card)) {
     // "…" on Approve & merge: Hub asks in its dialog first (design.md, "Wording").
     const main = card.kind === "approve-merge" ? ["confirmMerge", "Approve & merge…"] : card.kind === "approve-plan" ? ["approve", "Approve"] : ["openHub", "Open in Hub"];
-    const hub = [{ action: main[0], label: main[1], primary: true }, { action: "pause", label: "Pause", primary: false }];
+    const hub = [{ action: main[0], label: main[1], primary: true }];
     if (main[0] !== "openHub") hub.push({ action: "openHub", label: "Open in Hub", primary: false });
     return { options: [], other: false, open: false, dismiss: true, primary: main[0], hub };
   }

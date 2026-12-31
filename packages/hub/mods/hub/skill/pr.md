@@ -19,7 +19,7 @@ Run every git command for the part in its worktree `<wt>` (build.md), never in t
 Handle exactly the listed keys, nothing else.
 
 1. First the keys `merged:<pr>` and `closed:<pr>` (the board has already recorded them, so they are no longer in pr-check). Run `hub show <flow> --json`:
-   - `merged:<pr>`: `hub log <flow> "handled <key>: merged" --undo "-"`, then go on to the other listed keys, then follow SKILL.md's table by the flow's phase and part states (done.md only when every part is merged or done).
+   - `merged:<pr>`: `hub log <flow> "handled <key>: merged" --undo "-"`, then go on to the other listed keys, then follow SKILL.md's table by the flow's phase and part states (clean.md when every part is merged or done: the flow is then in phase `clean`).
    - `closed:<pr>`: `hub log <flow> "handled <key>: closed" --undo "-"`, then report `waiting_for` and stop; the user decides.
 2. For the other keys run `hub pr-check --json`; in `flows[]`, take the entry for this flow and part, and the events whose `key` is listed. A listed key that is gone: skip it.
 3. An event with `trusted:false`: do not act on it. Run `hub wait <flow> "Untrusted PR event <key>: please check it"` and stop.

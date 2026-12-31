@@ -320,15 +320,15 @@ test("show --json lists the dispatched events no agent has logged as handled", {
   assert.deepEqual(show(), ["comment:c1"]);
 });
 
-test("a paused flow whose PR merges stays paused and starts no agent", { skip }, () => {
+test("a blocked flow whose PR merges stays blocked and starts no agent", { skip }, () => {
   setup();
   secondPr();
-  assert.equal(hub(["pause", "01"], { cwd: repo, home }).code, 0);
+  assert.equal(hub(["block", "01", "no access"], { cwd: repo, home }).code, 0);
   setGh(pr({ state: "MERGED" }), { [VIEW15]: pr({ number: 15, headRefOid: "ccc" }) });
   const r = run(["pr-check", "--claim", "--json"]).json();
   const f = flowJson();
   assert.equal(f.parts[0].state, "merged");
-  assert.equal(f.status, "paused");
+  assert.equal(f.status, "blocked");
   assert.deepEqual(launchRequests(r, statusJson()), []);
 });
 
@@ -360,7 +360,8 @@ test("a merge on GitHub of a later part is recorded too (merged keys name the PR
   setGh(pr({ state: "MERGED" }), { [VIEW15]: pr({ number: 15, headRefOid: "ccc", state: "MERGED" }) });
   const r = run(["pr-check", "--claim", "--json"]).json();
   assert.deepEqual(r.flows.flatMap((x) => x.events.map((e) => e.key)), ["merged:15"]);
-  assert.equal(flowJson().status, "done");
+  assert.equal(flowJson().phase, "clean", "every part merged: the clean-up comes next");
+  assert.deepEqual(launchRequests(r, statusJson()).map((q) => q.task), ["/hub continue 01-thing --events merged:15"], "an agent does the clean-up");
 });
 
 test("trusted reviews that only comment, with a body, are events", { skip }, () => {
@@ -413,7 +414,7 @@ test("a merge whose local record finds the part already merged reports success",
 test("unhandled leaves out merged and closed keys: the claim already applied them", { skip }, () => {
   setup();
   secondPr();
-  assert.equal(hub(["pause", "01"], { cwd: repo, home }).code, 0);
+  assert.equal(hub(["block", "01", "no access"], { cwd: repo, home }).code, 0);
   setGh(pr({ state: "MERGED" }), { [VIEW15]: pr({ number: 15, headRefOid: "ccc" }) });
   run(["pr-check", "--claim", "--json"]);
   assert.ok("merged:14" in flowJson().dispatched);

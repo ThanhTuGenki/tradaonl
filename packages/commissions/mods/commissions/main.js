@@ -145,8 +145,8 @@ export default class Commissions extends View {
     // Hub: a request in shared `hub.request` ({ id, action, at }) the hub mod answers with its own
     // button's action. "approve-merge" only opens Hub's own confirmation dialog (confirmMerge →
     // hub.mergeYes → takeConfirmation); nothing here merges. One slot: a second request before Hub
-    // takes the first replaces it. Held back while an answer is on its way. Approve, Approve &
-    // merge… and Pause go once per card: the card says "Sent to Hub" until Hub takes it off
+    // takes the first replaces it. Held back while an answer is on its way. Approve and Approve &
+    // merge… go once per card: the card says "Sent to Hub" until Hub takes it off
     // `hub.cards`. Open in Hub changes nothing, so it can go again.
     const req = hubRequest(card, k.action);
     if (!req || M.busy) return;

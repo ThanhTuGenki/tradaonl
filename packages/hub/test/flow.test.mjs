@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   HubRuleError, newFlow, approve, advance, addPart, startPart, partToReview,
-  recordReview, recordPr, partMerged, partClosed, wait, block, pause, resume, holdFor,
+  recordReview, recordPr, partMerged, partClosed, wait, block, resume, holdFor, cleaned, finish, rename,
 } from "../mods/hub/lib/flow.mjs";
 
 const large = () => newFlow({ id: "01-x", title: "X", level: "large", notion: null });
@@ -76,15 +76,15 @@ function ready(parts = 1) {
   return partToReview(f, 1).flow;
 }
 
-test("APPROVED review goes to pr with GitHub and to done without", () => {
+test("APPROVED review goes to pr with GitHub and, the last part, to the clean-up without", () => {
   const gh = recordReview(ready(), 1, "APPROVED", true).flow;
   assert.equal(gh.parts[0].state, "pr");
   assert.equal(gh.parts[0].pr, null);
   assert.equal(gh.phase, "pr");
   const no = recordReview(ready(), 1, "APPROVED_WITH_NOTES", false).flow;
   assert.equal(no.parts[0].state, "done");
-  assert.equal(no.phase, "done");
-  assert.equal(no.status, "done");
+  assert.equal(no.phase, "clean");
+  assert.equal(no.status, "active");
   const two = recordReview(ready(2), 1, "APPROVED", false).flow;
   assert.equal(two.parts[0].state, "done");
   assert.equal(two.current_part, 2);
@@ -105,8 +105,40 @@ test("merging a part starts the next one", () => {
   f = recordReview(f, 2, "APPROVED", true).flow;
   f = recordPr(f, 2, 15).flow;
   f = partMerged(f, 2).flow;
+  assert.equal(f.phase, "clean", "the last merge leads to the clean-up, not to done");
+  assert.equal(f.status, "active");
+});
+
+test("the clean-up, then Finish: the flow is done only when the user finishes it", () => {
+  let f = recordReview(ready(), 1, "APPROVED", false).flow;
+  assert.equal(f.phase, "clean");
+  assert.throws(() => finish(f), /only after its clean-up/);
+  assert.throws(() => advance(f, "finish"), /hub cleaned and hub finish/);
+  assert.throws(() => advance(f, "done"), /hub cleaned and hub finish/);
+  const kept = cleaned(f, "worktree hub-01-1 has changes not committed").flow;
+  assert.equal(kept.phase, "finish");
+  assert.equal(kept.status, "needs-you");
+  assert.equal(kept.kept, "worktree hub-01-1 has changes not committed");
+  assert.equal(kept.waiting_for, "Ready to finish. Kept: worktree hub-01-1 has changes not committed");
+  f = cleaned(f, "").flow;
+  assert.equal(f.kept, null);
+  assert.equal(f.waiting_for, "Ready to finish");
+  assert.throws(() => cleaned(f, ""), /not clean/);
+  f = finish(f).flow;
   assert.equal(f.phase, "done");
   assert.equal(f.status, "done");
+  assert.equal(f.waiting_for, null);
+  assert.throws(() => finish(f), /already done/);
+  assert.throws(() => cleaned(medium(), ""), /not clean/);
+});
+
+test("rename gives a flow a clearer title, on one line, and refuses an empty or long one", () => {
+  const f = rename(medium(), "  Limit wrong-password\ntries on login  ").flow;
+  assert.equal(f.title, "Limit wrong-password tries on login");
+  assert.equal(f.id, medium().id);
+  assert.throws(() => rename(medium(), " \t "), /empty/);
+  assert.throws(() => rename(medium(), "x".repeat(121)), /longer than 120/);
+  assert.equal(rename(medium(), "x".repeat(120)).flow.title.length, 120);
 });
 
 test("a closed PR needs the user", () => {
@@ -118,7 +150,7 @@ test("a closed PR needs the user", () => {
   assert.notEqual(f.parts[0].state, "merged");
 });
 
-test("wait, block, pause, resume", () => {
+test("wait, block, resume", () => {
   let f = medium();
   f = block(f, "no access").flow;
   assert.equal(f.status, "blocked");
@@ -126,8 +158,9 @@ test("wait, block, pause, resume", () => {
   f = resume(f).flow;
   assert.equal(f.status, "active");
   assert.equal(f.waiting_for, null);
-  f = pause(f).flow;
-  assert.equal(f.status, "paused");
+  // A flow paused before pause was removed: resume takes it on.
+  f = resume({ ...wait(f, "x").flow, status: "paused" }).flow;
+  assert.equal(f.status, "active");
 });
 
 test("rules reject bad input", () => {
@@ -163,7 +196,7 @@ test("finishing a later part never ends the flow while an earlier one is open", 
   assert.equal(f.status, "active");
   assert.equal(f.phase, "build");
   assert.equal(f.current_part, 1);
-  assert.throws(() => advance(f, "done"), /not every part/);
+  assert.throws(() => advance(f, "clean"), /not every part/);
 });
 
 test("partClosed needs an open PR", () => {
@@ -204,11 +237,7 @@ function twoPrs() {
   return recordPr(f, 2, 15).flow;
 }
 
-test("a part merging keeps a pause, a block or a question about something else", () => {
-  let f = pause(recordPr(recordReview(ready(2), 1, "APPROVED", true).flow, 1, 14).flow).flow;
-  f = partMerged(f, 1).flow;
-  assert.equal(f.status, "paused");
-  assert.equal(f.current_part, 2);
+test("a part merging keeps a block or a question about something else", () => {
   const q = partMerged(wait(twoPrs(), "Comment from mallory needs you").flow, 2).flow;
   assert.equal(q.status, "needs-you");
   assert.equal(q.waiting_for, "Comment from mallory needs you");
@@ -234,7 +263,7 @@ test("holdFor waits on an active flow and adds to an existing hold", () => {
   const q = holdFor(wait(medium(), "which db?").flow, "Comment from bob needs you").flow;
   assert.equal(q.status, "needs-you");
   assert.equal(q.waiting_for, "which db?; Comment from bob needs you");
-  const p = holdFor(pause(medium()).flow, "Comment from bob needs you").flow;
+  const p = holdFor({ ...medium(), status: "paused" }, "Comment from bob needs you").flow;
   assert.equal(p.status, "paused");
   assert.equal(p.waiting_for, "Comment from bob needs you");
   const b = holdFor(block(medium(), "no access").flow, "Comment from bob needs you").flow;

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { COMMANDS, SUBCOMMANDS } from "../mods/hub/lib/commands.mjs";
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "mods", "hub", "skill");
-const STAGES = ["triage", "small", "spec", "plan", "build", "review", "pr", "done"].map((s) => `${s}.md`);
+const STAGES = ["triage", "small", "spec", "plan", "build", "review", "pr", "clean"].map((s) => `${s}.md`);
 const read = (f) => fs.readFileSync(path.join(DIR, f), "utf8");
 const lines = (t) => t.replace(/\n$/, "").split("\n");
 const files = () => fs.readdirSync(DIR).filter((f) => f.endsWith(".md"));
@@ -62,7 +62,7 @@ test("merging and board-only paths appear only as prohibitions", () => {
     for (const l of lines(read(f))) {
       assert.ok(!l.includes("gh pr merge --auto"), `${f}: GitHub auto-merge`);
       // "never" must come before the first forbidden string on the line.
-      const at = l.search(/gh pr merge|--from-board|(?<![\w/~.-])hub (?:approve|merge)\b/);
+      const at = l.search(/gh pr merge|--from-board|(?<![\w/~.-])hub (?:approve|merge|finish)\b/);
       if (at >= 0) assert.match(l.slice(0, at), /\bnever\b/i, `${f}: forbidden command outside a never-rule: ${l}`);
     }
   }
@@ -76,7 +76,7 @@ test("no file points the agent at the repo's docs/superpowers", () => {
 const FLAGS = {
   project: ["--name"], new: ["--level", "--notion"], status: ["--all"], review: ["--status", "--file"],
   log: ["--undo"], item: ["--from"], "pr-check": ["--claim"], approve: ["--gate", "--from-board"],
-  merge: ["--head", "--from-board"],
+  merge: ["--head", "--from-board"], cleaned: ["--kept"], finish: ["--from-board"],
 };
 const GLOBAL_FLAGS = ["--json", "--project"];
 
@@ -121,6 +121,6 @@ test("build.md works in a worktree per part and never switches the main checkout
   assert.match(t, /git (?:-C \S+ )?worktree add \S+ -b <branch> origin\/<base_branch>/);
   assert.ok(t.includes("~/.herdr/worktrees"));
   for (const l of lines(t)) if (/git switch|git checkout/.test(l)) assert.match(l, /\bnever\b/i, l);
-  assert.ok(read("done.md").includes("git worktree remove"));
-  assert.ok(!read("done.md").includes("rm -rf"));
+  assert.match(read("clean.md"), /git (?:-C \S+ )?worktree remove/);
+  assert.ok(!read("clean.md").includes("rm -rf"));
 });

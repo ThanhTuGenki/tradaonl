@@ -15,7 +15,8 @@ const dirs = (p) => {
 };
 
 const LEVELS = ["small", "medium", "large"];
-const PHASES = ["spec", "plan", "build", "review", "pr", "done"];
+const PHASES = ["spec", "plan", "build", "review", "pr", "clean", "finish", "done"];
+// "paused" stays readable: a flow paused before `hub pause` was removed. `hub resume` takes it on.
 const STATUSES = ["active", "needs-you", "blocked", "paused", "done"];
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 

@@ -313,7 +313,7 @@ test("a Hub card's buttons write hub.request in the brief's shape", () => {
   assert.deepEqual(hubRequest(hubPlan(), "approve", now), { id: "p/02-search", action: "approve", at: 42, since: 500, gate: "plan" });
   assert.deepEqual(hubRequest(hubPlan({ gate: "spec" }), "approve", now), { id: "p/02-search", action: "approve", at: 42, since: 500, gate: "spec" });
   for (const c of [hubMerge(), hubPlan(), hubNeeds()]) {
-    assert.deepEqual(hubRequest(c, "pause", now), { id: c.id, action: "pause", at: 42, since: c.since });
+    assert.equal(hubRequest(c, "pause", now), null, "pause is gone");
     assert.deepEqual(hubRequest(c, "openHub", now), { id: c.id, action: "open", at: 42, since: c.since });
   }
   // Only the card's own action: no approve on a merge card, no merge on a plan or needs card.
@@ -327,9 +327,9 @@ test("a Hub card's buttons write hub.request in the brief's shape", () => {
 
 test("a Hub card's buttons and words", () => {
   const labels = (c) => actionsFor(c).hub.map((b) => [b.action, b.label, b.primary]);
-  assert.deepEqual(labels(hubMerge()), [["confirmMerge", "Approve & merge…", true], ["pause", "Pause", false], ["openHub", "Open in Hub", false]]);
-  assert.deepEqual(labels(hubPlan()), [["approve", "Approve", true], ["pause", "Pause", false], ["openHub", "Open in Hub", false]]);
-  assert.deepEqual(labels(hubNeeds()), [["openHub", "Open in Hub", true], ["pause", "Pause", false]]);
+  assert.deepEqual(labels(hubMerge()), [["confirmMerge", "Approve & merge…", true], ["openHub", "Open in Hub", false]]);
+  assert.deepEqual(labels(hubPlan()), [["approve", "Approve", true], ["openHub", "Open in Hub", false]]);
+  assert.deepEqual(labels(hubNeeds()), [["openHub", "Open in Hub", true]]);
   assert.deepEqual(ribbonOf("approve-plan"), ["Approve plan", "ansi5"]);
   assert.deepEqual(ribbonOf("approve-plan", "plan"), ["Approve plan", "ansi5"]);
   assert.deepEqual(ribbonOf("approve-plan", "spec"), ["Approve spec", "ansi5"]);
