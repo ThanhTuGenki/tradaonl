@@ -286,3 +286,24 @@ test("a tab that fails to open for one task keeps the ones after it", async () =
   await t.settle();
   assert.deepEqual(t.record().queue, ["b"]);
 });
+
+test("Continue at a PR goes to the agent a check started while it read the flow", async () => {
+  const pr = flow({ phase: "pr", parts: [{ n: 1, title: "A", branch: "b", pr: 7, state: "pr" }], unhandled: ["ci:abc"] });
+  const t = setup({ flows: [pr], answers: { show: { flow: pr, unhandled: ["ci:abc"] } } });
+  t.hub.continueFlow(t.row, t.cx); // reads the flow
+  t.hub.launch(t.row, `${TASK} --events review:1`, t.cx, true); // the check's answer comes first
+  t.world.tabs = ["tb0", "tb1"];
+  await t.settle();
+  assert.deepEqual(t.opens().map(([, a]) => a.task), [`${TASK} --events review:1`]);
+  assert.equal(t.record().tab, "tb1");
+});
+
+test("a task whose tab failed keeps its reason on the card when the next one's tab opens", async () => {
+  let n = 0;
+  const t = setup({ rec: { queue: ["a", "b"] }, exec: async () => (n++ ? { code: 0, stdout: '{"tab":"tb5","terminal":"t9"}', stderr: "" } : { code: 1, stdout: '{"error":"no room"}', stderr: "" }) });
+  t.hub.handOver(t.cx);
+  await t.settle();
+  t.hub.handOver(t.cx);
+  await t.settle();
+  assert.deepEqual([t.record().tab, t.hub.errors.get(KEY)], ["tb5", "Couldn't start the agent: no room"]);
+});

@@ -44,7 +44,7 @@ Open it with **Hub** in the tradaonl tab bar's **⋯** menu. Choosing it again c
   | Approve | Approves the spec or plan the flow waits for, and sets the flow's agent to work on it: the one in its open tab, else a new one |
   | Approve & merge… | Asks first, naming the pull request, its title, its head and base branches and its commit, then merges it. The question stays open for 2 minutes |
   | Continue | Starts an agent on the flow (`/hub continue <flow>`) |
-  | Go to agent | In the place of Continue while the tab the panel opened for the flow still has its agent: shows that tab, and types nothing. A tab you or another session opened is not known to the panel |
+  | Go to agent | In the place of Continue while the tab the panel opened for the flow still has its agent: shows that tab, and types nothing. While the tab is still opening it reads Starting… and is off. A tab you or another session opened is not known to the panel |
   | Pause, Resume | Pauses the flow, or lets it go on |
   | Open PR | Opens the pull request on GitHub |
   | Open spec, Open plan | Opens the file in File Editor, beside the terminals |

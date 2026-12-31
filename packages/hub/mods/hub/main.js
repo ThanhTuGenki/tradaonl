@@ -492,7 +492,9 @@ export default class Hub extends View {
       const { json, error } = await this.hub(["show", row.flow, "--project", row.project, "--json"], TIMEOUT.act);
       this.busy.delete(key);
       this.mine?.delete(key);
-      if (error) this.errors.set(key, `Couldn't read the flow: ${error}`);
+      const started = this.agentFor(key); // by a check, meanwhile
+      if (started) this.goTo(started);
+      else if (error) this.errors.set(key, `Couldn't read the flow: ${error}`);
       else this.launch(row, continueTask(row.flow, Array.isArray(json.unhandled) ? json.unhandled : []), cx, false);
       this.changed(cx);
     });
@@ -636,7 +638,7 @@ export default class Hub extends View {
       const made = await this.openTab(name, args);
       if (!made) forget();
       else this.setRecord(key, { tab: made.tab, terminal: made.terminal, at: Date.now(), queue: this.record(key)?.queue ?? [] });
-      this.errors.delete(key);
+      if (!auto) this.errors.delete(key); // else it may say why an earlier task has no agent
     } catch (e) {
       forget();
       this.errors.set(key, `Couldn't start the agent: ${e?.message ?? e}`);
