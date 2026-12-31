@@ -133,6 +133,14 @@ export function addsInfo(k, lead, member) {
   return k.g.top !== lead.g.top || (k.g.branch ?? null) !== (lead.g.branch ?? null);
 }
 
+// The spaces in the order drawn: `order` (arrange()'s, a project's spaces after its first one), with each
+// project's spaces as section() drew them (`blocks`: first space id -> ids), row-less ones first.
+export function drawnSpaces(order, blocks) {
+  if (!order || !blocks?.size) return order;
+  const moved = new Set([...blocks.values()].flat());
+  return order.flatMap((id) => (blocks.has(id) ? blocks.get(id) : moved.has(id) ? [] : [id]));
+}
+
 export function childName(w, g) {
   return w.named || !g ? w.name : g.branch ?? "detached";
 }
@@ -1007,6 +1015,7 @@ export default class Spaces extends View {
     // draws this computer's spaces first, then each other machine's, by name (a stable sort keeps
     // each machine's own order).
     const on = (r) => r.w.machine ?? "";
+    this.blockOrder = new Map();
     this.drawnOrder = [...flat].sort((a, b) => (on(a) === on(b) ? 0 : !on(a) ? -1 : !on(b) ? 1 : on(a) < on(b) ? -1 : 1)).map((r) => r.w.id);
     this.targets ??= new Map();
     this.syncing ??= new Map();
@@ -1088,17 +1097,17 @@ export default class Spaces extends View {
       // agents go straight under the project row, space by space: a click on one still selects its own
       // space. One with no agent to show there keeps its row, or nothing would reach it.
       const pl = 8 + INDENT * depth + MARK_SIZE + MARK_GAP;
-      const quiet = [], quietRows = [], kept = [];
+      const quiet = [], kept = [];
       if (project && !folded) {
         for (const k of [n.r, ...kids]) {
           const member = k.w.id === n.r.w.id || n.members.includes(k.w.id);
-          const under = this.showAgents && !addsInfo(k, n.r, member) ? this.agentsUnder.rows(t, k.w.id, pl) : [];
-          if (under.length) {
-            quiet.push(k);
-            quietRows.push(...under.map((el, j) => ({ el, w: k.w, key: `${k.w.id}-${j}` })));
-          } else kept.push({ ...k, member, plain: member && Boolean(k.g && n.r.g && k.g.top === n.r.g.top) });
+          if (this.showAgents && !addsInfo(k, n.r, member) && this.agentsUnder.shows(k.w.id)) quiet.push(k);
+          else kept.push({ ...k, member, plain: member && Boolean(k.g && n.r.g && k.g.top === n.r.g.top) });
         }
+        // The spaces in the order drawn, for the agents' order (agentSpaces()).
+        this.blockOrder?.set(n.r.w.id, [...quiet, ...kept].map((k) => k.w.id));
       }
+      const quietRows = quiet.length ? this.agentsUnder.rowsOf(t, quiet.map((k) => k.w.id), n.r.w.id, pl).map((el, j) => ({ el, w: n.r.w, key: `${n.r.w.id}-q${j}` })) : [];
       const rows = project
         ? [{ ...n.r, tree: null, head: true }, ...branch(kept)]
         : [{ ...n.r, tree: null }, ...branch(kids)];
@@ -1114,7 +1123,9 @@ export default class Spaces extends View {
           // The project row stands for the spaces it draws no row for: lit while one is shown, and its
           // menu is that space's (else the first space's, with the whole project's kids).
           const shown = quiet.find((k) => k.w.active) ?? null;
-          out.push({ el: this.projectRow(n, all, t, at, folded, shown), reveal: (folded || Boolean(shown)) && all.some((k) => k.w.active) });
+          // Its stack buttons are those of the space it stands for when that one has no row drawn.
+          const bare = folded || Boolean(shown) || quiet.some((k) => k.w.id === n.r.w.id);
+          out.push({ el: this.projectRow(n, all, t, at, folded, shown, bare), reveal: (folded || Boolean(shown)) && all.some((k) => k.w.active) });
           quietRows.forEach(({ el, w, key }, k) => {
             const end = last && k === quietRows.length - 1;
             out.push({ el: this.underRow(el, w, { ...at, first: false, last: end, closes: end ? closes : [] }, t, key), reveal: false });
@@ -1184,7 +1195,7 @@ export default class Spaces extends View {
     // Keep the name and controls legible when the readings need their own line.
     const extra = figures => h_flex().flex_none().px(8).items_center().child(figures);
     // Every machine has its header, this computer too when it is the only one (Fantasy Glass: the
-    // machine row under the filter, with the model chip, which no longer stands on the Spaces heading).
+    // machine row right under the filter, with the model chip, New folder and +; there is no Spaces heading).
     // The rail has no header with only this computer: there it would be one more cell saying nothing.
     this.headSide = null;
     const focusedOn = this.focusedModel();
@@ -1243,6 +1254,8 @@ export default class Spaces extends View {
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(Boolean(figures) && !narrow, el => el.child(figures))
           .children([chip(m)].filter(Boolean))
+          // The heading's buttons, on the machine they act on (Fantasy Glass: no Spaces heading above).
+          .when(connected, el => el.child(C.icon(t, `folder-new-${m ?? "local"}`, C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: m }), { place: "sidebar" })))
           .when(connected, el => el.child(h_flex().id(`machine-add-${m ?? "local"}`).w(14).h(18).flex_none().items_center().justify_center().rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).tooltip(`New space on ${shownM ?? "this computer"}`).child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none())))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
@@ -1281,7 +1294,7 @@ export default class Spaces extends View {
     return { model, machine: address.includes("/") ? address.split("/")[0] : null };
   }
 
-  // The model chip on a machine header (on the Spaces heading with only this computer): 10.5 px
+  // The model chip on a machine header (on the Agents heading in the Agents filter): 10.5 px
   // `t.accent` in a `t.accent` border, as a pill with a word.
   modelChip(t, model) {
     return h_flex().id("model-chip").flex_none().h(16).px(7).rounded(8).items_center().border_1().border_color(t.accent + "55")
@@ -1637,6 +1650,11 @@ export default class Spaces extends View {
       );
   }
 
+  // The spaces in the order this sidebar draws them, for the agents' order (drawnSpaces()).
+  agentSpaces() {
+    return drawnSpaces(this.drawnOrder, this.blockOrder);
+  }
+
   // Whether a project row is folded (localStorage `projects.folded`: [project key]), and the fold's toggle.
   projectFolded(key) {
     if (!this.foldedProjects) {
@@ -1657,7 +1675,7 @@ export default class Spaces extends View {
   // first space's marks (its checkout's uncommitted files, ahead and behind) and the repo's open pull
   // requests, then a chevron that folds the spaces under it. A click selects the first space, a drag
   // moves the whole project, a right-click opens the first space's menu.
-  projectRow(n, all, t, at, folded, shown = null) {
+  projectRow(n, all, t, at, folded, shown = null, bare = false) {
     const { w, g } = n.r;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "space" && o.id === at.node;
@@ -1667,11 +1685,14 @@ export default class Spaces extends View {
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const sessions = all.reduce((sum, k) => sum + (this.activity.get(k.w.id)?.count ?? 0), 0);
     const urgent = all.map((k) => this.statusOf(k.w)).reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a), null);
-    const label = names.repo(n.title); // hide names
+    // Hide names: a repo's made-up name, or outside Git the made-up name its spaces have elsewhere.
+    const label = g ? names.repo(n.title) : names.space(n.title);
     const on = (folded && all.some((k) => k.w.active)) || Boolean(shown);
     const key = n.project;
     const target = shown ?? n.r;
     const tg = target.g;
+    // The containers of the space the row stands for, when it has no row of its own (`bare`), as row() draws them.
+    const own = bare ? this.stackMap?.[target.w.id] ?? [] : [];
     return v_flex()
       .relative()
       .id(`project-${w.id}`)
@@ -1698,7 +1719,7 @@ export default class Spaces extends View {
         this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === `project:${w.id}`) run("space.select", { id: w.id }); }))
-      .on_mouse_down("right", () => this.menu("space", { id: target.w.id, git: tg ? (tg.linked ? "linked" : "main") : null, nested: false, kids: shown ? [] : at.kids, open: this.project(target.w, tg), stacks: [], on: target.w.machine ?? null, local: !target.w.machine }))
+      .on_mouse_down("right", () => this.menu("space", { id: target.w.id, git: tg ? (tg.linked ? "linked" : "main") : null, nested: false, kids: shown ? [] : at.kids, open: this.project(target.w, tg), stacks: own.map((s) => ({ ...s, acting: this.acting?.[s.id] ?? null })), on: target.w.machine ?? null, local: !target.w.machine }))
       .child(h_flex()
         .gap(MARK_GAP)
         .items_center()
@@ -1708,6 +1729,8 @@ export default class Spaces extends View {
         .when(!letters && !icon, (el) => el.child(this.dotMark(null, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
         .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_family(serif()).text_size(13.5).text_color(fill).child(label))
         .child(g ? this.gitTail(g, false, n.title, t, `project-${w.id}`, false, { pr: w.machine ? null : this.pulls.get(g.repo), quiet: true }) : div().flex_1())
+        .when(own.some((s) => !s.dev), (el) => el.child(this.stackButton(target.w, own.filter((s) => !s.dev), t, "stack")))
+        .when(own.some((s) => s.dev), (el) => el.child(this.stackButton(target.w, own.filter((s) => s.dev), t, "dev", own.some((s) => !s.dev))))
         .child(h_flex().id(`project-fold-${w.id}`).size(18).mr(-4).flex_none().rounded(4).items_center().justify_center()
           .text_color(t.dim)
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -2030,7 +2053,7 @@ export default class Spaces extends View {
     const { list, fixed, at, position, follow } = drawn;
     this.activeAt = at;
     const tracker = this.statsScroll;
-    if (this.showAgents) setAgentOrder(agentOrder(this.agentsUnder.groups, this.drawnOrder ?? sp.map((s) => s.id)));
+    if (this.showAgents) setAgentOrder(agentOrder(this.agentsUnder.groups, this.agentSpaces() ?? sp.map((s) => s.id)));
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
     if (follow || active !== this.revealed || position !== this.revealedAt) {
@@ -2040,11 +2063,14 @@ export default class Spaces extends View {
     }
     // Sheet-side's heading: "Spaces", then this mod's New folder, then New space. Above it the
     // ornament under the sidebar's title (side-names) and, with the agents under their spaces, the
-    // filter: in the list mode the agents list draws its own grouping.
+    // filter: in the list mode the agents list draws its own grouping. In the expanded spaces view
+    // there is none (Fantasy Glass): the machine rows come right under the filter, each with its own
+    // New folder and +. The rail and the Agents filter keep it.
+    const heading = collapsed || filter === "agents";
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!collapsed, (el) => el.child(this.ornament(t)))
       .when(!collapsed && this.showAgents, (el) => el.child(this.filterPills(t, raw, filter)))
-      .child(h_flex().id("spaces-head").h(30).flex_none().mt(1).mx(collapsed ? 0 : 8).px(collapsed ? 0 : 8).items_center().justify_between()
+      .when(heading, (el) => el.child(h_flex().id("spaces-head").h(30).flex_none().mt(1).mx(collapsed ? 0 : 8).px(collapsed ? 0 : 8).items_center().justify_between()
         .text_size(11.5).font_medium().text_color(t.dim)
         .on_mouse_down("right", () => this.menu("root"))
         .when(collapsed, el => el.justify_center())
@@ -2053,7 +2079,7 @@ export default class Spaces extends View {
           .children(this.headSide ? [h_flex().min_w(0).overflow_hidden().mr(2).font_normal().child(this.headSide)] : [])
           // No folders in the Agents filter: New folder… goes, New space stays.
           .when(filter !== "agents", el => el.child(C.icon(t, "folder-new", C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: here() }), { place: "sidebar" }))))
-        .child(C.icon(t, "space-new", C.chrome("plus"), "New space", () => run("space.new"), { place: "sidebar" })))
+        .child(C.icon(t, "space-new", C.chrome("plus"), "New space", () => run("space.new"), { place: "sidebar" }))))
       // Only a resize of the whole area should reveal the active space. The
       // bars change the list height while the user is scrolling away from it.
       .child(v_flex().id("spaces-body").flex_1().min_h(0).overflow_hidden()

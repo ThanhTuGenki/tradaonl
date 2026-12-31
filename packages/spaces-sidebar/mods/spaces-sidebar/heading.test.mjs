@@ -18,7 +18,8 @@ test("the pinned stats follow the top machine and leave the active space visible
   const texts = el => typeof el === "string" ? [el] : (el?.kids ?? []).flatMap(texts);
   const off = { enabled: () => false, waiting: () => false };
   const panel = view(new URL("./main.js", import.meta.url), {
-    h_flex: element, v_flex: element, div: element, svg: element, C: { icon: (_t, _id, _path, tip) => tip, chrome: name => name },
+    // A machine row's New folder (Fantasy Glass) draws no text here, so the rows read as before.
+    h_flex: element, v_flex: element, div: element, svg: element, C: { icon: (_t, id, _path, tip) => id.startsWith("folder-new-") ? element() : tip, chrome: name => name },
     model: {}, stacks: off, opening: off, checking: () => true, theme: () => ({}), layoutOptions: () => ({}),
     layout: () => ({ children: [{ id: "sidebar", size: { px: width } }] }), window: () => null,
     shared: key => key === "stats" ? { read } : key === "tradaonl.features" ? { machine_stats: enabled } : undefined, names: { hidden: () => false, machine: m => m },
@@ -52,15 +53,15 @@ test("the pinned stats follow the top machine and leave the active space visible
     panel.machines = machine ? [{ name: machine, state: connected ? "connected" : "asleep" }] : [];
     // After the ornament (and the filter, with the agents under their spaces): the heading and the list.
     const kids = panel.render(cx).kids;
-    const [head, body] = kids.slice(kids.findIndex(k => k.props?.id === "spaces-head"));
+    const head = kids.find(k => k.props?.id === "spaces-head"), body = kids.find(k => k.props?.id === "spaces-body");
     const list = body.kids.at(-1), fixed = body.kids.length > 1 ? body.kids[0] : null;
     return { head: texts(head), list: texts(list), fixed: texts(fixed), body, rows: list.kids };
   };
-  const buttons = ["New folder…", "New space"];
 
   // With only this computer, its header (the machine row) holds the figures, as another machine's does.
+  // No Spaces heading in the expanded spaces view: the machine rows hold its buttons.
   let now = draw();
-  assert.deepEqual(now.head, ["Spaces", ...buttons]);
+  assert.deepEqual(now.head, []);
   assert.deepEqual(now.fixed, ["This computer", "side local", "row local"]);
   assert.ok(!now.list.includes("row local"));
   assert.ok(!now.list.includes("This computer"));
@@ -88,21 +89,21 @@ test("the pinned stats follow the top machine and leave the active space visible
   enabled = true;
   read = false;
   assert.deepEqual(draw().fixed, []);
-  assert.deepEqual(draw().head, ["Spaces", ...buttons]);
+  assert.deepEqual(draw().head, []);
   read = true;
   width = 44;
   assert.deepEqual(draw().fixed, []);
   assert.deepEqual(draw().head, ["New space"]);
   width = 160;
   now = draw();
-  assert.deepEqual(now.head, ["Spaces", ...buttons]);
+  assert.deepEqual(now.head, []);
   assert.deepEqual(now.fixed, ["This computer", "side local", "row local"]);
   width = 268;
 
   // With another machine each has a header with its own figures.
   machine = "vps";
   now = draw();
-  assert.deepEqual(now.head, ["Spaces", ...buttons]);
+  assert.deepEqual(now.head, []);
   assert.deepEqual(now.fixed, ["This computer", "side local", "row local"]);
   assert.deepEqual(now.list.filter(x => /^(This|vps|side|row)/.test(x)), ["vps", "side vps", "row vps"]);
   // A wrapped header and a mix of spaces and tasks. Sizes are window pixels.
@@ -215,7 +216,7 @@ test("a wheel turn over a list that fits keeps the bars visible", () => {
   assert.equal(tracker.position().hide, false);
 });
 
-test("with only this computer, a machine row under the heading holds the model chip; the heading has none", () => {
+test("with only this computer, the machine row comes right under the filter, with the model chip, New folder and +; no Spaces heading", () => {
   const element = () => {
     const props = {}, kids = [];
     const el = new Proxy({}, { get: (_, key) => key === "props" ? props : key === "kids" ? kids : (a, b) => {
@@ -252,16 +253,19 @@ test("with only this computer, a machine row under the heading holds the model c
   const cx = { notify() {}, timer: { after() {} } };
   const draw = () => {
     const kids = panel.render(cx).kids;
-    const [head, body] = kids.slice(kids.findIndex(k => k.props?.id === "spaces-head"));
+    const head = kids.find(k => k.props?.id === "spaces-head"), body = kids.find(k => k.props?.id === "spaces-body");
     return { head: texts(head), list: texts(body.kids.at(-1)), rows: body.kids.at(-1).kids };
   };
   const now = draw();
-  assert.deepEqual(now.head, ["Spaces", "New folder…", "New space"]);
-  // "This computer" is no secret: names hidden leave it. The chip, the + and the dot follow it.
-  assert.deepEqual(now.list.slice(0, 2), ["This computer", "Opus 5.5"]);
+  assert.deepEqual(now.head, []);
+  // "This computer" is no secret: names hidden leave it. The chip, New folder, the one + and the dot follow it.
+  assert.deepEqual(now.list.slice(0, 3), ["This computer", "Opus 5.5", "New folder…"]);
+  assert.ok(!now.list.includes("New space"));
   assert.equal(now.rows[0].props.id, "machine-local");
   assert.equal(now.rows[1], "space");
   // On the rail: no machine cell with only this computer.
   width = 44;
   assert.ok(!draw().list.includes("This computer"));
+  // The rail keeps its heading, with New space.
+  assert.deepEqual(draw().head, ["New space"]);
 });

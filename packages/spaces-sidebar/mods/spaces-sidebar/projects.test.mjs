@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 const source = (name) => new URL(name, import.meta.url);
-const { childName, groupProjects, addsInfo } = functionsFrom(source("./main.js"), { View: class {}, model: {} }, ["childName", "groupProjects", "addsInfo"]);
+const { childName, groupProjects, addsInfo, drawnSpaces } = functionsFrom(source("./main.js"), { View: class {}, model: {} }, ["childName", "groupProjects", "addsInfo", "drawnSpaces"]);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 // A sidebar over `live` spaces, with Git's answers by space id (null: not a repo), all known. `agents`:
@@ -32,7 +32,8 @@ function sidebar(live, git = {}, root = live.map((w) => w.id), agents = null) {
   panel.foldedProjects = new Set();
   if (agents) {
     panel.showAgents = true;
-    panel.agentsUnder = { rows: (_t, id) => (agents[id] ?? []).map((a) => `    agent ${a} of ${id}`), rail: () => [] };
+    const rows = (_t, id) => (agents[id] ?? []).map((a) => `    agent ${a} of ${id}`);
+    panel.agentsUnder = { rows, rowsOf: (t, ids) => ids.flatMap((id) => rows(t, id)), shows: (id) => (agents[id] ?? []).length > 0, rail: () => [] };
     panel.underRow = (el) => el;
   }
   const drawn = (collapsed = false) => plain(panel.section(panel.arrange(), {}, collapsed).map((x) => x.el));
@@ -170,4 +171,18 @@ test("a worktree or another branch keeps its row; a quiet space with no agent ke
   assert.equal(addsInfo({ w: { id: "x" }, g: checkout("/work/app", "fix/login") }, lead, true), true, "another branch");
   assert.equal(addsInfo({ w: { id: "x" }, g: checkout("/work/app", "main") }, lead, false), true, "a nested worktree");
   assert.equal(addsInfo({ w: { id: "x" }, g: null }, { w: { id: "y" }, g: null }, true), false, "the same folder outside Git");
+});
+
+test("the agents' order follows the drawn order: a row-less space after a named one goes before it", () => {
+  const live = [
+    { id: "lead", name: "app", folder: "/work/app" },
+    { id: "named", name: "Review", named: true, folder: "/work/app" },
+    { id: "third", name: "app", folder: "/work/app" },
+  ];
+  const g = { lead: checkout("/work/app", "main"), named: checkout("/work/app", "main"), third: checkout("/work/app", "main") };
+  const { panel, drawn } = sidebar(live, g, undefined, { lead: ["claude"], named: ["codex"], third: ["opus"] });
+  assert.deepEqual(drawn(), ["project app: lead named third", "    agent claude of lead", "    agent opus of third", "  child named plain", "    agent codex of named"]);
+  assert.deepEqual(plain(panel.agentSpaces()), ["lead", "third", "named"]);
+  assert.deepEqual(plain(drawnSpaces(["x", "a", "b", "c", "y"], new Map([["a", ["a", "c", "b"]]]))), ["x", "a", "c", "b", "y"]);
+  assert.deepEqual(plain(drawnSpaces(["x", "y"], new Map())), ["x", "y"]);
 });

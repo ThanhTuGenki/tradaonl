@@ -162,6 +162,7 @@ function sidebarForRows(letters = false, host = {}) {
       return (a, b) => {
         if (key === "when" && a) b(el);
         else if (key === "child") target.children.push(a);
+        else if (key === "on_mouse_down" && typeof b === "function") target.props[`on_mouse_down_${a}`] = b;
         else target.props[key] = a;
         return el;
       };
@@ -397,7 +398,8 @@ test("the ornament always, the filter only with the agents under their spaces; A
   const draw = () => { ids.length = 0; segs.length = 0; icons.length = 0; panel.render({}); return ids; };
   assert.ok(draw().includes("ornament"));
   assert.ok(ids.includes("agent-filter"));
-  assert.ok(icons.includes("folder-new") && icons.includes("space-new"));
+  // No Spaces heading in the expanded spaces view: the machine rows hold New folder and +.
+  assert.ok(!ids.includes("spaces-head"));
   assert.equal(segs.length, 1);
   assert.equal(segs[0].current, "all");
   // "Agents 3 ● 2", and a label that says it.
@@ -411,7 +413,8 @@ test("the ornament always, the filter only with the agents under their spaces; A
   assert.equal(statusRows.length, 1);
   assert.equal(arranged, 1);
   assert.equal(grouped, 1);
-  // No folders there: New folder goes, New space stays.
+  // The Agents filter keeps the heading. No folders there: New folder goes, New space stays.
+  assert.ok(ids.includes("spaces-head"));
   assert.ok(!icons.includes("folder-new"));
   assert.ok(icons.includes("space-new"));
   // The list mode: the agents list groups them itself, so no filter and the spaces as always.
@@ -567,6 +570,19 @@ test("two or more idle agents fold behind one line after the others; a click ope
   assert.deepEqual([...u.rows({}, "b", 30)], ["row t5"]);
   // Another copy reads the fold back.
   assert.equal(new UnderSpaces().idle.isOpen("a"), true);
+  // Under a project row, the spaces it draws no row for share one idle line (rowsOf()), with its own fold.
+  const both = () => [...u.rowsOf({}, ["b", "a"], "a", 30)].map((r) => (typeof r === "string" ? r : text(r)));
+  assert.deepEqual(both(), ["row t4", "row t2", "☾ 3 idle · oldest 9d"]);
+  u.rowsOf({}, ["b", "a"], "a", 30).at(-1).props.on_click({}, { stop_propagation() {}, notify() {} });
+  assert.deepEqual(JSON.parse(store.get("agents.idleOpen")), ["a", "a:project"]);
+  assert.deepEqual(both(), ["row t4", "row t2", "☾ 3 idle · oldest 9d", "row t5", "row t1", "row t3"]);
+  assert.equal(u.shows("a"), true);
+  assert.equal(u.shows("zzz"), false);
+  // A project fold lasts while its first space does.
+  u.idle.prune(new Set(["a"]));
+  assert.deepEqual(JSON.parse(store.get("agents.idleOpen") ?? "[]").sort(), ["a", "a:project"]);
+  u.idle.prune(new Set(["b"]));
+  assert.deepEqual(JSON.parse(store.get("agents.idleOpen")), []);
 });
 
 test("an idle lead whose helper needs you never folds, so the helper and its mark stay", () => {
@@ -721,4 +737,30 @@ test("the tradaonl layout puts the agents under their spaces by default, and kee
   // under() reads what layoutOptions() answers, which is the declared default until someone chooses.
   const { under: on } = functionsFrom(source("./agents.js"), { ...rows, TaskReader, TaskView, startDetails, layoutOptions: () => ({ agents: option.default }) }, ["under"]);
   assert.equal(on(), true);
+});
+
+test("a project row standing for a row-less space draws its container buttons, and its menu has that space's stacks", () => {
+  const menus = [];
+  const panel = sidebarForRows(false, { names: { space: (s) => `space ${s}`, repo: (s) => `repo ${s}` } });
+  panel.activity = new Map();
+  panel.stackButton = (w, own, _t, key) => `${key} of ${w.id}: ${own.map((s) => s.id).join(" ")}`;
+  panel.menu = (kind, target) => menus.push([kind, target]);
+  panel.project = () => null;
+  panel.acting = { c1: "starting" };
+  panel.stackMap = { lead: [{ id: "c0", dev: false }], quiet: [{ id: "c1", dev: false }, { id: "c2", dev: true }] };
+  const lead = { w: { id: "lead", name: "notes" }, g: null }, quiet = { w: { id: "quiet", name: "notes", active: true }, g: null };
+  const n = { r: lead, kids: [quiet], members: ["quiet"], project: "dir:notes", title: "notes" };
+  const at = { node: "lead", kids: ["quiet"], depth: 0, first: true, last: true, closes: [] };
+  const line = (el) => el.children[0].children.filter((c) => typeof c === "string");
+  const shown = panel.projectRow(n, [lead, quiet], {}, at, false, quiet, true);
+  assert.deepEqual(line(shown), ["stack of quiet: c1", "dev of quiet: c2"]);
+  // Its first space has a row of its own: no buttons here. Folded, the row stands for the first space.
+  assert.deepEqual(line(panel.projectRow(n, [lead, quiet], {}, at, false, null, false)), []);
+  assert.deepEqual(line(panel.projectRow(n, [lead, quiet], {}, at, true, null, true)), ["stack of lead: c0"]);
+  // Outside Git the title is hidden as the same space's name is elsewhere.
+  assert.ok(shown.children[0].children.some((c) => c?.children?.includes?.("space notes")));
+  shown.props.on_mouse_down_right();
+  assert.equal(menus[0][1].id, "quiet");
+  assert.equal(menus[0][1].kids.length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(menus[0][1].stacks.map((s) => [s.id, s.acting]))), [["c1", "starting"], ["c2", null]]);
 });

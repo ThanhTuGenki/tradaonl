@@ -188,14 +188,31 @@ export class UnderSpaces {
   // go behind one line after the others (idle.js); a click on it shows them, after it.
   rows(t, id, pl) {
     if (this.folded.has(id)) return [];
+    return this.folding(t, this.groups?.get(id) ?? [], id, pl);
+  }
+
+  // Whether space `id` has rows to show under it (rows() gives some).
+  shows(id) {
+    return !this.folded.has(id) && (this.groups?.get(id)?.length ?? 0) > 0;
+  }
+
+  // The agents of the spaces a project row draws no row for (`ids`, in their order), under that row:
+  // one idle fold for them all, as the mockup's one "☾ N idle" line per project, keyed
+  // `<key>:project` (`key`: the project's first space).
+  rowsOf(t, ids, key, pl) {
+    return this.folding(t, ids.flatMap((id) => (this.folded.has(id) ? [] : this.groups?.get(id) ?? [])), `${key}:project`, pl);
+  }
+
+  // `list`'s rows, two or more idle agents behind one line (fold `fold`).
+  folding(t, list, fold, pl) {
     // A lead whose helper needs you stays: folded, the helper's row and its mark would go with it.
     const waits = (a) => treeHere(this.all, a, this.byAddress).some((s) => kidStatus(s.t, this.listed) === "blocked");
-    const { live, idle, oldest } = splitIdle(this.groups?.get(id) ?? [], this.now ?? Date.now(), waits);
+    const { live, idle, oldest } = splitIdle(list, this.now ?? Date.now(), waits);
     if (!idle.length) return live.flatMap((a) => this.agentRows(t, a, pl));
-    const open = this.idle.isOpen(id);
+    const open = this.idle.isOpen(fold);
     return [
       ...live.flatMap((a) => this.agentRows(t, a, pl)),
-      this.idleRow(t, id, pl, idleLine(idle.length, oldest, duration), open),
+      this.idleRow(t, fold, pl, idleLine(idle.length, oldest, duration), open),
       ...(open ? idle.flatMap((a) => this.agentRows(t, a, pl)) : []),
     ];
   }
@@ -234,7 +251,7 @@ export class UnderSpaces {
 
   // "☾ 3 idle · oldest 9d", 22 px as a helper row, 11 px `t.dim`, with the fold's chevron.
   idleRow(t, id, pl, text, open) {
-    return h_flex().id(`idle-${id}`).h(22).flex_none().pl(pl).pr(8).gap(6).items_center().rounded(7)
+    return h_flex().id(`idle-${id.replace(":", "-")}`).h(22).flex_none().pl(pl).pr(8).gap(6).items_center().rounded(7)
       .text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(open ? "Hide idle agents" : "Show idle agents")
       // Its own press: a press under a space's row may begin a drag of that space.

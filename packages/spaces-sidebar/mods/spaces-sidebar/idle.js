@@ -25,7 +25,8 @@ export function idleLine(n, oldest, duration) {
   return oldest > 0 ? `☾ ${n} idle · oldest ${duration(oldest)}` : `☾ ${n} idle`;
 }
 
-// The open folds, by space. `storage`: localStorage (absent in a test host).
+// The open folds, by space, and `<space id>:project` for the one fold of a project row's row-less spaces
+// (keyed by its first space). `storage`: localStorage (absent in a test host).
 export class IdleFold {
   constructor(storage) {
     this.storage = storage;
@@ -44,7 +45,7 @@ export class IdleFold {
 
   // Spaces that are gone (`ids`: those there now), once every machine's layout is readable.
   prune(ids) {
-    const kept = [...this.open].filter((id) => ids.has(id));
+    const kept = [...this.open].filter((id) => ids.has(id.replace(/:project$/, "")));
     if (kept.length === this.open.size) return;
     this.open = new Set(kept);
     this.save();
