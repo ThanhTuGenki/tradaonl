@@ -27,7 +27,8 @@ import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoNa
 import { fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, createLabel, addPriority, tidyBody, branchFor, startArgs, START_TEXT,
   inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
-import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, freeBranch, COVERED_AGENTS, isConfigPath, linksOf, pathsOf, targetsOf, whole } from "./pulls.js";
+import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, freeBranch, COVERED_AGENTS, isConfigPath, linksOf, pathsOf, targetsOf, GIT_READ, ended } from "./pulls.js";
+import { sh } from "./sh.js";
 import Menu, { token, waiting, take } from "./menu.js";
 import * as C from "./controls.js";
 
@@ -1241,6 +1242,11 @@ export default class Issues extends View {
     const git = async args => {
       try { return await exec("git", args, { cwd: root, on }); } catch (e) { return { code: -1, stdout: "", stderr: String(e?.message ?? e) }; }
     };
+    // The reads whose answers are lists the guard checks go through `sh` with an end mark (GIT_READ): an answer
+    // without it, or close to the cap on an answer, was cut (`cut`), and asks.
+    const read = async args => {
+      try { return ended(await sh(["-c", GIT_READ, "issues", ...args], { cwd: root, on })); } catch (e) { return { code: -1, stdout: "", stderr: String(e?.message ?? e) }; }
+    };
     const said = r => (r.stderr || r.stdout || "").trim().split("\n")[0];
     const failed = (name, r) => `git ${name} failed${said(r) ? `: ${said(r)}` : ""}.`;
     // What the agent starts on, read first: every answer's key holds its commit, so Start anyway on a ref
@@ -1273,41 +1279,42 @@ export default class Issues extends View {
     // Two dots: the configuration at the default branch's tip against the one the agent gets, so a branch
     // older than a change there (a hook removed) asks too. Three dots say which of those the branch changed
     // itself. Every path is listed and matched here (isConfigPath()), not by git's case rules.
-    const diffOf = async revs => git(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", ...revs]);
+    const diffOf = async revs => read(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", ...revs]);
     const cut = name => `git ${name} gave an answer that was cut short, so not every path was checked.`;
     const two = await diffOf([a, b]);
     if (two.code !== 0) return asked(failed("diff", two), shown);
-    if (!whole(two.stdout)) return asked(cut("diff"), shown);
+    if (two.cut) return asked(cut("diff"), shown);
     const paths = pathsOf(two.stdout).filter(isConfigPath);
     let changed = [], why = null;
     if (paths.length) {
       const three = await diffOf([`${a}...${b}`]);
       if (three.code !== 0) why = `git couldn't tell what this branch changed since it left ${from}${said(three) ? ` (${said(three)})` : ""}.`;
-      else if (!whole(three.stdout)) why = cut("diff");
+      else if (three.cut) why = cut("diff");
       else { const own = new Set(pathsOf(three.stdout)); changed = paths.filter(p => own.has(p)); }
     }
     let own = [];
     if (tab) {
       const mine = await diffOf(["HEAD"]);
       if (mine.code !== 0) return asked(failed("diff", mine), shown);
-      if (!whole(mine.stdout)) return asked(cut("diff"), shown);
+      if (mine.cut) return asked(cut("diff"), shown);
       own = pathsOf(mine.stdout).filter(isConfigPath);
     }
     // Symbolic links and submodules at the commit that are configuration or a folder of it, or (a link)
     // point there: what they lead to is not in the comparison. The links' targets are read in one go, cut
     // by the sizes `ls-tree -l` gives (`targetsOf`).
-    const tree = await git(["ls-tree", "-r", "-l", "-z", b]);
+    const tree = await read(["ls-tree", "-r", "-l", "-z", b]);
     if (tree.code !== 0) return asked(failed("ls-tree", tree), shown);
-    if (!whole(tree.stdout)) return asked(cut("ls-tree"), shown);
+    if (tree.cut) return asked(cut("ls-tree"), shown);
     const entries = linksOf(tree.stdout), links = [];
     const kind = l => l.mode === "160000" ? "submodule" : "symbolic link";
     for (const l of entries) if (isConfigPath(l.path)) links.push(`${l.path} (${kind(l)})`);
     const elsewhere = entries.filter(l => l.mode === "120000" && !isConfigPath(l.path));
     if (elsewhere.length > MAX_LINKS) return asked(`This commit has more than ${MAX_LINKS} symbolic links, too many to read where each points.`, shown);
     if (elsewhere.length) {
-      const read = await git(["show", "--no-textconv", ...elsewhere.map(l => l.oid)]);
-      if (read.code !== 0) return asked(failed("show", read), shown);
-      const targets = targetsOf(read.stdout, elsewhere);
+      const blobs = await read(["show", "--no-textconv", ...elsewhere.map(l => l.oid)]);
+      if (blobs.code !== 0) return asked(failed("show", blobs), shown);
+      if (blobs.cut) return asked(cut("show"), shown);
+      const targets = targetsOf(blobs.stdout, elsewhere);
       for (const l of elsewhere) {
         const target = targets.get(l.path);
         if (target === undefined || isConfigPath(target)) links.push(`${l.path} → ${target ?? "(not read)"} (${kind(l)})`);

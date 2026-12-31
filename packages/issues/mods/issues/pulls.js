@@ -216,9 +216,21 @@ export function isConfigPath(path) {
 // NUL-separated paths, as `git diff --name-only -z` lists them.
 export const pathsOf = out => out.split("\0").filter(Boolean);
 
-// A NUL-separated answer that is whole: empty, or ending in NUL. Cut short (a capped output), a config path
-// past the cut would go unseen, so the guard asks.
-export const whole = out => out === "" || out.endsWith("\0");
+// The launch guard's git reads go through `sh` (sh.js) with this script, git's arguments after the script's
+// name: the end mark is printed only once git has exited 0, after the whole answer. No answer the guard
+// reads (NUL-terminated paths and tree entries, link targets cut by their sizes) ends in two NULs and the
+// mark by itself. `ended()` takes the mark off, or says the answer was cut: no mark, or a length close to
+// the 8 MiB Herdr's core caps an answer at (a cut can fall right after a NUL, or after a path named like the
+// mark). Cut short, a config path past the cut would go unseen, so the guard asks.
+export const GIT_READ = 'git "$@" || exit; printf "\\000\\000issues:end\\n"';
+export const GIT_END = "\0\0issues:end\n";
+export const OUT_CAP = 8 * 1024 * 1024, CAP_ROOM = 64 * 1024;
+export function ended(r) {
+  if (r.code !== 0) return r;
+  const out = r.stdout ?? "";
+  if (!out.endsWith(GIT_END) || new TextEncoder().encode(out).length > OUT_CAP - CAP_ROOM) return { ...r, cut: true };
+  return { ...r, stdout: out.slice(0, -GIT_END.length) };
+}
 
 // What `git show <blob>…` says for symbolic links (`links`, with their sizes in bytes from `ls-tree -l`): the
 // blobs one after another, nothing between them. Cut by those sizes into a Map of path → where it points.

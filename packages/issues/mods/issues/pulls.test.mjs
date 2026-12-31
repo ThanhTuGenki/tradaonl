@@ -172,8 +172,11 @@ test("the Pull requests tab writes nothing to GitHub: its read is one GraphQL qu
   assert.doesNotMatch(source("pulls.js"), /(^|[^.\w])exec\(|from "herdr"|"-X"|mutation|--method/m);
   assert.doesNotMatch(source("main.js"), /exec\("gh"|"-X"|mutation|--method|"push"|"pr", "(merge|review|comment|edit|close|ready)"/);
   // The git commands of a worktree: a fetch, a new local branch, and reads.
-  const git = [...source("main.js").matchAll(/(?:exec\("git", |git\()\["([a-z-]+)"/g)].map(m => m[1]);
+  const git = [...source("main.js").matchAll(/(?:exec\("git", |git\(|read\()\["([a-z-]+)"/g)].map(m => m[1]);
   assert.deepEqual([...new Set(git)].sort(), ["diff", "for-each-ref", "ls-remote", "ls-tree", "remote", "rev-parse", "show", "show-ref"]);
+  // Its shell runs one script, which runs git only.
+  assert.deepEqual([...source("main.js").matchAll(/sh\(\[([^\]]*)/g)].map(m => m[1]), ['"-c", GIT_READ, "issues", ...args']);
+  assert.match(pulls.GIT_READ, /^git "\$@" \|\| exit; printf "[^"$`]*"$/);
   assert.deepEqual([...source("pulls.js").matchAll(/\[\["?([a-z]+)"?, |\["(branch)", "--track"/g)].map(m => m[1] ?? m[2]), ["fetch", "branch"]);
 });
 
@@ -755,8 +758,35 @@ test("a worktree's destination: an issue's branch name that is taken gets a numb
   assert.deepEqual([pulls.freeBranch("a", new Set()), pulls.freeBranch("a", new Set(["a", "a-3"]))], ["a", "a-2"]);
 });
 
-test("a git answer cut short is not whole, so the launch guard asks", () => {
-  assert.ok(pulls.whole(""));
-  assert.ok(pulls.whole("a\0b/CLAUDE.md\0"));
-  assert.ok(!pulls.whole("a\0b/CLAU"));
+test("a git answer is whole only with the end mark, printed after git succeeds, and well under the cap", async () => {
+  const { ended, GIT_END, GIT_READ, OUT_CAP } = pulls, ok = stdout => ({ code: 0, stdout, stderr: "" });
+  assert.deepEqual(ended(ok(GIT_END)), ok(""));
+  assert.deepEqual(ended(ok(`a\0b/CLAUDE.md\0${GIT_END}`)), ok("a\0b/CLAUDE.md\0"));
+  // Cut exactly after a NUL, or anywhere else: no mark.
+  for (const out of ["a\0b/CLAUDE.md\0", "a\0", "a\0b/CLAU", "", `a\0${GIT_END.slice(0, -1)}`]) assert.equal(ended(ok(out)).cut, true, JSON.stringify(out));
+  // Close to the cap the mark could be a path's name: cut too. Bytes count, not characters.
+  assert.equal(ended(ok(`${"a/b\0".repeat(OUT_CAP / 4)}${GIT_END}`)).cut, true);
+  assert.equal(ended(ok(`${"é\0".repeat(OUT_CAP / 3 - 1000)}${GIT_END}`)).cut, true);
+  assert.equal(ended(ok(`${"é\0".repeat(OUT_CAP / 8)}${GIT_END}`)).cut, undefined);
+  // A failed git keeps its code and says why.
+  assert.deepEqual(ended({ code: 128, stdout: "", stderr: "fatal: x" }), { code: 128, stdout: "", stderr: "fatal: x" });
+  // The script itself: the mark after git's answer, none when git fails, and git's exit code.
+  const shell = args => spawnSync("sh", ["-c", GIT_READ, "issues", ...args], { encoding: "utf8" });
+  // (Windows without `sh` on the PATH skips this part: there sh.js runs Git's own.)
+  const good = shell(["--version"]), bad = shell(["no-such-command-here"]);
+  if (good.error?.code !== "ENOENT") {
+    assert.equal(good.status, 0);
+    assert.match(good.stdout, /^git version .*\r?\n\0\0issues:end\n$/);
+    assert.notEqual(bad.status, 0);
+    assert.ok(!bad.stdout.includes("issues:end"));
+  }
+  // In the panel: an answer cut right after a NUL asks, for each read.
+  for (const cut of ["diff", "ls-tree"]) {
+    const p = await onPulls({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })], pulls: [], cutGit: cut });
+    p.panel.setTab("issues", p.cx); await settle();
+    app.configDiff = { "def0001 c0ffee0": ["src/a.js"] };
+    p.panel.begin(p.panel.issues[0], p.cx); await settle();
+    assert.deepEqual(startedOf(), [], cut);
+    assert.match(p.panel.configAsk?.found.why ?? "", new RegExp(`git ${cut} gave an answer that was cut short`), cut);
+  }
 });

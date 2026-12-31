@@ -39,7 +39,7 @@ export const run = (...args) => { a.commands.push(args); }, openOverlay = spec =
 export const spaces = () => [{ id: "s1", active: true, folder: a.folder, machine: a.machine, tabs: [{ id: "t1" }] }], panes = () => a.panes, focused = () => a.pane;
 export const knownAgents = async o => { a.asked.push(o?.on ?? null); if (a.agentsError) throw new Error(a.agentsError); return a.agents; };
 export const exec = (...args) => a.exec(...args);
-export const shared = name => a.shared[name], layoutOptions = () => ({});
+export const shared = name => a.shared[name], layoutOptions = () => ({}), settings = () => ({});
 export const theme = () => new Proxy({}, { get: () => "#000000" }), props = () => a.props ?? null;
 export const setShared = (name, value) => { a.shared[name] = value; }, closeOverlay = id => { a.commands.push(["close", id]); };
 export const window = () => ({ visible: a.visible, active: a.active, platform: a.platform }), layout = () => a.layout;
@@ -61,7 +61,7 @@ const field = ({ value = "", placeholder = "", on = {} } = {}) => ({ value: () =
   focus() { a.focus = placeholder.startsWith("Search") ? "search" : placeholder; }, blur() { this.left = true; } });
 export const InputState = { new: field }, TextareaState = { new: o => ({ ...field(o), set_auto_grow() {} }) };
 `);
-for (const name of ["hub.js", "forgejo.js", "forge.js", "data.js", "pulls.js", "controls.js", "menu.js", "main.js"]) {
+for (const name of ["hub.js", "forgejo.js", "forge.js", "data.js", "pulls.js", "controls.js", "menu.js", "sh.js", "main.js"]) {
   writeFileSync(join(dir, name.replace(".js", ".mjs")), readFileSync(new URL(name, mod), "utf8")
     .replace('from "herdr"', 'from "./herdr.mjs"').replace(/from "gpui-(kit|base)"/g, 'from "./kit.mjs"').replace(/from "\.\/(\w+)\.js"/g, 'from "./$1.mjs"'));
 }
@@ -105,8 +105,16 @@ export async function open({ kept = {}, ...state } = {}) {
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
     asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux",
     pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null,
-    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null, trees: {}, blobs: {}, realGit: null, ownChanges: {}, remoteHead: null, lsRemotes: [] }, state);
+    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null, trees: {}, blobs: {}, realGit: null, ownChanges: {}, remoteHead: null, lsRemotes: [], cutGit: null }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
+    // The launch guard's reads through `sh` with an end mark (pulls.js, GIT_READ): answered as git's, with the
+    // mark after a good answer. `app.cutGit` names a git command whose answer comes cut, without the mark.
+    // On Windows sh.js looks for Git's own sh.exe: there is none here, so it runs `sh` as on the other systems.
+    if (cmd.endsWith("sh.exe")) throw new Error("program not found");
+    if (cmd === "sh" && args[0] === "-c" && args[1] === pulls.GIT_READ) {
+      const r = await app.exec("git", args.slice(3), { cwd, on });
+      return r.code === 0 && app.cutGit !== args[3] ? { ...r, stdout: r.stdout + pulls.GIT_END } : r;
+    }
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
     // What a machine's system says it is: `app.uname`, or no such program when that is null.
     if (cmd === "uname") { if (app.uname === null) throw new Error("uname: no such program"); return { code: 0, stdout: `${app.uname}\n`, stderr: "" }; }
