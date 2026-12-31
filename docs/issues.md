@@ -74,6 +74,7 @@ Gitea servers are left alone: they answer much like Forgejo, but nobody has trie
 - A description longer than 6,000 characters is cut, and the text says so. For an issue by someone of the repository, the agent is told to read the rest at the address. For an outsider's issue it is not: you read only the part shown.
 - **On Windows the issue is copied, not passed.** There an agent can be a batch file, and Windows would read a quote or `&` in the issue's text as part of a command. So the agent starts without the text, the issue is on the clipboard, and a notice asks you to paste it. With WSL, and on macOS and Linux, the agent gets the text when it starts. Another machine is asked once what system it is.
 - The tab is named after the issue (`#12 Fix the clock`).
+- **Not from an outsider's branch.** Right before it starts, the panel reads which commit and branch the project's checkout is on. When that is the head of a pull request by someone outside the repository (one the Pull requests tab has read), such as a worktree made with **Check out in a worktree**, no agent starts, for an issue or a pull request: that branch's agent instructions, hooks and MCP servers would apply to it. Start it from a checkout on another branch. When the panel can't read the branch, it doesn't start either.
 - Nothing is written to GitHub or Forgejo: the issue is not assigned, labeled or commented on.
 
 ## Change an issue

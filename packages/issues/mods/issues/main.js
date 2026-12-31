@@ -27,7 +27,7 @@ import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoNa
 import { fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, createLabel, addPriority, tidyBody, branchFor, startArgs, START_TEXT,
   inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
-import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing } from "./pulls.js";
+import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, outsiderHead } from "./pulls.js";
 import Menu, { token, waiting, take } from "./menu.js";
 import * as C from "./controls.js";
 
@@ -1175,6 +1175,8 @@ export default class Issues extends View {
         const argv = literal ? startArgs(agent.run, text) : [...agent.run], name = `${pull ? "PR " : ""}#${number} ${i.title}`.slice(0, 40);
         // A pull request's worktree is on its own branch, which git makes ready first (`readyBranch`).
         const branch = place !== "worktree" ? null : pull ? await this.readyBranch(i, repo, root, on, "Start the agent in a new tab instead (the arrow beside Start).") : branchFor(i);
+        // Last, right before the start: the checkout must not be on an outsider's pull request (`safeCheckout`).
+        await this.safeCheckout(repo, root, on);
         if (!literal) {
           cx.write_to_clipboard(text);
           notify({ title: "GitHub", body: `The ${pull ? "pull request" : "issue"} is on the clipboard: paste it into ${agent.name}. On Windows its text is not put on a command line.`, level: "info", timeout: 9000 });
@@ -1191,6 +1193,23 @@ export default class Issues extends View {
       }
       cx.notify();
     });
+  }
+
+  // Before every agent this panel starts, for an issue or a pull request, in a tab or a worktree: the folder
+  // it starts from (`root`, also what a new worktree branches from) must not be on the head of a pull request
+  // by someone outside the repository, by its commit or its branch (`outsiderHead`): it would load that
+  // branch's agent instructions, hooks and MCP servers. That may be the worktree Check out made, or a checkout
+  // switched to it. Checked against the pull requests the panel has read for that repository and machine.
+  // A failed read refuses too: nothing starts without the answer.
+  async safeCheckout(repo, root, on) {
+    let r;
+    try { r = await exec("git", ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"], { cwd: root, on }); } catch (e) { r = { code: -1, stdout: "", stderr: String(e?.message ?? e) }; }
+    const [oid, branch] = r.code === 0 ? r.stdout.trim().split("\n") : [];
+    if (!oid || !branch) throw new Error(`Couldn't read which branch this checkout is on${(r.stderr || "").trim() ? ` (${r.stderr.trim()})` : ""}, so no agent was started.`);
+    const from = source(repo, on);
+    const known = this.pullCache.get(from)?.pulls ?? (source(this.repo, this.on) === from ? this.pulls : []);
+    const p = outsiderHead(known, { oid, branch });
+    if (p) throw new Error(`This checkout is on the branch of pull request #${p.number}${p.author ? ` by @${p.author}` : ""}, who is not a member of ${repoName(repo)}. An agent started here would load that branch's agent instructions, hooks and MCP servers, so none was started. Start it from a checkout on another branch.`);
   }
 
   // What an agent gets of an issue or a pull request, and what Copy for agent copies (data.js, pulls.js).

@@ -51,6 +51,7 @@ export function normalizePull(n, own, viewer, asked = new Set()) {
     outsider: !mine && isOutsider(n.authorAssociation),
     draft: Boolean(n.isDraft),
     head: n.headRefName,
+    headOid: n.headRefOid ?? null,
     base: n.baseRefName,
     cross: Boolean(n.isCrossRepository),
     headRepo: n.headRepository ? `${n.headRepository.owner?.login}/${n.headRepository.name}` : null,
@@ -166,6 +167,22 @@ export function forPullAgent(repo, p, most = Infinity, trusted = true) {
   // Kept between restarts without it (main.js, saveCache()): the agent reads it itself.
   if (p.body === null) return `${lines.join("\n")}\n\nDescription: (not read yet: read it with \`gh pr view ${n} ${at} --json body\`)`;
   return withBody(`${lines.join("\n")}\n\nDescription:`, p.body, most, trusted);
+}
+
+// The pull request by someone outside the repository whose head a checkout is on (`at`: { oid, branch }, from
+// `git rev-parse HEAD --abbrev-ref HEAD`), or null. An agent started there would load that branch's agent
+// instructions, hooks and MCP servers. The commit always counts. The branch name counts for a branch of
+// this repository, and for a fork's as `gh pr checkout` may name it (`owner/branch`, `owner-branch`), or as
+// itself unless it is the base's name: a fork's `main` must not stop every launch from one's own `main`.
+export function outsiderHead(pulls, at) {
+  return pulls.find(p => {
+    if (p.outsider === false) return false;
+    if (p.headOid && p.headOid === at.oid) return true;
+    if (!p.head) return false;
+    const owner = p.headRepo?.split("/")[0];
+    const names = !p.cross ? [p.head] : [...(owner ? [`${owner}/${p.head}`, `${owner}-${p.head}`] : []), ...(p.head !== p.base ? [p.head] : [])];
+    return names.includes(at.branch);
+  }) ?? null;
 }
 
 // Can the pull request be checked out in a worktree of this repository? `{ branch }` for one whose head is

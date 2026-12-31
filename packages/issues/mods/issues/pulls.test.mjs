@@ -498,3 +498,55 @@ test("a tab whose read failed is read again on coming back to it, and a failed l
   assert.deepEqual([p.panel.tab, p.panel.error, p.panel.fetched, p.panel.pullsFetched > pullsAt], ["pulls", "machine unreachable", 0, true]);
   app.exec = run;
 });
+
+test("no agent starts from a checkout on an outsider's pull request, for an issue or a pull request; a failed read refuses too", async () => {
+  const outsider = { author: { login: "bot" }, authorAssociation: "NONE", headRefName: "deps/update", headRefOid: "badc0de" };
+  const p = await onPulls({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })], pulls: [pr(1, outsider), pr(2)] });
+  const [, member] = p.panel.pulls;
+  const started = () => app.commands.splice(0).map(([kind, spec]) => kind === "tab.new" ? spec.name : spec.mod);
+  // On the outsider's branch, by name: the worktree Check out made, or a checkout switched to it.
+  app.head = { oid: "1234", branch: "deps/update" };
+  p.panel.begin(member, p.cx); await settle();
+  assert.deepEqual(started(), []);
+  assert.match(p.panel.failed.get(2), /^This checkout is on the branch of pull request #1 by @bot, who is not a member of me\/a\. .*Start it from a checkout on another branch\.$/);
+  // On its commit, on another branch name: an issue is refused too.
+  app.head = { oid: "badc0de", branch: "detached-copy" };
+  p.panel.setTab("issues", p.cx); await settle();
+  const issue = p.panel.issues[0];
+  p.panel.begin(issue, p.cx); await settle();
+  assert.deepEqual(started(), []);
+  assert.match(p.panel.failed.get(3), /^This checkout is on the branch of pull request #1/);
+  // A worktree place is refused as well: what it would branch from is this checkout.
+  p.panel.startWith = { ...claude, place: "worktree" };
+  p.panel.begin(issue, p.cx); await settle();
+  assert.deepEqual(started(), []);
+  // A normal branch: both start.
+  app.head = { oid: "c0ffee", branch: "main" }; p.panel.startWith = claude;
+  p.panel.begin(issue, p.cx); await settle();
+  p.panel.setTab("pulls", p.cx); await settle();
+  p.panel.begin(p.panel.pulls[1], p.cx); await settle();
+  assert.deepEqual(started(), ["#3 t3", "PR #2 p2"]);
+  // A member's own branch is no reason to refuse.
+  app.head = { oid: "oid2", branch: "b2" };
+  p.panel.begin(p.panel.pulls[1], p.cx); await settle();
+  assert.deepEqual(started(), ["PR #2 p2"]);
+  // The read fails: refused, and said so.
+  app.headFails = true;
+  p.panel.begin(p.panel.pulls[1], p.cx); await settle();
+  assert.deepEqual(started(), []);
+  assert.match(p.panel.failed.get(2), /^Couldn't read which branch this checkout is on \(fatal: not a git repository\), so no agent was started\.$/);
+});
+
+test("an outsider's head: its commit always, its branch name as gh may name it, never a fork's base name", () => {
+  const fork = one(5, { isCrossRepository: true, headRepository: { name: "a", owner: { login: "kai" } }, headRefName: "main", headRefOid: "f00d", author: { login: "kai" }, authorAssociation: "NONE" });
+  const forkFeat = one(6, { isCrossRepository: true, headRepository: { name: "a", owner: { login: "kai" } }, headRefName: "feat", author: { login: "kai" }, authorAssociation: "NONE" });
+  const member = one(7, { headRefName: "b7" });
+  const list = [fork, forkFeat, member];
+  const hit = (oid, branch) => pulls.outsiderHead(list, { oid, branch })?.number ?? null;
+  assert.equal(hit("x", "main"), null, "one's own main is not a fork's main");
+  assert.equal(hit("f00d", "main"), 5, "but its commit is");
+  assert.equal(hit("x", "kai/main"), 5);
+  assert.equal(hit("x", "feat"), 6);
+  assert.equal(hit("x", "kai-feat"), 6);
+  assert.equal(hit("x", "b7"), null, "a member's branch");
+});

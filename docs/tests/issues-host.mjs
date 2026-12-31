@@ -88,7 +88,7 @@ export const node = (number, { title = `t${number}`, names = [], ...more } = {})
 // A pull request as GitHub answers it, in `me/a` and by a member unless said otherwise: its branch is `b<number>`.
 export const pr = (number, { title = `p${number}`, ...more } = {}) => ({ number, title, url: `https://github.com/me/a/pull/${number}`, body: "",
   createdAt: "2026-01-01", updatedAt: `2026-01-01T00:00:${String(number % 60).padStart(2, "0")}Z`, author: { login: "dev" }, authorAssociation: "MEMBER", isDraft: false,
-  headRefName: `b${number}`, baseRefName: "main", isCrossRepository: false, headRepository: { name: "a", owner: { login: "me" } },
+  headRefName: `b${number}`, headRefOid: `oid${number}`, baseRefName: "main", isCrossRepository: false, headRepository: { name: "a", owner: { login: "me" } },
   additions: 3, deletions: 1, changedFiles: 1, reviewDecision: null, mergeable: "MERGEABLE", comments: { totalCount: 0 },
   reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, statusCheckRollup: null, closingIssuesReferences: { nodes: [] }, ...more });
 
@@ -104,12 +104,15 @@ export async function open({ kept = {}, ...state } = {}) {
     commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, built: null, presses: null, actions: null, command: null, keymap: [], bound: [],
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
     asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux",
-    pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null }, state);
+    pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null, head: { oid: "c0ffee", branch: "main" }, headFails: false }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
     // What a machine's system says it is: `app.uname`, or no such program when that is null.
     if (cmd === "uname") { if (app.uname === null) throw new Error("uname: no such program"); return { code: 0, stdout: `${app.uname}\n`, stderr: "" }; }
     if (cmd === "tea") throw new Error("tea: no such program");
+    // Which commit and branch a checkout is on, before an agent starts: `app.head`, or a failed read with `app.headFails`.
+    if (args[0] === "rev-parse" && args.includes("--abbrev-ref")) return app.headFails ? { code: 128, stdout: "", stderr: "fatal: not a git repository" }
+      : { code: 0, stdout: `${app.head.oid}\n${app.head.branch}\n`, stderr: "" };
     // A pull request's branch made ready for a worktree: `app.branches` are the local ones, and `app.gitFails`
     // names a command of git that fails.
     if (args[0] === "show-ref") return { code: app.branches.includes(args.at(-1).replace("refs/heads/", "")) ? 0 : 1, stdout: "", stderr: "" };
