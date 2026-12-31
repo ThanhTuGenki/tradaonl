@@ -4,9 +4,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { app, menu, node, open, pr, pulls, settle, stored } from "../../../../docs/tests/issues-host.mjs";
 
 const { normalizePull, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failedChecks } = pulls;
@@ -156,8 +157,9 @@ test("a branch of this repository can be checked out in a worktree, a fork's can
   assert.equal(remoteFor("kai/a", remotes), "origin");
   assert.equal(remoteFor("git.example.com/me/a", remotes), "mirror");
   assert.equal(remoteFor("me/b", remotes), null);
-  // The remote branch is fetched, and a local one that tracks it is made only when there is none.
-  assert.deepEqual(checkoutSteps("origin", "feat/x", false), [["fetch", "origin", "+refs/heads/feat/x:refs/remotes/origin/feat/x"], ["branch", "--track", "feat/x", "refs/remotes/origin/feat/x"]]);
+  // The remote branch is fetched, and a local one that tracks it is made only when there is none: without `--track`, which a single-branch clone refuses.
+  assert.deepEqual(checkoutSteps("origin", "feat/x", false), [["fetch", "origin", "+refs/heads/feat/x:refs/remotes/origin/feat/x"], ["branch", "--no-track", "feat/x", "refs/remotes/origin/feat/x"],
+    ["config", "branch.feat/x.remote", "origin"], ["config", "branch.feat/x.merge", "refs/heads/feat/x"]]);
   assert.deepEqual(checkoutSteps("origin", "feat/x", true), [["fetch", "origin", "+refs/heads/feat/x:refs/remotes/origin/feat/x"]]);
 });
 
@@ -171,13 +173,15 @@ test("the Pull requests tab writes nothing to GitHub: its read is one GraphQL qu
   // pulls.js runs nothing at all, and main.js runs gh only through forge.js.
   assert.doesNotMatch(source("pulls.js"), /(^|[^.\w])exec\(|from "herdr"|"-X"|mutation|--method/m);
   assert.doesNotMatch(source("main.js"), /exec\("gh"|"-X"|mutation|--method|"push"|"pr", "(merge|review|comment|edit|close|ready)"/);
-  // The git commands of a worktree: a fetch, a new local branch, and reads.
+  // The git commands of a worktree: a fetch, a new or fast-forwarded local branch with what it tracks, and reads.
   const git = [...source("main.js").matchAll(/(?:exec\("git", |git\(|read\()\["([a-z-]+)"/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(git)].sort(), ["diff", "for-each-ref", "ls-remote", "ls-tree", "remote", "rev-parse", "show", "show-ref"]);
+  assert.deepEqual([...new Set(git)].sort(), ["config", "diff", "for-each-ref", "ls-remote", "ls-tree", "merge-base", "remote", "rev-parse", "show", "show-ref", "worktree"]);
   // Its shell runs one script, which runs git only.
   assert.deepEqual([...source("main.js").matchAll(/sh\(\[([^\]]*)/g)].map(m => m[1]), ['"-c", GIT_READ, "issues", ...args']);
   assert.match(pulls.GIT_READ, /^git "\$@" \|\| exit; printf "[^"$`]*"$/);
-  assert.deepEqual([...source("pulls.js").matchAll(/\[\["?([a-z]+)"?, |\["(branch)", "--track"/g)].map(m => m[1] ?? m[2]), ["fetch", "branch"]);
+  assert.deepEqual([...source("pulls.js").matchAll(/\["(fetch|push|branch|config|worktree|update-ref|reset|checkout)",[^\]]*/g)].map(m => m[0].slice(1)), ['"fetch", remote, `+refs/heads/${branch}:${tracking}`',
+    '"branch", "--no-track", branch, tracking', '"config", `branch.${branch}.remote`, remote', '"config", `branch.${branch}.merge`, `refs/heads/${branch}`', '"branch", "-f", "--no-track", branch, `refs/remotes/${remote}/${branch}`']);
+  assert.deepEqual([...source("main.js").matchAll(/git\(\["(config|worktree)", "([^"]+)"/g)].map(m => m.slice(1).join(" ")), ["config --get", "worktree list"], "only read here");
 });
 
 // A panel on the Pull requests tab of `me/a`, its list read.
@@ -394,7 +398,8 @@ test("Check out in a worktree: the branch is fetched and tracked, then Herdr's d
   p.ran(); app.calls = [];
   p.panel.checkOut(p.panel.pulls[0], p.cx); await settle();
   assert.deepEqual(app.calls.filter(c => c[0] !== "for-each-ref").map(c => c.join(" ")), ["remote -v", "show-ref --verify --quiet refs/heads/feat/clock",
-    "fetch origin +refs/heads/feat/clock:refs/remotes/origin/feat/clock", "branch --track feat/clock refs/remotes/origin/feat/clock"]);
+    "fetch origin +refs/heads/feat/clock:refs/remotes/origin/feat/clock", "branch --no-track feat/clock refs/remotes/origin/feat/clock",
+    "config branch.feat/clock.remote origin", "config branch.feat/clock.merge refs/heads/feat/clock"]);
   const [[kind, spec]] = app.commands.splice(0);
   assert.deepEqual([kind, spec.mod, spec.kind, spec.props], ["overlay", "worktree", "dialog", { space: "s1", folder: "/a", branch: "feat/clock", tab: "PR #1" }]);
   // A local branch of that name is checked out as it is.
@@ -789,4 +794,116 @@ test("a git answer is whole only with the end mark, printed after git succeeds, 
     assert.deepEqual(startedOf(), [], cut);
     assert.match(p.panel.configAsk?.found.why ?? "", new RegExp(`git ${cut} gave an answer that was cut short`), cut);
   }
+});
+
+test("which worktree holds a branch, from git's list", () => {
+  const listing = ["worktree /a b", "HEAD 1", "branch refs/heads/main", "", "worktree /w/x", "HEAD 2", "branch refs/heads/feat/x", "", "worktree /w/d", "HEAD 3", "detached", "",
+    "worktree /w/gone", "HEAD 4", "branch refs/heads/old", "prunable gitdir file points to non-existent location", ""].join("\n");
+  assert.deepEqual(pulls.heldAt(listing, "main"), { folder: "/a b", gone: false });
+  assert.deepEqual(pulls.heldAt(listing.replaceAll("\n", "\r\n"), "feat/x"), { folder: "/w/x", gone: false });
+  assert.deepEqual(pulls.heldAt(listing, "old"), { folder: "/w/gone", gone: true });
+  assert.equal(pulls.heldAt(listing, "x"), null);
+  assert.equal(pulls.heldAt("", "main"), null);
+});
+
+// A real remote with `main` and the pull request's branch `feat`, and a clone of it the panel shows as `me/a`:
+// only the remotes' listing is made up, since the clone's remote is a folder.
+async function cloned({ clone = [], ...state } = {}) {
+  const up = scratch(), work = scratch();
+  const commit = text => { up.git(["checkout", "-q", "feat"]); up.write("f", text); up.git(["add", "f"]); up.git(["commit", "-qm", text]); up.git(["checkout", "-q", "main"]); return up.git(["rev-parse", "feat"]); };
+  up.write("README.md", "r\n"); up.git(["add", "-A"]); up.git(["commit", "-qm", "one"]); up.git(["branch", "feat"]);
+  const first = commit("1");
+  work.git(["clone", "-q", ...clone, pathToFileURL(up.dir).href, "clone"]);
+  const slashes = path => path.replaceAll("\\", "/"), dir = slashes(realpathSync.native(join(work.dir, "clone")));
+  const run = (args, cwd = dir) => work.run(["-C", cwd, ...args]);
+  const git = (...args) => { const r = run(args); assert.equal(r.code, 0, `git ${args.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
+  const p = await onPulls({ folder: dir, repos: { [dir]: "me/a" }, pulls: [pr(1, { headRefName: "feat" })], ...state });
+  const remotes = { code: 0, stdout: "origin\thttps://github.com/me/a.git (fetch)\n", stderr: "" }, asked = [];
+  app.realGit = (args, cwd) => { asked.push({ args, cwd }); return args[0] === "remote" ? remotes : run(args, cwd); };
+  return { p, dir, git, commit, first, asked, other: slashes(join(realpathSync.native(work.dir), "other")), at: ref => git("rev-parse", ref),
+    checkOut: async () => { p.panel.checkOut(p.panel.pulls[0], p.cx); await settle(); return app.commands.splice(0); },
+    start: async () => { p.panel.begin(p.panel.pulls[0], p.cx); await settle(); return app.commands.splice(0); },
+    failed: () => p.panel.failed.get(1), told: () => p.panel.told.get(1) };
+}
+
+test("check out makes a branch that tracks the pull request's, in a full, a shallow and a single-branch clone", async () => {
+  for (const clone of [[], ["--depth", "1"], ["--single-branch"]]) {
+    const r = await cloned({ clone });
+    let [[kind, spec]] = await r.checkOut();
+    assert.deepEqual([kind, spec.mod, spec.props.branch, r.failed(), r.told()], ["overlay", "worktree", "feat", undefined, undefined], clone.join(" "));
+    assert.deepEqual([r.at("feat"), r.git("config", "branch.feat.remote"), r.git("config", "branch.feat.merge")], [r.first, "origin", "refs/heads/feat"]);
+    if (!clone.length) assert.equal(r.git("rev-parse", "--abbrev-ref", "feat@{upstream}"), "origin/feat");
+    // It is known as the pull request's the next time, also once the remote moved on, and then goes along.
+    const second = r.commit("2");
+    [[kind, spec]] = await r.checkOut();
+    assert.deepEqual([spec.props.branch, r.failed(), r.told(), r.at("feat")], ["feat", undefined, undefined, second], clone.join(" "));
+  }
+});
+
+test("a local branch with commits of its own is never moved, and the card says how it differs", async () => {
+  const r = await cloned();
+  await r.checkOut();
+  // Commits the remote doesn't have, on top of the pull request's.
+  const mine = r.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit-tree", "-p", "feat", "-m", "mine", "feat^{tree}");
+  r.git("update-ref", "refs/heads/feat", mine);
+  let [[, spec]] = await r.checkOut();
+  assert.deepEqual([spec.props.branch, r.at("feat")], ["feat", mine]);
+  assert.equal(r.told(), `The local branch feat (${mine.slice(0, 7)}) has commits the pull request (${r.first.slice(0, 7)}) doesn't have. It was left as it is.`);
+  assert.ok(r.p.panel.expanded.has(1), "the card is open to say so");
+  // The two went apart.
+  const theirs = r.commit("2");
+  [[, spec]] = await r.checkOut();
+  assert.deepEqual([spec.props.branch, r.at("feat")], ["feat", mine]);
+  assert.equal(r.told(), `The local branch feat (${mine.slice(0, 7)}) and the pull request (${theirs.slice(0, 7)}) have each moved on their own. It was left as it is.`);
+  app.texts = []; await r.p.draw();
+  assert.ok(app.texts.includes(r.told()));
+  app.texts = null;
+  // Folding the card drops it, and so does going to another repository.
+  r.p.panel.expand(1, r.p.cx);
+  assert.equal(r.told(), undefined);
+  await r.checkOut(); assert.ok(r.told());
+  app.folder = "/b"; app.realGit = null; await r.p.draw(); await settle();
+  assert.equal(r.p.panel.told.size, 0);
+});
+
+test("a branch already checked out: a tab opens in that folder, no dialog, and the branch stays where it is", async () => {
+  // In the main checkout, up to date.
+  const main = await cloned({ kept: { start: { ...claude, place: "worktree" } } });
+  main.git("checkout", "-q", "feat");
+  assert.deepEqual(await main.checkOut(), [["tab.new", { space: "s1", folder: main.dir, name: "PR #1" }]]);
+  assert.equal(main.told(), `feat is already checked out in ${main.dir}: opened a tab there.`);
+  // In another worktree, and older than the pull request's.
+  const r = await cloned({ kept: { start: { ...claude, place: "worktree" } } });
+  r.git("worktree", "add", "-q", r.other, "feat");
+  const theirs = r.commit("2");
+  assert.deepEqual(await r.checkOut(), [["tab.new", { space: "s1", folder: r.other, name: "PR #1" }]]);
+  const older = `The local branch feat (${r.first.slice(0, 7)}) is older than the pull request (${theirs.slice(0, 7)}). It was left as it is.`;
+  assert.deepEqual([r.at("feat"), r.told()], [r.first, `${older} feat is already checked out in ${r.other}: opened a tab there.`]);
+  // The agent starts there too, after the launch guard looked at that folder's HEAD and its uncommitted changes.
+  r.asked.length = 0;
+  const [[kind, spec]] = await r.start();
+  assert.deepEqual([kind, spec.folder, spec.name, spec.argv[0], r.at("feat")], ["tab.new", r.other, "PR #1 p1", "claude", r.first]);
+  assert.equal(r.told(), `${older} feat is already checked out in ${r.other}: started there.`);
+  const guard = r.asked.filter(c => c.args[0] === "diff" || c.args.includes("HEAD^{commit}"));
+  assert.ok(guard.some(c => c.args.includes("HEAD^{commit}")) && guard.some(c => c.args[0] === "diff" && c.args.at(-1) === "HEAD"));
+  assert.deepEqual([...new Set(guard.map(c => c.cwd))], [r.other]);
+  assert.ok(!r.asked.some(c => c.args.includes("refs/heads/feat^{commit}")));
+});
+
+test("an agent's start in the folder that holds the branch still waits for the launch guard's yes", async () => {
+  const p = await onPulls({ kept: { start: { ...claude, place: "worktree" } }, pulls: [pr(2)], branches: ["b2"], repos: { "/w/b2": "me/a" }, upstreams: { b2: "origin/b2" }, refOids: { "refs/heads/b2": "e1", "refs/remotes/origin/b2": "e1" },
+    worktrees: "worktree /w/b2\nHEAD e1\nbranch refs/heads/b2\n\n", configDiff: { [DIFF]: ["CLAUDE.md"] } });
+  p.panel.begin(p.panel.pulls[0], p.cx); await settle();
+  assert.deepEqual([app.commands, p.panel.configAsk?.found.paths, p.panel.told.size], [[], ["CLAUDE.md"], 0]);
+  p.panel.configAnyway(p.panel.pulls[0], p.cx); await settle();
+  assert.deepEqual(app.commands.splice(0).map(([kind, s]) => [kind, s.folder]), [["tab.new", "/w/b2"]]);
+  assert.equal(p.panel.told.get(2), "b2 is already checked out in /w/b2: started there.");
+});
+
+test("a branch held by a worktree whose folder is gone opens nothing and says what to run", async () => {
+  const r = await cloned();
+  r.git("worktree", "add", "-q", r.other, "feat");
+  rmSync(r.other, { recursive: true });
+  assert.deepEqual(await r.checkOut(), []);
+  assert.equal(r.failed(), `feat is checked out in a worktree whose folder is gone (${r.other}). Run \`git worktree prune\`, then try again.`);
 });

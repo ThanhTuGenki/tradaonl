@@ -293,9 +293,34 @@ export function remoteFor(repo, listing) {
 
 // The git commands that make a pull request's branch ready for Herdr's worktree dialog: its remote branch
 // fetched, and, when there is no local branch of that name, one made that tracks it. The dialog then
-// checks the branch out as it is (it makes a branch from HEAD only for a name that isn't one). A local
-// branch that is there already is left as it is: it may hold the person's own commits.
+// checks the branch out as it is (it makes a branch from HEAD only for a name that isn't one). What it
+// tracks is written to its configuration: `git branch --track` refuses a branch the remote's fetch
+// refspec doesn't cover, as in a single-branch clone (which `git clone --depth` makes too). A local
+// branch that is there already is left to readyBranch() (main.js): it may hold the person's own commits.
 export function checkoutSteps(remote, branch, local) {
   const tracking = `refs/remotes/${remote}/${branch}`;
-  return [["fetch", remote, `+refs/heads/${branch}:${tracking}`], ...(local ? [] : [["branch", "--track", branch, tracking]])];
+  return [["fetch", remote, `+refs/heads/${branch}:${tracking}`], ...(local ? [] : [["branch", "--no-track", branch, tracking],
+    ["config", `branch.${branch}.remote`, remote], ["config", `branch.${branch}.merge`, `refs/heads/${branch}`]])];
+}
+
+// Moves a local branch to the fetched one. Only for a branch that is its ancestor, so no commit is lost;
+// git itself refuses one that a worktree has checked out.
+export const forwardStep = (remote, branch) => ["branch", "-f", "--no-track", branch, `refs/remotes/${remote}/${branch}`];
+
+// The worktree that has the branch checked out, from `git worktree list --porcelain` (the main checkout is
+// in it too): { folder, gone }, `gone` when its folder isn't there any more, or null.
+export function heldAt(listing, branch) {
+  for (const block of listing.split(/\r?\n\r?\n/)) {
+    const lines = block.split(/\r?\n/);
+    if (lines[0].startsWith("worktree ") && lines.includes(`branch refs/heads/${branch}`)) return { folder: lines[0].slice(9), gone: lines.some(l => /^prunable\b/.test(l)) };
+  }
+  return null;
+}
+
+// What a card says of a local branch at commit `a` that isn't at the pull request's commit `b` and wasn't
+// moved: `how` is "older" (only commits are missing), "ahead" (it has more) or "apart".
+export function differs(branch, a, b, how) {
+  const mine = `The local branch ${branch} (${a.slice(0, 7)})`, its = `the pull request (${b.slice(0, 7)})`;
+  const what = how === "older" ? `${mine} is older than ${its}` : how === "ahead" ? `${mine} has commits ${its} doesn't have` : `${mine} and ${its} have each moved on their own`;
+  return `${what}. It was left as it is.`;
 }
