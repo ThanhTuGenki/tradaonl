@@ -82,6 +82,9 @@ fi
 case " \$* " in
   *" -q .url "*) echo https://github.com/example/herdr-app; exit ;;
   " api graphql "*" owner=example "*) cat $DEMO/gh/issues.json; exit ;;
+  *" repos/example/herdr-app/actions/runs?"*) cat $DEMO/gh/actions-runs.json; exit ;;
+  *" repos/example/herdr-app/actions/workflows?"*) cat $DEMO/gh/actions-workflows.json; exit ;;
+  *" repos/example/herdr-app/actions/artifacts?"*) cat $DEMO/gh/actions-artifacts.json; exit ;;
 esac
 case "\$1" in repo|pr|run|release) cat $DEMO/gh/\$1.json ;; *) exit 1 ;; esac
 X
@@ -539,6 +542,35 @@ nodes = [{"number": n, "title": title, "url": f"https://github.com/example/herdr
          for n, title, labels, hours, comments, who, waits, sub in rows]
 json.dump({"data": {"repository": {"nameWithOwner": "example/herdr-app", "labels": {"nodes": [{"name": l} for l in colors]},
            "issues": {"totalCount": len(nodes), "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}, open(out, "w"))
+P
+# CI Dash's: the repository's GitHub Actions runs (one running, one failed, some passed), its
+# workflows and two artifacts, as `gh api repos/example/herdr-app/actions/…` answers.
+py - "$DEMO/gh" "$now" <<'P'
+import json, sys
+from datetime import datetime, timezone
+out, now = sys.argv[1], int(sys.argv[2])
+u = "https://github.com/example/herdr-app"
+at = lambda minutes: datetime.fromtimestamp(now - minutes * 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+flows = {"CI": (11, "ci.yml"), "Docs": (12, "docs.yml"), "Release": (13, "release.yml"), "Nightly": (14, "nightly.yml")}
+# id, workflow, title, branch, event, status, conclusion, minutes ago, minutes it took, number, who
+rows = [
+    (9107, "CI", "Editor minimap", "feat/editor-minimap", "pull_request", "in_progress", None, 3, None, 214, "noor"),
+    (9106, "CI", "Show both initials of a one-word name", "fix/initials", "pull_request", "completed", "failure", 41, 2.3, 213, "robin"),
+    (9105, "Docs", "Deploy docs", "main", "workflow_dispatch", "completed", "success", 125, 1.6, 58, "mika"),
+    (9104, "CI", "Read refs once per view", "main", "push", "completed", "success", 190, 3.1, 212, "noor"),
+    (9103, "Nightly", "Nightly", "main", "schedule", "completed", "success", 610, 7.4, 96, "noor"),
+    (9102, "Release", "herdr-0.1.18", "main", "push", "completed", "success", 1500, 5.2, 31, "robin"),
+]
+runs = [{"id": i, "name": w, "display_title": t, "run_number": n, "run_attempt": 1, "workflow_id": flows[w][0],
+         "path": ".github/workflows/" + flows[w][1], "head_branch": b, "head_sha": "%040x" % i, "event": e, "actor": {"login": who},
+         "status": s, "conclusion": c, "created_at": at(m), "run_started_at": at(m), "updated_at": at(m - (took or 0)),
+         "html_url": f"{u}/actions/runs/{i}"} for i, w, t, b, e, s, c, m, took, n, who in rows]
+json.dump({"total_count": len(runs), "workflow_runs": runs}, open(out + "/actions-runs.json", "w"))
+json.dump({"total_count": len(flows), "workflows": [{"id": i, "name": n, "path": ".github/workflows/" + f, "state": "active"} for n, (i, f) in flows.items()]},
+          open(out + "/actions-workflows.json", "w"))
+arts = [(501, "coverage-report", 184320, 9106, "fix/initials", 40), (500, "herdr-app-macos", 18874368, 9102, "main", 1495)]
+json.dump({"total_count": len(arts), "artifacts": [{"id": i, "name": n, "size_in_bytes": size, "expired": False, "created_at": at(m),
+           "workflow_run": {"id": run, "head_branch": b}} for i, n, size, run, b, m in arts]}, open(out + "/actions-artifacts.json", "w"))
 P
 mkdir -p "$A/data/issues"
 printf '{\n  "views": "{\\"example/herdr-app\\":\\"flow\\"}"\n}\n' > "$A/data/issues/store.json"

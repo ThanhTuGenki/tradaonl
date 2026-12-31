@@ -137,6 +137,12 @@
         {"src": "raw/issues.png", "crop": [1519, 74, 688, 1291], "at": [872, 70], "radius": 18}
       ]
     },
+    "ci-dash": {
+      "cards": [
+        {"src": "raw/ci-dash.png", "crop": [24, 98, 731, 1244], "at": [80, 130], "radius": 18},
+        {"src": "raw/ci-dash.png", "crop": [1516, 90, 688, 1259], "at": [872, 70], "radius": 18}
+      ]
+    },
     "git-panel": {
       "cards": [
         {"src": "raw/git-graph.png", "crop": [1519, 74, 688, 1291], "at": [120, 70], "radius": 18},

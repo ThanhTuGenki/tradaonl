@@ -2,7 +2,9 @@
 
 The GitHub Actions runs of the project you are in, in the right panel: what runs, what failed and why, a workflow started by hand, and a run's artifacts downloaded into the project. The panel reads GitHub with [`gh`](https://cli.github.com), which must be installed and signed in (`gh auth login`) on the machine the project is on. It writes to GitHub only after a question with a red button: to start a workflow, rerun a run or cancel one.
 
-<!-- TODO: a picture (docs/images/ci-dash.webp) from the screenshot sandbox, and a card in docs/gallery-cards.json for packages/ci-dash/preview.png. -->
+![The CI panel with a run in progress, a failed one and the runs that passed, beside an agent at work](images/ci-dash.webp)
+
+*The Runs tab. The runs, workflows and names in the pictures are made up.*
 
 - **Open it** with **CI** in the tradaonl tab bar's **⋯** menu, or Ctrl+Cmd+A (Alt+Shift+A on Windows). Choosing it again closes it. Not in the menu? Check that **CI Dash** is on in [tradaonl Settings → Features](tradaonl-settings.md).
 - **The project.** The panel follows the active tab's terminal to its repository, on this computer or another machine, as the Issues panel does. With the editor or a diff focused, it keeps the repository of the tab's terminal. A folder that is not a Git repository, or a repository with no GitHub remote, shows that in a line, and nothing is read. A repository on another GitHub host is read from that host and shows as `host/owner/name`.
@@ -29,6 +31,8 @@ A click on an artifact (or Enter or Space on its row) downloads it with `gh run 
 ```
 
 The Artifacts tab says so above the list, and the row shows that folder once the download is done. The first download also writes `.ci-dash/.gitignore` (`*`), so the downloads stay out of `git status`. There is no setting for the folder.
+
+The check before a download is a short POSIX `sh` script run on the machine the repository is on: it needs `sh` there (on Windows, Git for Windows' `sh.exe`).
 
 A repository could commit a symbolic link at `.ci-dash`, `.ci-dash/artifacts` or a folder under it, pointing outside the checkout. The panel looks before it downloads: a link on the way, a link in the artifact's folder, a file where a folder goes, or a folder that resolves outside `.ci-dash/artifacts` stops the download with what it found, and nothing is written. An artifact's name becomes one folder name: `/`, `\`, `:` and `..` are replaced with `_`.
 

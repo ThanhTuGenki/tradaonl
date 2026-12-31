@@ -173,6 +173,8 @@ Search in any view, and unfold an issue to read it. **Start agent** opens an age
 
 See what CI says about the agent's last push without leaving the window. The panel lists the project's GitHub Actions runs by what needs you, and opens one to its jobs and steps.
 
+![The CI panel with a run in progress, a failed one and the runs that passed, beside an agent at work](images/ci-dash.webp)
+
 Start a workflow that has `workflow_dispatch`: pick it, a branch and its inputs, and **Review…** shows everything it will send before the red **Run workflow** button. Rerun and cancel ask first too. Download a run's artifacts into the project's `.ci-dash/artifacts/`. It reads only while the panel is on screen. [Everything about CI Dash](ci-dash.md)
 
 ### Go To
