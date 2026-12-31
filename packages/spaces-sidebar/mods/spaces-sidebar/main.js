@@ -124,6 +124,15 @@ const CHILD_ROW = 22;
 
 // The words of a child row, as real names: the space's own name when someone named it, or for a place
 // outside Git; else its branch ("detached" without one). Drawn through `names` (hide names).
+// Whether space `k` under a project row says something that row does not: a nested worktree (not one
+// of the project's spaces), a name of its own, another checkout or another branch. An unnamed space in
+// the project's own checkout on its branch, or in its folder outside Git, repeats the project row.
+export function addsInfo(k, lead, member) {
+  if (!member || k.w.named) return true;
+  if (!k.g || !lead.g) return Boolean(k.g) !== Boolean(lead.g);
+  return k.g.top !== lead.g.top || (k.g.branch ?? null) !== (lead.g.branch ?? null);
+}
+
 export function childName(w, g) {
   return w.named || !g ? w.name : g.branch ?? "detached";
 }
@@ -1075,22 +1084,41 @@ export default class Spaces extends View {
       // A project row once another of its spaces shows (not on the rail, where each space is a cell).
       const project = !collapsed && n.project && n.members.some((id) => this.shown.has(id)) ? n : null;
       const folded = project ? this.projectFolded(n.project) : false;
-      const rows = project
-        ? [{ ...n.r, tree: null, head: true }, ...(folded ? [] : branch([n.r, ...kids]).map((k) => {
+      // Under a project row a space gets a row only when it adds something (addsInfo()). The others'
+      // agents go straight under the project row, space by space: a click on one still selects its own
+      // space. One with no agent to show there keeps its row, or nothing would reach it.
+      const pl = 8 + INDENT * depth + MARK_SIZE + MARK_GAP;
+      const quiet = [], quietRows = [], kept = [];
+      if (project && !folded) {
+        for (const k of [n.r, ...kids]) {
           const member = k.w.id === n.r.w.id || n.members.includes(k.w.id);
-          return { ...k, member, plain: member && Boolean(k.g && n.r.g && k.g.top === n.r.g.top) };
-        }))]
+          const under = this.showAgents && !addsInfo(k, n.r, member) ? this.agentsUnder.rows(t, k.w.id, pl) : [];
+          if (under.length) {
+            quiet.push(k);
+            quietRows.push(...under.map((el, j) => ({ el, w: k.w, key: `${k.w.id}-${j}` })));
+          } else kept.push({ ...k, member, plain: member && Boolean(k.g && n.r.g && k.g.top === n.r.g.top) });
+        }
+      }
+      const rows = project
+        ? [{ ...n.r, tree: null, head: true }, ...branch(kept)]
         : [{ ...n.r, tree: null }, ...branch(kids)];
       rows.forEach((r, j) => {
         const last = j === rows.length - 1;
         // Its agents (agents.js): lined up with the name, after the mark (or a child's branch icon). A
-        // project row has none of its own: they are under its spaces.
-        const below = this.showAgents && !collapsed && !r.head ? this.agentsUnder.rows(t, r.w.id, 8 + INDENT * depth + (r.tree ? WORKTREE_INSET : 0) + MARK_SIZE + MARK_GAP) : [];
+        // project row has none of its own, only those of the spaces it draws no row for (quietRows).
+        const below = r.head ? quietRows : this.showAgents && !collapsed ? this.agentsUnder.rows(t, r.w.id, 8 + INDENT * depth + (r.tree ? WORKTREE_INSET : 0) + MARK_SIZE + MARK_GAP) : [];
         const ends = last && !below.length;
         const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, depth, first: j === 0, last: ends, closes: ends ? closes : [] };
         if (r.head) {
           const all = [n.r, ...kids];
-          out.push({ el: this.projectRow(n, all, t, at, folded), reveal: folded && all.some((k) => k.w.active) });
+          // The project row stands for the spaces it draws no row for: lit while one is shown, and its
+          // menu is that space's (else the first space's, with the whole project's kids).
+          const shown = quiet.find((k) => k.w.active) ?? null;
+          out.push({ el: this.projectRow(n, all, t, at, folded, shown), reveal: (folded || Boolean(shown)) && all.some((k) => k.w.active) });
+          quietRows.forEach(({ el, w, key }, k) => {
+            const end = last && k === quietRows.length - 1;
+            out.push({ el: this.underRow(el, w, { ...at, first: false, last: end, closes: end ? closes : [] }, t, key), reveal: false });
+          });
           return;
         }
         out.push({ el: collapsed ? this.compact(r, t) : this.row(r, t, at), reveal: r.w.active });
@@ -1629,7 +1657,7 @@ export default class Spaces extends View {
   // first space's marks (its checkout's uncommitted files, ahead and behind) and the repo's open pull
   // requests, then a chevron that folds the spaces under it. A click selects the first space, a drag
   // moves the whole project, a right-click opens the first space's menu.
-  projectRow(n, all, t, at, folded) {
+  projectRow(n, all, t, at, folded, shown = null) {
     const { w, g } = n.r;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "space" && o.id === at.node;
@@ -1640,8 +1668,10 @@ export default class Spaces extends View {
     const sessions = all.reduce((sum, k) => sum + (this.activity.get(k.w.id)?.count ?? 0), 0);
     const urgent = all.map((k) => this.statusOf(k.w)).reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a), null);
     const label = names.repo(n.title); // hide names
-    const on = folded && all.some((k) => k.w.active);
+    const on = (folded && all.some((k) => k.w.active)) || Boolean(shown);
     const key = n.project;
+    const target = shown ?? n.r;
+    const tg = target.g;
     return v_flex()
       .relative()
       .id(`project-${w.id}`)
@@ -1668,7 +1698,7 @@ export default class Spaces extends View {
         this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === `project:${w.id}`) run("space.select", { id: w.id }); }))
-      .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: false, kids: at.kids, open: this.project(w, g), stacks: [], on: w.machine ?? null, local: !w.machine }))
+      .on_mouse_down("right", () => this.menu("space", { id: target.w.id, git: tg ? (tg.linked ? "linked" : "main") : null, nested: false, kids: shown ? [] : at.kids, open: this.project(target.w, tg), stacks: [], on: target.w.machine ?? null, local: !target.w.machine }))
       .child(h_flex()
         .gap(MARK_GAP)
         .items_center()

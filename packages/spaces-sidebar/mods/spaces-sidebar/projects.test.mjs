@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 const source = (name) => new URL(name, import.meta.url);
-const { childName, groupProjects } = functionsFrom(source("./main.js"), { View: class {}, model: {} }, ["childName", "groupProjects"]);
+const { childName, groupProjects, addsInfo } = functionsFrom(source("./main.js"), { View: class {}, model: {} }, ["childName", "groupProjects", "addsInfo"]);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-// A sidebar over `live` spaces, with Git's answers by space id (null: not a repo), all known.
-function sidebar(live, git = {}, root = live.map((w) => w.id)) {
+// A sidebar over `live` spaces, with Git's answers by space id (null: not a repo), all known. `agents`:
+// the agents under each space by space id, which turns the agents-under-spaces mode on.
+function sidebar(live, git = {}, root = live.map((w) => w.id), agents = null) {
   const state = { "space.folders": { root, projects: {} } };
   const model = functionsFrom(source("./model.js"), { Date, shared: (k) => state[k], setShared: (k, v) => { state[k] = v; } },
     ["load", "save", "subfolders", "parentOf", "within", "has", "admit", "moveSpace", "file", "folder", "folders", "folderOf", "removeFolder", "prune", "machineOf"]);
@@ -29,6 +30,11 @@ function sidebar(live, git = {}, root = live.map((w) => w.id)) {
   panel.compact = (r) => `cell ${r.w.id}`;
   panel.folderRow = (f) => `folder ${f.name}`;
   panel.foldedProjects = new Set();
+  if (agents) {
+    panel.showAgents = true;
+    panel.agentsUnder = { rows: (_t, id) => (agents[id] ?? []).map((a) => `    agent ${a} of ${id}`), rail: () => [] };
+    panel.underRow = (el) => el;
+  }
   const drawn = (collapsed = false) => plain(panel.section(panel.arrange(), {}, collapsed).map((x) => x.el));
   return { panel, drawn };
 }
@@ -119,4 +125,49 @@ test("groupProjects keeps folders and spaces of other projects in place, the gro
   const keys = { a: "repo:x", b: "repo:y", c: "repo:x" };
   const out = groupProjects([n("a"), { f: { id: "folder" } }, n("b"), n("c")], (node) => keys[node.r.w.id]);
   assert.deepEqual(plain(out.map((e) => e.f ? "folder" : e.project ? `${e.r.w.id}+${e.members}` : e.r.w.id)), ["a+c", "folder", "b"]);
+});
+
+test("three unnamed spaces in one folder outside Git: the project row and their agents, no child rows", () => {
+  const live = [
+    { id: "a", name: "atlas", folder: "/work/atlas", active: true },
+    { id: "b", name: "atlas", folder: "/work/atlas" },
+    { id: "c", name: "atlas", folder: "/work/atlas" },
+  ];
+  const { drawn } = sidebar(live, {}, undefined, { a: ["claude"], b: ["codex", "shell"], c: ["opus"] });
+  assert.deepEqual(drawn(), ["project atlas: a b c", "    agent claude of a", "    agent codex of b", "    agent shell of b", "    agent opus of c"]);
+});
+
+test("two unnamed spaces on the same checkout and branch draw no child rows", () => {
+  const live = [
+    { id: "s1", name: "app", folder: "/work/app" },
+    { id: "s2", name: "app", folder: "/work/app/src" },
+  ];
+  const { drawn } = sidebar(live, { s1: checkout("/work/app", "main"), s2: checkout("/work/app", "main") }, undefined, { s1: ["claude"], s2: ["codex"] });
+  assert.deepEqual(drawn(), ["project app: s1 s2", "    agent claude of s1", "    agent codex of s2"]);
+});
+
+test("a named space and an unnamed one: only the named gets a row, the other's agents sit under the project", () => {
+  const live = [
+    { id: "a", name: "notes", folder: "/work/notes" },
+    { id: "b", name: "Review", named: true, folder: "/work/notes" },
+  ];
+  const { drawn } = sidebar(live, {}, undefined, { a: ["claude"], b: ["codex"] });
+  assert.deepEqual(drawn(), ["project notes: a b", "    agent claude of a", "  child b", "    agent codex of b"]);
+});
+
+test("a worktree or another branch keeps its row; a quiet space with no agent keeps its row, or nothing would reach it", () => {
+  const live = [
+    { id: "s1", name: "app", folder: "/work/app" },
+    { id: "s2", name: "app", folder: "/work/app" },
+    { id: "s3", name: "app", folder: "/work/app" },
+    { id: "w1", name: "search", folder: "/wt/app/search" },
+  ];
+  const { drawn } = sidebar(live, {
+    s1: checkout("/work/app", "main"), s2: checkout("/work/app", "main"), s3: checkout("/work/app", "main"), w1: worktree("/work/app", "/wt/app/search", "feat/search"),
+  }, undefined, { s1: ["claude"], w1: ["codex"] });
+  assert.deepEqual(drawn(), ["project app: s1 s2 s3 w1", "    agent claude of s1", "  child s2 plain", "  child s3 plain", "  child w1 (worktree)", "    agent codex of w1"]);
+  const lead = { w: { id: "s1" }, g: checkout("/work/app", "main") };
+  assert.equal(addsInfo({ w: { id: "x" }, g: checkout("/work/app", "fix/login") }, lead, true), true, "another branch");
+  assert.equal(addsInfo({ w: { id: "x" }, g: checkout("/work/app", "main") }, lead, false), true, "a nested worktree");
+  assert.equal(addsInfo({ w: { id: "x" }, g: null }, { w: { id: "y" }, g: null }, true), false, "the same folder outside Git");
 });
