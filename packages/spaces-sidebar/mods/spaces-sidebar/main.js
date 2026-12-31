@@ -1618,7 +1618,7 @@ export default class Spaces extends View {
           .gap(MARK_GAP)
           .items_center()
           .when(Boolean(tree), el => el.pl(WORKTREE_INSET).child(markSlot()
-            .child(icon ? spaceTile(icon, fill) : svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim))
+            .child(icon ? spaceTile(icon, fill) : svg(`mods/workspace-chrome/${g ? "branch" : "folder"}.svg`).size(13).flex_none().text_color(t.dim))
             .when(sessions > 0, mark => mark.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && (letters || Boolean(icon)), el => el.child(markSlot()
             .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))

@@ -208,7 +208,7 @@ The list of Quick Actions uses this frame, field, row colors and footer. The hei
 | A row or a block that lights under the pointer | `rounded(7)`. On the rail: 26 px, `rounded(6)` (core) |
 | State of an agent | The mark of `status()` in `agent-row.js`, everywhere in the sidebar. On a two-line agent row, the ring of `portrait()` there takes its place, with the state in words as its label and tooltip |
 | Helper rows under an agent | 22 px, the tree lines in `t.accent` + `33` |
-| Project row and its child rows (not core) | The project row is a space row: 30 px, the name in the serif. A child row (a worktree, or a space under its project row) is 22 px, a 13 px branch icon in the mark's slot, 13 px text in `t.muted` (`t.foreground` when shown) |
+| Project row and its child rows (not core) | The project row is a space row: 30 px, the name in the serif. A child row (a worktree, or a space under its project row) is 22 px, a 13 px branch icon in the mark's slot (a folder icon for a space outside Git), 13 px text in `t.muted` (`t.foreground` when shown) |
 
 ## Controls
 
