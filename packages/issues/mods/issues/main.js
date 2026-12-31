@@ -27,7 +27,7 @@ import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoNa
 import { fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, createLabel, addPriority, tidyBody, branchFor, startArgs, START_TEXT,
   inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
-import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, freeBranch, COVERED_AGENTS, isConfigPath, linksOf, pathsOf, targetsOf } from "./pulls.js";
+import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, freeBranch, COVERED_AGENTS, isConfigPath, linksOf, pathsOf, targetsOf, whole } from "./pulls.js";
 import Menu, { token, waiting, take } from "./menu.js";
 import * as C from "./controls.js";
 
@@ -1274,19 +1274,23 @@ export default class Issues extends View {
     // older than a change there (a hook removed) asks too. Three dots say which of those the branch changed
     // itself. Every path is listed and matched here (isConfigPath()), not by git's case rules.
     const diffOf = async revs => git(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", ...revs]);
+    const cut = name => `git ${name} gave an answer that was cut short, so not every path was checked.`;
     const two = await diffOf([a, b]);
     if (two.code !== 0) return asked(failed("diff", two), shown);
+    if (!whole(two.stdout)) return asked(cut("diff"), shown);
     const paths = pathsOf(two.stdout).filter(isConfigPath);
     let changed = [], why = null;
     if (paths.length) {
       const three = await diffOf([`${a}...${b}`]);
       if (three.code !== 0) why = `git couldn't tell what this branch changed since it left ${from}${said(three) ? ` (${said(three)})` : ""}.`;
+      else if (!whole(three.stdout)) why = cut("diff");
       else { const own = new Set(pathsOf(three.stdout)); changed = paths.filter(p => own.has(p)); }
     }
     let own = [];
     if (tab) {
       const mine = await diffOf(["HEAD"]);
       if (mine.code !== 0) return asked(failed("diff", mine), shown);
+      if (!whole(mine.stdout)) return asked(cut("diff"), shown);
       own = pathsOf(mine.stdout).filter(isConfigPath);
     }
     // Symbolic links and submodules at the commit that are configuration or a folder of it, or (a link)
@@ -1294,6 +1298,7 @@ export default class Issues extends View {
     // by the sizes `ls-tree -l` gives (`targetsOf`).
     const tree = await git(["ls-tree", "-r", "-l", "-z", b]);
     if (tree.code !== 0) return asked(failed("ls-tree", tree), shown);
+    if (!whole(tree.stdout)) return asked(cut("ls-tree"), shown);
     const entries = linksOf(tree.stdout), links = [];
     const kind = l => l.mode === "160000" ? "submodule" : "symbolic link";
     for (const l of entries) if (isConfigPath(l.path)) links.push(`${l.path} (${kind(l)})`);

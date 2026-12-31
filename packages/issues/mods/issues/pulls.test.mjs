@@ -628,14 +628,14 @@ test("Start anyway reads the launched commit again: one that moved since the que
 });
 
 test("agents whose configuration the list doesn't cover ask; links and submodules into the configuration ask", async () => {
-  assert.deepEqual([...pulls.COVERED_AGENTS].sort(), ["amazonq", "claude", "cline", "codex", "cursor", "gemini", "junie", "kiro", "opencode", "q", "windsurf"]);
+  assert.deepEqual([...pulls.COVERED_AGENTS].sort(), ["claude", "cline", "codex", "cursor", "gemini", "junie", "opencode", "windsurf"]);
   for (const path of ["CLAUDE.md", "docs/AGENTS.override.md", "AmazonQ.md", "x/.claude/hooks/a.sh", ".claude", ".github", "a/.VSCODE", ".github/hooks/h.json", ".github/instructions",
     ".github/skills/s/SKILL.md", ".github/copilot", ".github/prompts/p.md", ".vscode/mcp.json", "a/.CLINERULES", ".cline/skills/x/SKILL.md", ".cline", "../.kiro/steering/x.md", ".roomodes", ".roorules-code", ".continuerules",
     ".aider.model.settings.yml", ".aider.model.metadata.json", ".env", "evil/../.github"]) {
     assert.ok(pulls.isConfigPath(path), path);
   }
   // Names a disk that ignores case may read as one of them: compatibility forms, long s, dotless and dotted i.
-  for (const path of ["ＣＬＡＵＤＥ.md", ".github/ſkills/x.md", ".kİro/x", ".gıthub/hooks/h.json", "AGENTS.MD"]) assert.ok(pulls.isConfigPath(path), path);
+  for (const path of ["CLAUDE\u200c.md", ".cla\u200dude/settings.json", "AGE\u00adNTS.md", "CONTEXT.md", "ＣＬＡＵＤＥ.md", ".github/ſkills/x.md", ".kİro/x", ".gıthub/hooks/h.json", "AGENTS.MD"]) assert.ok(pulls.isConfigPath(path), path);
   for (const path of ["README.md", ".github/workflows/ci.yml", ".github/copilot-instructions.md/x", ".vscode/settings.json", "src/claude.ts", "agents/x.md", ".envrc", "evil"]) {
     assert.ok(!pulls.isConfigPath(path), path);
   }
@@ -753,4 +753,10 @@ test("a worktree's destination: an issue's branch name that is taken gets a numb
   p.panel.begin(p.panel.issues[0], p.cx); await settle();
   assert.deepEqual(startedOf(), ["worktree issue-3-t3-3"]);
   assert.deepEqual([pulls.freeBranch("a", new Set()), pulls.freeBranch("a", new Set(["a", "a-3"]))], ["a", "a-2"]);
+});
+
+test("a git answer cut short is not whole, so the launch guard asks", () => {
+  assert.ok(pulls.whole(""));
+  assert.ok(pulls.whole("a\0b/CLAUDE.md\0"));
+  assert.ok(!pulls.whole("a\0b/CLAU"));
 });

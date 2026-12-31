@@ -172,7 +172,7 @@ export function forPullAgent(repo, p, most = Infinity, trusted = true) {
 // settings, MCP servers and environment, in any folder. One list for every agent: files, names that start a
 // file's name (Roo's `.roorules-<mode>`), folders, and folders under one folder (`.github/…`, `.vscode/…`).
 // The launch guard (main.js, configCheck()) looks for them in what git lists, with isConfigPath().
-const CONFIG_FILES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", "AmazonQ.md", ".mcp.json", ".env",
+const CONFIG_FILES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "CONTEXT.md", "AGENTS.override.md", "GEMINI.md", "AmazonQ.md", ".mcp.json", ".env",
   "opencode.json", "opencode.jsonc", ".cursorrules", ".windsurfrules", ".roomodes", ".continuerules",
   ".aider.conf.yml", ".aider.model.settings.yml", ".aider.model.metadata.json"];
 const CONFIG_PREFIXES = [".roorules"];
@@ -185,12 +185,14 @@ const CONFIG_UNDER = {
 
 // The agents (`knownAgents()` keys) whose project files their own documentation names, all in that list.
 // Any other agent asks before it starts (configCheck()): the panel can't say what it would load.
-export const COVERED_AGENTS = new Set(["claude", "codex", "gemini", "cursor", "opencode", "windsurf", "kiro", "cline", "junie", "amazonq", "q"]);
+// Kiro and Amazon Q are left out: they can fall back on a README, which no list of names can hold.
+export const COVERED_AGENTS = new Set(["claude", "codex", "gemini", "cursor", "opencode", "windsurf", "cline", "junie"]);
 
 // A name as a disk that ignores case may read it, and then some: compatibility forms folded (`ＣＬＡＵＤＥ` is
 // `CLAUDE`), case folded through upper case (`ſ` is `s`, `ı` is `i`), and marks dropped (`İ` is `i`). It
 // matches more names than any disk does, which only asks more.
-export const foldName = name => String(name).normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
+export const foldName = name => String(name).normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKD")
+  .replace(/[\p{M}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");   // marks, and characters that draw nothing (`CLAUDE\u200c.md`)
 
 const folded = list => list.map(foldName);
 const FILES = folded(CONFIG_FILES), PREFIXES = folded(CONFIG_PREFIXES), DIRS = folded(CONFIG_DIRS);
@@ -213,6 +215,10 @@ export function isConfigPath(path) {
 
 // NUL-separated paths, as `git diff --name-only -z` lists them.
 export const pathsOf = out => out.split("\0").filter(Boolean);
+
+// A NUL-separated answer that is whole: empty, or ending in NUL. Cut short (a capped output), a config path
+// past the cut would go unseen, so the guard asks.
+export const whole = out => out === "" || out.endsWith("\0");
 
 // What `git show <blob>…` says for symbolic links (`links`, with their sizes in bytes from `ls-tree -l`): the
 // blobs one after another, nothing between them. Cut by those sizes into a Map of path → where it points.
