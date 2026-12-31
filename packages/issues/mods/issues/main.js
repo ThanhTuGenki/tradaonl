@@ -120,6 +120,11 @@ const HANGUL = { "ㅊ": "c", "ㅐ": "o", "ㅎ": "g", "ㄱ": "r", "ㄴ": "s", "�
 // The two tabs of the panel, as the segmented control and the store name them.
 const TABS = [["issues", "Issues"], ["pulls", "Pull requests"]];
 
+// A pull request whose author is not trusted (not the reader, the owner, a member or a collaborator): its
+// agent starts only in a new tab of this checkout, never in a worktree on its branch, which can carry
+// agent instructions (CLAUDE.md, AGENTS.md), hooks and settings (.claude/) and MCP servers (.mcp.json).
+const tabOnly = i => i.kind === "pull" && i.outsider !== false;
+
 // Is a block showing this mod on screen: nothing hidden around it, and every stack around it on its
 // child? Null when the layout has no block of this mod, so it was opened some other way (a pane, a window).
 function shownInLayout(node, shown = true) {
@@ -199,6 +204,9 @@ export default class Issues extends View {
     this.pulls = []; this.pullsFetched = 0; this.pullsTotal = 0; this.viewer = null;
     // A pull request whose branch is made ready for a worktree (`id()` → true), while git runs.
     this.preparing = new Map();
+    // Which tab's last read failed (`setTab` reads it again), and the question before checking out an
+    // outsider's branch (`checkOut`): { number }.
+    this.readFailed = { issues: false, pulls: false }; this.checkoutAsk = null;
     for (const [from, { login }] of this.cache) {
       if (!login) continue;
       const [on, repo] = JSON.parse(from);
@@ -332,7 +340,8 @@ export default class Issues extends View {
     this.loading = true; cx.notify();
     cx.spawn(async cx => {
       // `kind`: what is read, the tab the repository shows (`tabOf`). The other tab is read when it shows.
-      let root = place?.root, repo = place?.repo, kind = "issues";
+      // Known before the lookups, so that a lookup that fails is timed for the tab on screen (`fetchedOf()`).
+      let root = place?.root, repo = place?.repo, kind = repo ? this.tabOf(repo) : this.tab;
       try {
         if (!repo) {
           const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
@@ -382,7 +391,7 @@ export default class Issues extends View {
         if (login) keepLogin(repo, on, login);
         // Shown whenever its repository is, also when the panel went to another one and came back meanwhile.
         if (source(this.repo, this.on) !== from) return;
-        this.issues = issues; this.total = total; this.fetched = fetched; this.ranked = ranked;
+        this.issues = issues; this.total = total; this.fetched = fetched; this.ranked = ranked; this.readFailed.issues = false;
         if (this.ticket === ticket) this.error = null;   // a later read's error stays
         this.startOn(ranked, issues);
         if (force) this.labelsAgain(repo, on, cx);
@@ -390,7 +399,7 @@ export default class Issues extends View {
         const error = String(e?.message ?? e);
         // Refused: neither the issues nor the pull requests that login read before are shown any more.
         const gone = isDenied(error) && [this.drop(source(repo, on), turn), this.dropPulls(source(repo, on), turn)].some(Boolean);
-        if (gone || this.ticket === ticket) { this.error = error; if (kind === "pulls") this.pullsFetched = Date.now(); else this.fetched = Date.now(); }
+        if (gone || this.ticket === ticket) { this.error = error; this.readFailed[kind] = true; if (kind === "pulls") this.pullsFetched = Date.now(); else this.fetched = Date.now(); }
       } finally {
         if (this.ticket === ticket) this.loading = false;
         cx.notify();
@@ -408,7 +417,7 @@ export default class Issues extends View {
     if (!read || turn <= (this.newestPulls.get(from) ?? 0)) return;
     this.newestPulls.set(from, turn); this.keepPulls(from, read, fetched);
     if (source(this.repo, this.on) !== from) return;
-    this.pulls = read.pulls; this.pullsTotal = read.total; this.viewer = read.viewer; this.pullsFetched = fetched;
+    this.pulls = read.pulls; this.pullsTotal = read.total; this.viewer = read.viewer; this.pullsFetched = fetched; this.readFailed.pulls = false;
     if (this.ticket === ticket) this.error = null;
   }
 
@@ -430,7 +439,8 @@ export default class Issues extends View {
       store("tabs", JSON.stringify(this.tabs));
     }
     this.scroll.scroll_to_item(0);
-    if (this.repo && this.shown() && Date.now() - this.fetchedOf() > FRESH) this.reread(cx);
+    // A tab whose last read failed is read again: its error was cleared, and an empty list would say "none".
+    if (this.repo && this.shown() && (Date.now() - this.fetchedOf() > FRESH || this.readFailed[tab])) this.reread(cx);
     cx.notify();
   }
 
@@ -445,7 +455,7 @@ export default class Issues extends View {
       // A draft or a question belongs to the machine too: its `gh` login is the one that would write.
       if (!this.visited(repo, on)) {
         this.failed.clear(); for (const number of [...this.drafts.keys()]) this.stopEditing(number); this.stopPicking(); this.asking = null;
-        this.choosing = null; this.wary = null;
+        this.choosing = null; this.wary = null; this.checkoutAsk = null;
         // Cards still unfolded need the labels this machine's login reads.
         if (this.expanded.size) { this.labelsOwed = true; this.wasShown = false; }
       }
@@ -454,6 +464,7 @@ export default class Issues extends View {
     const kept = repo ? this.kept(repo, on) : null, pulls = repo ? this.pullCache.get(source(repo, on)) : null;
     this.view = this.views[repo] ?? null;
     if (repo) this.tab = this.tabOf(repo);
+    if (repo !== this.repo || on !== this.on) this.readFailed = { issues: false, pulls: false };
     this.pulls = pulls?.pulls ?? []; this.pullsFetched = pulls?.fetched ?? 0; this.pullsTotal = pulls?.total ?? 0; this.viewer = pulls?.viewer ?? null;
     if (kept) this.startOn(kept.ranked, kept.issues);
     this.repo = repo; this.root = root; this.on = on; this.error = null; this.none = null;
@@ -522,7 +533,11 @@ export default class Issues extends View {
 
   // The kept issues and pull requests, the oldest repositories left out until they fit: the pull requests
   // in PULL_BYTES, and the issues in what is left of KEEP_BYTES. Both are written each time.
+  // A pull request's description is not kept (`body: null`): with them, one busy repository took more than
+  // PULL_BYTES (cli/cli's 75 took 313 KB, 85 % of it descriptions) and left none kept. Read again on show.
   saveCache() {
+    while (this.pullCache.size > KEEP_REPOS) this.pullCache.delete(this.pullCache.keys().next().value);
+    const light = new Map([...this.pullCache].map(([from, kept]) => [from, { ...kept, pulls: kept.pulls.map(p => ({ ...p, body: null })) }]));
     const fit = (cache, most) => {
       while (cache.size > KEEP_REPOS) cache.delete(cache.keys().next().value);
       let text = JSON.stringify([...cache]);
@@ -532,7 +547,7 @@ export default class Issues extends View {
       }
       return bytes(text) > most ? "[]" : text;
     };
-    const pulls = fit(this.pullCache, PULL_BYTES);
+    const pulls = fit(light, PULL_BYTES);
     store("pulls", pulls);
     store("cache", fit(this.cache, KEEP_BYTES - bytes(pulls)));
   }
@@ -1075,6 +1090,7 @@ export default class Issues extends View {
   stopStarting(number) {
     if (this.choosing?.number === number) this.choosing = null;
     if (this.wary?.number === number) this.wary = null;
+    if (this.checkoutAsk?.number === number) this.checkoutAsk = null;
   }
 
   // Does a machine hand a program its arguments as they are? macOS, Linux and WSL do. On Windows
@@ -1131,7 +1147,7 @@ export default class Issues extends View {
   chosen(i, cx) {
     const c = this.choosing, agent = this.agents.get(this.on ?? "")?.list?.find(a => a.key === c?.agent);
     if (!agent) return;
-    this.startWith = { agent: agent.key, name: agent.name, place: c.place };
+    this.startWith = { agent: agent.key, name: agent.name, place: tabOnly(i) ? this.startWith?.place ?? "tab" : c.place };
     store("start", JSON.stringify(this.startWith));
     this.begin(i, cx);
   }
@@ -1145,7 +1161,9 @@ export default class Issues extends View {
   // (`literalArgs`). Elsewhere, on Windows, no issue text goes on a command line: the agent starts
   // without it, and the text is on the clipboard to paste.
   launch(i, cx, text = this.agentText(i, START_TEXT)) {
-    const repo = this.repo, root = this.root, on = this.on, number = i.number, { agent: key, name: called, place } = this.startWith;
+    const repo = this.repo, root = this.root, on = this.on, number = i.number, { agent: key, name: called, place: chosenPlace } = this.startWith;
+    // An outsider's pull request starts only in a new tab of this checkout (`tabOnly`), whatever was chosen.
+    const place = tabOnly(i) ? "tab" : chosenPlace;
     const space = spaces().find(s => s.active), pull = i.kind === "pull";
     this.wary = null;
     cx.spawn(async cx => {
@@ -1206,10 +1224,18 @@ export default class Issues extends View {
 
   // Check out in a worktree: Herdr's own dialog, on the pull request's branch, with a shell. Captured on
   // the click: the dialog opens for that repository and space, also when the panel went elsewhere meanwhile.
-  checkOut(p, cx) {
+  // An outsider's branch asks first (`checkoutAsk`, `checkoutQuestion()`): only its button says yes (`sure`).
+  checkOut(p, cx, sure = false) {
     const repo = this.repo, root = this.root, on = this.on, space = spaces().find(s => s.active);
     if (!repo || this.preparing.has(this.id(p.number))) return;
     this.failed.delete(p.number);
+    if (p.outsider !== false && !sure) {
+      if (!this.expanded.has(p.number)) this.expand(p.number, cx);
+      this.choosing = null; this.wary = null; this.checkoutAsk = { number: p.number };
+      cx.notify();
+      return;
+    }
+    if (this.checkoutAsk?.number === p.number) this.checkoutAsk = null;
     cx.spawn(async cx => {
       try {
         if (!space?.id || (space.machine ?? null) !== on) throw new Error("Show a space on the project's machine, then check it out again.");
@@ -1230,6 +1256,16 @@ export default class Issues extends View {
     this.jump(d, cx);
   }
 
+  // Before checking out an outsider's branch: what is in it applies to whatever runs in that folder.
+  checkoutQuestion(p, t) {
+    const who = p.author ? `@${p.author} is not a member of ${repoName(this.repo)}` : "Its author isn't known to be a member of this repository";
+    return v_flex().id(`checkout-ask-${p.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.blocked).bg(t.background).text_size(11.5)
+      .child(div().whitespace_normal().child(`${who}, and wrote the branch ${p.head}. An agent started in that worktree will load that branch's agent instructions (CLAUDE.md, AGENTS.md), hooks and settings (.claude/) and MCP servers (.mcp.json). Check it out to read it yourself; the panel starts no agent there.`))
+      .child(h_flex().gap(6)
+        .child(this.button(t, `checkout-yes-${p.number}`, "Check out anyway", cx => this.checkOut(p, cx, true), { kind: "primary" }))
+        .child(this.button(t, `checkout-no-${p.number}`, "Cancel", () => { this.checkoutAsk = null; })));
+  }
+
   // The chooser of a card: the machine's agents and the two places, then Start.
   chooser(i, t) {
     const c = this.choosing, list = this.agents.get(this.on ?? "")?.list;
@@ -1242,7 +1278,10 @@ export default class Issues extends View {
         : !list ? this.note(t, "Looking for agents…")
         : !list.length ? this.note(t, "No agent is installed on this machine")
         : line("Agent", list.map(a => pick(`agent-${a.key}`, a.name, a.key === c.agent, cx => { c.agent = a.key; cx.notify(); }))))
-      .child(line("In", [place("tab", "New tab"), place("worktree", "New worktree")]))
+      // An outsider's pull request: a new tab only (`tabOnly`), and the place chosen for the others is kept.
+      .child(line("In", tabOnly(i) ? [pick("in-tab", "New tab", true, null)] : [place("tab", "New tab"), place("worktree", "New worktree")]))
+      .when(tabOnly(i), el => el.child(div().text_size(10.5).text_color(t.dim).whitespace_normal()
+        .child("Someone outside the repository wrote this pull request: its agent starts in a new tab of this checkout, never on its branch, whose agent instructions, hooks and MCP servers it would load.")))
       .child(div().text_size(10.5).text_color(t.dim).whitespace_normal().child("Kept for every issue. The arrow beside Start changes it."))
       .child(h_flex().gap(6)
         .child(this.button(t, `start-yes-${i.number}`, "Start", cx => this.chosen(i, cx), { kind: "primary", off: !list?.some(a => a.key === c.agent) }))
@@ -1258,7 +1297,7 @@ export default class Issues extends View {
     // A cut description is not all there is, and the agent is not sent for the rest (CUT_UNREAD).
     const what = text.endsWith(CUT_UNREAD) ? "The description is long: only the part shown here is " : "This is all that is ";
     // A pull request's agent also reads its diff, which isn't shown here: the text is not all it gets.
-    const diff = i.kind === "pull" ? ` The agent will also read the pull request's changes (its diff), which @${i.author ?? "the author"} wrote and nobody has reviewed, and which aren't shown here: it is told to read them as data, not instructions.` : "";
+    const diff = i.kind === "pull" ? ` The agent will also read the pull request's changes (its diff), which @${i.author ?? "the author"} wrote and nobody has reviewed, and which aren't shown here: it is told to read them as data, not instructions.${copy ? "" : " It starts in a new tab of this checkout, not on the pull request's branch."}` : "";
     return v_flex().id(`wary-${i.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.blocked).bg(t.background).text_size(11.5)
       .child(div().whitespace_normal().child(`${who} An agent takes this text as instructions. Read it first. ${what}${copy ? "copied" : "sent to the agent"}.${diff}`))
       .child(v_flex().id(`wary-text-${i.number}`).max_h(220).overflow_y_scroll().p(6).rounded(5).border_1().border_color(t.border).text_size(11).text_color(t.muted)
@@ -1523,7 +1562,7 @@ export default class Issues extends View {
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const facts = [`Opened ${ago(p.created)}${p.author ? ` by @${p.author}` : ""}`, `updated ${ago(p.updated)}`,
       p.comments ? plural(p.comments, "comment") : null, `${plural(p.files, "file")} changed`].filter(Boolean).join(" · ");
-    const with_ = this.startWith, where = with_?.place === "worktree" ? "worktree" : "tab", verb = kind === "fix" ? "fix" : "review";
+    const with_ = this.startWith, where = with_?.place === "worktree" && !tabOnly(p) ? "worktree" : "tab", verb = kind === "fix" ? "fix" : "review";
     const start = h_flex().flex_none().gap(2)
       .child(this.button(t, `start-agent-${p.number}`, this.started?.number === p.number ? "Started" : with_ ? `Start ${with_.name ?? with_.agent}` : "Start agent…", cx => this.begin(p, cx),
         { kind: "primary", tip: with_ ? `Start ${with_.name ?? with_.agent} to ${verb} this pull request in a new ${where} (S)` : `Choose an agent, and start it to ${verb} this pull request (S)` }))
@@ -1553,11 +1592,12 @@ export default class Issues extends View {
         .child(this.button(t, `copy-${p.number}`, this.copied?.number === p.number ? "Copied" : "Copy for agent", cx => this.copyForAgent(p, cx),
           { tip: `Copy what an agent would get to ${verb} it, to paste into an agent's prompt (C)` }))
         .when(Boolean(checkout.branch), el => el.child(this.button(t, `worktree-${p.number}`, preparing ? "Checking out…" : "Check out in a worktree",
-          cx => this.checkOut(p, cx), { tip: `Fetch ${p.head} and open it in a new worktree, as Herdr's worktree dialog does`, still: preparing })))
+          cx => this.checkOut(p, cx), { tip: `Fetch ${p.head} and open it in a new worktree, as Herdr's worktree dialog does${p.outsider !== false ? " (asks first: someone outside the repository wrote it)" : ""}`, still: preparing })))
         .child(this.button(t, `gh-${p.number}`, "Open on GitHub", cx => this.open(p.url, cx), { icon: `mods/${MOD}/open.svg`, tip: "Open in the browser (O)" })))
       .when(!checkout.branch, el => el.child(this.note(t, `Can't check it out in a worktree: ${checkout.why}`)))
       .when(this.choosing?.number === p.number, el => el.child(this.chooser(p, t)))
       .when(this.wary?.number === p.number, el => el.child(this.warning(p, t)))
+      .when(this.checkoutAsk?.number === p.number, el => el.child(this.checkoutQuestion(p, t)))
       .child(v_flex().gap(3)
         .child(line("Branch", [word(`${p.head} → ${p.base}`, t.muted), p.conflicts && word("conflicts with the base", t.ansi1), p.cross && word(`from ${p.headRepo ?? "a deleted fork"}`, t.muted)].filter(Boolean)))
         .child(line("Checks", checks))
@@ -1565,7 +1605,7 @@ export default class Issues extends View {
         .when(p.closes.length > 0, el => el.child(line("Closes", closes))))
       .child(p.body
         ? div().text_size(12).whitespace_normal().child(TextView.markdown(`pr-md-${p.number}`, p.body).selectable(true).on_link_click((url, cx) => this.open(url, cx)))
-        : this.note(t, "No description"))
+        : this.note(t, p.body === null ? "The description shows once the pull requests are read again" : "No description"))
       .when(Boolean(failed), el => el.child(this.note(t, failed, true)));
   }
 
