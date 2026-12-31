@@ -327,7 +327,7 @@ If you use both Agent Usage and tradaonl Settings, update both packages for the 
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to`, `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
 - `machine-stats` draws nothing itself in the layout: the status row (`hide-names`) shows the figures of the shown space's machine. The layout does without it, as with Spotify Mini: its **Machine Stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
-- The layout can load without `issues`. Its **Issues** switch shows and hides the panel's block.
+- The layout can load without `issues`. Its **GitHub (issues and pull requests)** switch shows and hides the panel's block.
 - The layout can load without `ci-dash`. Its **CI Dash** switch shows and hides the panel's block. It needs a signed-in [`gh`](https://cli.github.com) on the machine the project is on.
 - The Hide Names package provides the toggle. Agent Usage, tradaonl Settings and other participating mods [disguise names](hide-names.md) when it’s on.
 
