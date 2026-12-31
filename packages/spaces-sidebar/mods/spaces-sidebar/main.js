@@ -1237,7 +1237,8 @@ export default class Spaces extends View {
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
       const stats = connected && !rebuilt && !login ? sample(m) : null;
       const figures = side(stats);
-      const head = h_flex().id(`machine-${m ?? "local"}`).on_mouse_down("right", () => this.menu("root", { machine: m })).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
+      const key = m ?? "local", hot = this.hotMachine === key;
+      const head =h_flex().id(`machine-${m ?? "local"}`).on_mouse_down("right", () => this.menu("root", { machine: m })).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(12).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${shownM} needs a login: run ${shownLogin}. Click for Copy.` : m ? `${shownM} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
         .when(offline, el => el.opacity(0.5))
@@ -1257,7 +1258,15 @@ export default class Spaces extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
         .when(!collapsed, el => el.child(icon))
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
-        .when(!collapsed, el => el.child(div().flex_1().truncate().child(shownM ?? "This computer"))
+        // Fantasy Glass: the name in `t.foreground`, its dot right after it, the model chip at the right;
+        // New folder, + and the chevron only under the pointer (the chevron always while folded).
+        .when(!collapsed, el => el.on_hover((on, cx) => {
+          const next = on ? key : this.hotMachine === key ? null : this.hotMachine;
+          if (next !== this.hotMachine) { this.hotMachine = next; cx.notify(); }
+        }))
+        .when(!collapsed, el => el.child(div().flex_initial().min_w(0).truncate().text_color(t.foreground).child(shownM ?? "This computer"))
+          .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
+          .child(div().flex_1())
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().when(Boolean(repair?.error), el => el.text_color(t.ansi1)).child(repair?.error || "rebuilt ·"))
@@ -1269,11 +1278,10 @@ export default class Spaces extends View {
           .when(Boolean(figures) && !narrow, el => el.child(figures))
           .children([chip(m)].filter(Boolean))
           // The heading's buttons, on the machine they act on (Fantasy Glass: no Spaces heading above).
-          .when(connected, el => el.child(C.icon(t, `folder-new-${m ?? "local"}`, C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: m }), { place: "sidebar" })))
-          .when(connected, el => el.child(h_flex().id(`machine-add-${m ?? "local"}`).w(14).h(18).flex_none().items_center().justify_center().rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .when(connected && hot, el => el.child(C.icon(t, `folder-new-${m ?? "local"}`, C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: m }), { place: "sidebar" })))
+          .when(connected && hot, el => el.child(h_flex().id(`machine-add-${m ?? "local"}`).w(14).h(18).flex_none().items_center().justify_center().rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).tooltip(`New space on ${shownM ?? "this computer"}`).child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none())))
-          .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
-          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
+          .when(hot || folded, el => el.child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
@@ -1641,6 +1649,7 @@ export default class Spaces extends View {
         this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === w.id) run("space.select", { id: w.id }); }))
+      .on_hover(this.hovering(`space-${w.id}`))
       // A space of a project row can move on its own (Move to); a worktree goes where its checkout goes.
       .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: Boolean(tree) && !member, kids: tree ? [] : at.kids, open: this.project(w, g), stacks: own.map((s) => ({ ...s, acting: this.acting[s.id] ?? null })), on: w.machine ?? null, local: !w.machine }))
       .child(
@@ -1663,8 +1672,17 @@ export default class Spaces extends View {
           // A dev container's stacks have a button of their own, after the project's.
           .when(own.some((s) => !s.dev), el => el.child(this.stackButton(w, own.filter((s) => !s.dev), t, "stack")))
           .when(own.some((s) => s.dev), el => el.child(this.stackButton(w, own.filter((s) => s.dev), t, "dev", own.some((s) => !s.dev))))
-          .when(foldSlot, el => el.child(this.agentsFold(w, t, canFold))),
+          .when(foldSlot, el => el.child(this.agentsFold(w, t, canFold, this.hotRow === `space-${w.id}`))),
       );
+  }
+
+  // The row under the pointer (`hotRow`): its fold chevron shows only then (the mockup has none at
+  // rest), and always on a folded row, so it reads as folded.
+  hovering(id) {
+    return (on, cx) => {
+      const next = on ? id : this.hotRow === id ? null : this.hotRow;
+      if (next !== this.hotRow) { this.hotRow = next; cx.notify(); }
+    };
   }
 
   // The spaces in the order this sidebar draws them, for the agents' order (drawnSpaces()).
@@ -1740,6 +1758,7 @@ export default class Spaces extends View {
         this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === `project:${w.id}`) run("space.select", { id: w.id }); }))
+      .on_hover(this.hovering(`project-${w.id}`))
       .on_mouse_down("right", () => this.menu("space", { id: target.w.id, git: tg ? (tg.linked ? "linked" : "main") : null, nested: false, kids: shown ? [] : at.kids, open: this.project(target.w, tg), stacks: stacksOf.map((s) => ({ ...s, acting: this.acting?.[s.id] ?? null })), on: target.w.machine ?? null, local: !target.w.machine }))
       .child(h_flex()
         .gap(MARK_GAP)
@@ -1752,7 +1771,9 @@ export default class Spaces extends View {
         .child(g ? this.gitTail(g, false, n.title, t, `project-${w.id}`, false, { pr: w.machine ? null : this.pulls.get(g.repo), quiet: true }) : div().flex_1())
         .when(own.some((s) => !s.dev), (el) => el.child(this.stackButton(target.w, own.filter((s) => !s.dev), t, "stack")))
         .when(own.some((s) => s.dev), (el) => el.child(this.stackButton(target.w, own.filter((s) => s.dev), t, "dev", own.some((s) => !s.dev))))
-        .child(h_flex().id(`project-fold-${w.id}`).size(18).mr(-4).flex_none().rounded(4).items_center().justify_center()
+        // The fold chevron only under the pointer or while folded (hovering()); its slot keeps the room.
+        .when(!folded && this.hotRow !== `project-${w.id}`, (el) => el.child(h_flex().size(18).mr(-4).flex_none()))
+        .when(folded || this.hotRow === `project-${w.id}`, (el) => el.child(h_flex().id(`project-fold-${w.id}`).size(18).mr(-4).flex_none().rounded(4).items_center().justify_center()
           .text_color(t.dim)
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
           .tooltip(folded ? "Show spaces" : "Hide spaces")
@@ -1763,7 +1784,7 @@ export default class Spaces extends View {
             this.toggleProject(key);
             cx.notify();
           })
-          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())));
+          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()))));
   }
 
   // Where a drag over a space's row (or an agent row under it) would land. `pos`: "before" or "after".
@@ -1806,10 +1827,12 @@ export default class Spaces extends View {
   }
 
   // Keep container buttons aligned even on a row without agents. The empty slot has no handlers.
-  agentsFold(w, t, canFold) {
+  // `hot`: the pointer is on the row (hovering()); else the slot stays empty unless folded.
+  agentsFold(w, t, canFold, hot = true) {
     const slot = h_flex().size(18).mr(-4).flex_none();
     if (!canFold) return slot;
     const folded = this.agentsUnder.isFolded(w.id);
+    if (!folded && !hot) return slot;
     return slot
       .id(`agents-fold-${w.id}`)
       .rounded(4)
@@ -1975,11 +1998,12 @@ export default class Spaces extends View {
     if (changed) setShared("space.colors", colors);
   }
 
-  // The ornament under the sidebar's title: a hairline in `t.accent` on each side of a small square.
+  // The ornament under the sidebar's title: a hairline in `t.accent` on each side of a small diamond
+  // (the mockup's 5 px square turned 45°: 8 px across, ornament.svg).
   ornament(t) {
     const rule = () => div().flex_1().h(1).bg(t.accent + "44");
     return h_flex().id("ornament").h(12).flex_none().mx(16).gap(6).items_center()
-      .child(rule()).child(div().size(5).flex_none().rounded(1).border_1().border_color(t.accent)).child(rule());
+      .child(rule()).child(svg("mods/spaces-sidebar/ornament.svg").size(8).flex_none().text_color(t.accent)).child(rule());
   }
 
   // "All | Agents 14 ● 2": the segmented control of a side panel, shared `spaces-sidebar.filter`. The

@@ -259,9 +259,16 @@ test("container buttons reserve the fold arrow's width even without agents, only
   assert.deepEqual(empty.at(-1).children, []);
   assert.equal(empty.at(-1).props.on_click, undefined);
   panel.agentsUnder.groups.set("s", [agent("t1", "s")]);
+  // At rest the chevron's slot stays empty (the mockup shows none); under the pointer it is the fold.
+  assert.equal(row().at(-1).props.id, undefined);
+  panel.hotRow = "space-s";
   const active = row();
   assert.equal(active.at(-2), "container");
   assert.equal(active.at(-1).props.id, "agents-fold-s");
+  panel.hotRow = null;
+  panel.agentsUnder.folded.add("s");
+  assert.equal(row().at(-1).props.id, "agents-fold-s", "a folded row keeps its chevron");
+  panel.agentsUnder.folded.delete("s");
   for (const key of ["size", "mr"]) assert.equal(empty.at(-1).props[key], active.at(-1).props[key]);
   panel.showAgents = false;
   assert.equal(row().at(-1), "container");

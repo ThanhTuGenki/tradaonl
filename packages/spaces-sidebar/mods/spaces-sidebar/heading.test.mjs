@@ -256,9 +256,14 @@ test("with only this computer, the machine row comes right under the filter, wit
     const head = kids.find(k => k.props?.id === "spaces-head"), body = kids.find(k => k.props?.id === "spaces-body");
     return { head: texts(head), list: texts(body.kids.at(-1)), rows: body.kids.at(-1).kids };
   };
-  const now = draw();
+  let now = draw();
   assert.deepEqual(now.head, []);
-  // "This computer" is no secret: names hidden leave it. The chip, New folder, the one + and the dot follow it.
+  // "This computer" is no secret: names hidden leave it. Its dot and the model chip follow it; New folder,
+  // the one + and the chevron only under the pointer (the mockup has none at rest).
+  assert.deepEqual(now.list.slice(0, 2), ["This computer", "Opus 5.5"]);
+  assert.ok(!now.list.includes("New folder…"));
+  panel.hotMachine = "local";
+  now = draw();
   assert.deepEqual(now.list.slice(0, 3), ["This computer", "Opus 5.5", "New folder…"]);
   assert.ok(!now.list.includes("New space"));
   assert.equal(now.rows[0].props.id, "machine-local");
