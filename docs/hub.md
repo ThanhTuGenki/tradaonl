@@ -33,11 +33,11 @@ Each project's settings are in `~/hub/projects/<project>/project.md`. `hub proje
 
 Open it with **Hub** in the tradaonl tab bar's **⋯** menu. Choosing it again closes it. The flows under NEEDS YOU are also cards in [Commissions](commissions.md), where **Approve & merge…** opens the same merge dialog.
 
-- **Header:** the project dropdown (all projects, or one) and Refresh, which reads everything again. The icon spins while it reads.
+- **Header:** the title in gold, the project dropdown (all projects, or one) and Refresh, which reads everything again. The icon spins while it reads. Under it, how many flows need you and how many run ("2 need you · 1 running"), in the projects shown.
 - **NEEDS YOU:** flows waiting for an approval, a question, a blocked step, a pull request ready to merge, or a comment that needs you.
 - **RUNNING:** flows the agents are working on, and the paused ones, with what they wait for (CI, a mergeable state).
 - **QUICK ITEMS:** small things noted for later (`hub item add`).
-- **A row:** the title and its size (`medium`, `large`), the project, the phase or part (`Part 2/3`), the steps (Spec, Plan, Code, Review, PR, Merge; hover them for which is done), and what it waits for. Its buttons:
+- **A flow** is a card, as in Commissions: the project and part (`Part 2/3`) with how long ago the flow last changed; a colored ribbon with its state (**Approve plan**, **Approve spec**, **Ready to merge**, **Needs you**, **Running**, **Paused**, or **Can't read** when its file is broken); the title and its size (`medium`, `large`); the phase and the steps (Spec, Plan, Code, Review, PR, Merge; hover them for which is done); and what it waits for. Its buttons:
 
   | Button | What it does |
   |---|---|
@@ -48,7 +48,7 @@ Open it with **Hub** in the tradaonl tab bar's **⋯** menu. Choosing it again c
   | Open PR | Opens the pull request on GitHub |
   | Open spec, Open plan | Opens the file in File Editor, beside the terminals |
 
-  A button that fails says why in red under its row.
+  A button that fails says why in red at the bottom of its card.
 - **Empty:** "No tracked work. Type /hub in an agent to start."
 
 ## What the guards do, and do not
