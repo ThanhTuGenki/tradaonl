@@ -51,7 +51,6 @@ export function normalizePull(n, own, viewer, asked = new Set()) {
     outsider: !mine && isOutsider(n.authorAssociation),
     draft: Boolean(n.isDraft),
     head: n.headRefName,
-    headOid: n.headRefOid ?? null,
     base: n.baseRefName,
     cross: Boolean(n.isCrossRepository),
     headRepo: n.headRepository ? `${n.headRepository.owner?.login}/${n.headRepository.name}` : null,
@@ -170,48 +169,72 @@ export function forPullAgent(repo, p, most = Infinity, trusted = true) {
 }
 
 // The project configuration coding agents load from the folder they start in: instructions, rules, hooks,
-// settings and MCP servers, in any folder. One list for every agent. Files, then folders, then the two kinds
-// under one folder (`.github/…`, `.vscode/…`). The launch guard (main.js, configCheck()) compares them
-// between the repository's default branch and what an agent starts on.
-const CONFIG_FILES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".mcp.json", "opencode.json", "opencode.jsonc",
-  ".cursorrules", ".windsurfrules", ".aider.conf.yml"];
+// settings, MCP servers and environment, in any folder. One list for every agent: files, names that start a
+// file's name (Roo's `.roorules-<mode>`), folders, and folders under one folder (`.github/…`, `.vscode/…`).
+// The launch guard (main.js, configCheck()) looks for them in what git lists, with isConfigPath().
+const CONFIG_FILES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", "AmazonQ.md", ".mcp.json", ".env",
+  "opencode.json", "opencode.jsonc", ".cursorrules", ".windsurfrules", ".roomodes", ".continuerules",
+  ".aider.conf.yml", ".aider.model.settings.yml", ".aider.model.metadata.json"];
+const CONFIG_PREFIXES = [".roorules"];
 const CONFIG_DIRS = [".claude", ".codex", ".cursor", ".gemini", ".opencode", ".agents", ".vibe", ".windsurf", ".amazonq", ".kiro", ".roo", ".junie", ".continue",
   ".clinerules"];   // Cline's rules are a file or a folder
-const CONFIG_UNDER = { ".github": { files: ["copilot-instructions.md"], dirs: ["instructions", "agents", "hooks"] }, ".vscode": { files: ["mcp.json"], dirs: [] } };
+const CONFIG_UNDER = {
+  ".github": { files: ["copilot-instructions.md"], dirs: ["instructions", "agents", "hooks", "skills", "copilot", "prompts"] },
+  ".vscode": { files: ["mcp.json"], dirs: [] },
+};
 
-// The agents (`knownAgents()` keys) whose project configuration is all in that list. Any other agent asks
-// before it starts (configCheck()): the panel can't say what it would load.
-export const COVERED_AGENTS = new Set(["claude", "codex", "gemini", "opencode", "cursor", "copilot", "cline", "roo", "kiro", "q", "amazonq", "junie", "continue", "aider", "windsurf", "vibe"]);
+// The agents (`knownAgents()` keys) whose project files their own documentation names, all in that list.
+// Any other agent asks before it starts (configCheck()): the panel can't say what it would load.
+export const COVERED_AGENTS = new Set(["claude", "codex", "gemini", "cursor", "opencode", "windsurf", "kiro", "cline", "junie", "amazonq", "q"]);
 
-// The list as git pathspecs, case ignored (a `claude.md` is read as `CLAUDE.md` on a disk that ignores case),
-// at the top and in any folder below (`**/` also matches none). A folder is matched as an entry too, not only
-// what is in it: a symbolic link or a submodule in its place is an entry with no files under it.
-export const AGENT_CONFIG = [
-  ...CONFIG_FILES,
-  ...CONFIG_DIRS.flatMap(d => [d, `${d}/**`]),
-  ...Object.entries(CONFIG_UNDER).flatMap(([top, { files, dirs }]) => [...files.map(f => `${top}/${f}`), ...dirs.flatMap(d => [`${top}/${d}`, `${top}/${d}/**`])]),
-].map(p => `:(glob,icase)**/${p}`);
+// A name as a disk that ignores case may read it, and then some: compatibility forms folded (`ＣＬＡＵＤＥ` is
+// `CLAUDE`), case folded through upper case (`ſ` is `s`, `ı` is `i`), and marks dropped (`İ` is `i`). It
+// matches more names than any disk does, which only asks more.
+export const foldName = name => String(name).normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
 
-// Is `path` (a repository path, or where a symbolic link points) one of the list, or in one of its folders?
-// By the names of its parts, case ignored; `..` and `.` parts say nothing.
+const folded = list => list.map(foldName);
+const FILES = folded(CONFIG_FILES), PREFIXES = folded(CONFIG_PREFIXES), DIRS = folded(CONFIG_DIRS);
+const UNDER = new Map(Object.entries(CONFIG_UNDER).map(([top, { files, dirs }]) => [foldName(top), { files: folded(files), dirs: folded(dirs) }]));
+
+// Is `path` (a repository path, or where a symbolic link points) one of the list, in one of its folders, or
+// a folder that holds some of it (`.github`, `.vscode`, `.claude`: a link or a submodule there replaces
+// them)? By the names of its parts, each folded (foldName()); `..` and `.` parts say nothing.
 export function isConfigPath(path) {
-  const parts = String(path).replace(/\\/g, "/").split("/").filter(p => p && p !== "." && p !== "..").map(p => p.toLowerCase());
-  const lower = list => list.map(n => n.toLowerCase());
-  const files = lower(CONFIG_FILES), dirs = lower(CONFIG_DIRS);
-  if (parts.length && files.includes(parts.at(-1))) return true;
+  const parts = String(path).replace(/\\/g, "/").split("/").filter(p => p && p !== "." && p !== "..").map(foldName);
+  if (!parts.length) return false;
+  const last = parts.at(-1);
+  if (FILES.includes(last) || PREFIXES.some(p => last.startsWith(p)) || UNDER.has(last)) return true;
   return parts.some((p, k) => {
-    if (dirs.includes(p)) return true;
-    const under = CONFIG_UNDER[p], next = parts[k + 1];
-    return !!under && next !== undefined && (lower(under.dirs).includes(next) || (k + 2 === parts.length && lower(under.files).includes(next)));
+    if (DIRS.includes(p) || PREFIXES.some(x => p.startsWith(x))) return true;
+    const under = UNDER.get(p), next = parts[k + 1];
+    return !!under && next !== undefined && (under.dirs.includes(next) || (k + 2 === parts.length && under.files.includes(next)));
   });
 }
 
-// What `git ls-tree -r -z <commit>` says, for the launch guard: its symbolic links (mode 120000) and
-// submodules (160000), as [{ mode, oid, path }].
+// NUL-separated paths, as `git diff --name-only -z` lists them.
+export const pathsOf = out => out.split("\0").filter(Boolean);
+
+// What `git show <blob>…` says for symbolic links (`links`, with their sizes in bytes from `ls-tree -l`): the
+// blobs one after another, nothing between them. Cut by those sizes into a Map of path → where it points.
+// An answer of another length, or not text, gives an empty Map: no target is read, and each asks.
+export function targetsOf(out, links) {
+  const bytes = new TextEncoder().encode(out), found = new Map();
+  if (bytes.length !== links.reduce((n, l) => n + l.size, 0)) return found;
+  const text = new TextDecoder("utf-8", { fatal: true });
+  let at = 0;
+  for (const l of links) {
+    try { found.set(l.path, text.decode(bytes.slice(at, at + l.size))); } catch { found.delete(l.path); }
+    at += l.size;
+  }
+  return found;
+}
+
+// What `git ls-tree -r -l -z <commit>` says, for the launch guard: its symbolic links (mode 120000) and
+// submodules (160000), as [{ mode, oid, size, path }] (a submodule has no size).
 export function linksOf(listing) {
   return listing.split("\0").filter(Boolean).flatMap(entry => {
-    const m = /^(120000|160000) \w+ ([0-9a-f]+)\t(.*)$/s.exec(entry);
-    return m ? [{ mode: m[1], oid: m[2], path: m[3] }] : [];
+    const m = /^(120000|160000) \w+ ([0-9a-f]+) +(\d+|-)\t(.*)$/s.exec(entry);
+    return m ? [{ mode: m[1], oid: m[2], size: m[3] === "-" ? null : Number(m[3]), path: m[4] }] : [];
   });
 }
 

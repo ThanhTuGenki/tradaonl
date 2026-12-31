@@ -75,7 +75,7 @@ repository(owner:$owner,name:$name){nameWithOwner defaultBranchRef{name}
 pullRequests(first:100,states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount
 nodes{number title url body createdAt updatedAt
 author{login} authorAssociation isDraft
-headRefName headRefOid baseRefName isCrossRepository headRepository{name owner{login}}
+headRefName baseRefName isCrossRepository headRepository{name owner{login}}
 additions deletions changedFiles reviewDecision mergeable
 comments{totalCount}
 reviewRequests(first:20){nodes{requestedReviewer{__typename ... on User{login} ... on Bot{login} ... on Mannequin{login} ... on Team{combinedSlug}}}}

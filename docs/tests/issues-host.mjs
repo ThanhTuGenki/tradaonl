@@ -88,7 +88,7 @@ export const node = (number, { title = `t${number}`, names = [], ...more } = {})
 // A pull request as GitHub answers it, in `me/a` and by a member unless said otherwise: its branch is `b<number>`.
 export const pr = (number, { title = `p${number}`, ...more } = {}) => ({ number, title, url: `https://github.com/me/a/pull/${number}`, body: "",
   createdAt: "2026-01-01", updatedAt: `2026-01-01T00:00:${String(number % 60).padStart(2, "0")}Z`, author: { login: "dev" }, authorAssociation: "MEMBER", isDraft: false,
-  headRefName: `b${number}`, headRefOid: `oid${number}`, baseRefName: "main", isCrossRepository: false, headRepository: { name: "a", owner: { login: "me" } },
+  headRefName: `b${number}`, baseRefName: "main", isCrossRepository: false, headRepository: { name: "a", owner: { login: "me" } },
   additions: 3, deletions: 1, changedFiles: 1, reviewDecision: null, mergeable: "MERGEABLE", comments: { totalCount: 0 },
   reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, statusCheckRollup: null, closingIssuesReferences: { nodes: [] }, ...more });
 
@@ -105,7 +105,7 @@ export async function open({ kept = {}, ...state } = {}) {
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
     asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux",
     pulls: [], pullsTotal: null, viewer: "me", reviewing: [], branches: [], gitFails: null,
-    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null, trees: {}, blobs: {}, realGit: null }, state);
+    upstreams: {}, refOids: {}, remoteList: null, commitsOf: { "refs/remotes/origin/HEAD": "def0001", HEAD: "c0ffee0" }, configDiff: {}, ownEdits: [], diffs: [], gitBroken: null, trees: {}, blobs: {}, realGit: null, ownChanges: {}, remoteHead: null, lsRemotes: [] }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
     // What a machine's system says it is: `app.uname`, or no such program when that is null.
@@ -116,24 +116,33 @@ export async function open({ kept = {}, ...state } = {}) {
     // configuration paths a branch at b changed since it left a (`git diff a...b`; `app.diffs` lists the
     // pairs asked), and `app.ownEdits` those changed and not committed. `app.trees[commit]`: the symbolic
     // links and submodules at a commit, as `git ls-tree -r -z` lists them, and `app.blobs[oid]` where a link
-    // points. `app.gitBroken` names a git command that fails. `app.realGit(args)`, when set, answers the
+    // points (read with `git show`). `app.gitBroken` names a git command that fails. `app.realGit(args)`, when set, answers the
     // guard's git commands from a real repository instead.
     const fail = stderr => ({ code: 128, stdout: "", stderr });
     if (cmd === "git" && app.gitBroken === args[0]) return fail(`fatal: ${args[0]} broke`);
-    const guard = ["diff", "ls-tree", "cat-file"].includes(args[0]) || (args[0] === "rev-parse" && args[1] === "--verify") || args[0] === "remote";
+    // `app.remoteHead`: the default branch `git ls-remote --symref` names, or it fails when null.
+    if (args[0] === "ls-remote") { app.lsRemotes.push(args.at(-2)); return app.remoteHead ? { code: 0, stdout: `ref: refs/heads/${app.remoteHead}\tHEAD\nabc\tHEAD\n`, stderr: "" } : fail("fatal: unable to access"); }
+    const guard = ["diff", "ls-tree", "show"].includes(args[0]) || (args[0] === "rev-parse" && args[1] === "--verify") || args[0] === "remote";
     if (cmd === "git" && app.realGit && guard) return app.realGit(args);
-    if (args[0] === "ls-tree") return { code: 0, stdout: app.trees[args.at(-1)] ?? "", stderr: "" };
-    if (args[0] === "cat-file") return app.blobs[args.at(-1)] !== undefined ? { code: 0, stdout: app.blobs[args.at(-1)], stderr: "" } : fail("fatal: Not a valid object name");
+    // `ls-tree -l` adds each blob's size: that of `app.blobs[oid]`, else 4.
+    if (args[0] === "ls-tree") return { code: 0, stdout: (app.trees[args.at(-1)] ?? "").split("\0").filter(Boolean).map(e => {
+      const [head, path] = e.split("\t"), [mode, type, oid] = head.split(" ");
+      return `${mode} ${type} ${oid} ${type === "commit" ? "-" : new TextEncoder().encode(app.blobs[oid] ?? "1234").length}\t${path}\0`;
+    }).join(""), stderr: "" };
+    if (args[0] === "show") return { code: 0, stdout: args.slice(2).map(oid => app.blobs[oid] ?? "").join(""), stderr: "" };
     if (args[0] === "rev-parse" && args[1] === "--verify") {
       const ref = args[3].replace(/\^\{commit\}$/, ""), oid = app.commitsOf[ref] ?? (ref.startsWith("refs/heads/") ? `oid-${ref.slice(11)}` : null);
       return oid ? { code: 0, stdout: `${oid}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "" };
     }
+    // Every path git lists (`-z`, no pathspec): `app.configDiff["<a> <b>"]` between two commits, of which the
+    // branch at b changed itself (`a...b`) `app.ownChanges["<a> <b>"]`, all of them unless it says otherwise.
     if (args[0] === "diff" && args.includes("--name-only")) {
-      const at = args.indexOf("--"), revs = args.slice(4, at);
-      if (revs.length === 1 && !revs[0].includes("...")) return { code: 0, stdout: app.ownEdits.map(p => `${p}\n`).join(""), stderr: "" };
-      const pair = revs.join(" ").replace("...", " ");
+      const revs = args.slice(5), z = list => ({ code: 0, stdout: list.map(p => `${p}\0`).join(""), stderr: "" });
+      if (revs.length === 1 && !revs[0].includes("...")) return z(app.ownEdits);
+      if (revs.length === 1) { const pair = revs[0].replace("...", " "); return z(app.ownChanges[pair] ?? app.configDiff[pair] ?? []); }
+      const pair = revs.join(" ");
       app.diffs.push(pair);
-      return { code: 0, stdout: (app.configDiff[pair] ?? []).map(p => `${p}\n`).join(""), stderr: "" };
+      return z(app.configDiff[pair] ?? []);
     }
     if (args[0] === "rev-parse" && args[1] === "--abbrev-ref" && args[2].endsWith("@{upstream}")) {
       const up = app.upstreams[args[2].replace("@{upstream}", "")];

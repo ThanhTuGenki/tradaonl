@@ -27,7 +27,7 @@ import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoNa
 import { fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, createLabel, addPriority, tidyBody, branchFor, startArgs, START_TEXT,
   inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
-import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, freeBranch, AGENT_CONFIG, COVERED_AGENTS, isConfigPath, linksOf } from "./pulls.js";
+import { fetchPulls, groupedPulls, searchPulls, forPullAgent, promptKind, worktreeFor, remoteFor, checkoutSteps, failing, freeBranch, COVERED_AGENTS, isConfigPath, linksOf, pathsOf, targetsOf } from "./pulls.js";
 import Menu, { token, waiting, take } from "./menu.js";
 import * as C from "./controls.js";
 
@@ -211,6 +211,8 @@ export default class Issues extends View {
     // `configAsk`: a launch whose agent configuration differs from the default branch, waiting for Start
     // anyway ({ number, pull, text, found }: configCheck(), configQuestion()).
     this.configAsk = null;
+    // The default branch each remote named when asked (`git ls-remote --symref`), for this session (configCheck()).
+    this.remoteHeads = new Map();
     for (const [from, { login }] of this.cache) {
       if (!login) continue;
       const [on, repo] = JSON.parse(from);
@@ -1224,65 +1226,94 @@ export default class Issues extends View {
 
   // The launch guard, the last step before every agent this panel starts, for an issue or a pull request,
   // in a tab or a worktree. An agent loads the agent configuration of the checkout it starts in
-  // (`AGENT_CONFIG`: instructions, hooks, settings, MCP servers), and a branch can change it. So the
+  // (isConfigPath(): instructions, hooks, settings, MCP servers), and a branch can change it. So the
   // committed configuration at `ref`, what the agent really starts on (HEAD of the launch folder for a tab,
-  // the worktree's branch for a worktree), is compared with the repository's default branch:
-  // `refs/remotes/<remote>/HEAD`, the remote being the one whose address is the repository (`remoteFor`), or
-  // else the default branch GitHub named when the pull requests were read. In a tab the tracked files the
-  // owner changed and didn't commit are listed too, as theirs: they ask nothing, and untracked ones are
-  // ignored. null when nothing differs. Else what the question shows: { paths, own, from, to, why, key }, also
-  // when a git command fails or the default branch is unknown (`why`). Only the configuration is compared:
-  // other code of the branch (scripts an agent may run) is not, nor is an agent started by hand.
+  // the worktree's branch for a worktree), is compared with the tip of the repository's default branch:
+  // `refs/remotes/<remote>/HEAD`, the remote being the one whose address is the repository (`remoteFor`),
+  // else the default branch GitHub named when the pull requests were read, else the one the remote names.
+  // In a tab the tracked files the owner changed and didn't commit are listed too, as theirs: they ask
+  // nothing, and untracked ones are ignored. Links and submodules that are configuration, or point there,
+  // ask, and so does an agent the list doesn't cover. null when nothing asks. Else what the question shows:
+  // { paths, changed, older, own, links, from, base, to, why, key }, also when a git command fails or the
+  // default branch is unknown (`why`). Only the configuration is compared: other code of the branch
+  // (scripts a hook runs, files an instruction imports) is not, nor is an agent started by hand.
   async configCheck(repo, root, on, ref, tab, agent) {
     const git = async args => {
       try { return await exec("git", args, { cwd: root, on }); } catch (e) { return { code: -1, stdout: "", stderr: String(e?.message ?? e) }; }
     };
-    const lines = r => r.stdout.split("\n").map(l => l.trim()).filter(Boolean);
     const said = r => (r.stderr || r.stdout || "").trim().split("\n")[0];
+    const failed = (name, r) => `git ${name} failed${said(r) ? `: ${said(r)}` : ""}.`;
     // What the agent starts on, read first: every answer's key holds its commit, so Start anyway on a ref
     // that moved since asks again.
     const top = await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     const b = top.code === 0 ? top.stdout.trim() : null, to = b ? `${ref} (${b.slice(0, 7)})` : ref;
-    const asked = (why, more = {}) => ({ paths: [], own: [], links: [], from: null, to, ...more, why, key: JSON.stringify([why, more.from ?? null, b]) });
+    const asked = (why, more = {}) => ({ paths: [], changed: [], older: [], own: [], links: [], from: null, base: null, to, ...more, why, key: JSON.stringify([why, more.from ?? null, b]) });
     if (!b) return asked(`git couldn't read ${ref}${said(top) ? `: ${said(top)}` : ""}.`);
     const remotes = await git(["remote", "-v"]);
-    if (remotes.code !== 0) return asked(`git remote failed${said(remotes) ? `: ${said(remotes)}` : ""}.`);
+    if (remotes.code !== 0) return asked(failed("remote", remotes));
     const remote = remoteFor(repo, remotes.stdout);
     if (!remote) return asked(`No remote of this checkout is ${repoName(repo)}, so its default branch is unknown.`);
+    // The default branch: the remote's HEAD as fetched, else the one GitHub named with the pull requests,
+    // else the one the remote names (`git ls-remote --symref`, asked once a session).
+    const commit = name => git(["rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/${name}^{commit}`]);
+    let name = "HEAD", base = await commit(name);
     const named = this.pullCache.get(source(repo, on))?.defaultBranch;
-    let from = `${remote}/HEAD`, base = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/HEAD^{commit}`]);
-    if (base.code !== 0 && named) { from = `${remote}/${named}`; base = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/${from}^{commit}`]); }
-    if (base.code !== 0) return asked(`The default branch is unknown: there is no ${remote}/HEAD${named ? ` and no ${remote}/${named}` : ""} (\`git remote set-head ${remote} --auto\` sets it).`);
-    const a = base.stdout.trim(), shown = { from: `${from} (${a.slice(0, 7)})` };
-    // Three dots: what the branch itself changed since it left the default branch (their merge base). No
-    // merge base, and git fails: that asks too.
-    const diff = await git(["diff", "--name-only", "--no-renames", "--no-ext-diff", `${a}...${b}`, "--", ...AGENT_CONFIG]);
-    if (diff.code !== 0) return asked(`git diff failed${said(diff) ? `: ${said(diff)}` : ""}.`, shown);
+    if (base.code !== 0 && named) { name = named; base = await commit(name); }
+    if (base.code !== 0) {
+      const at = JSON.stringify([source(repo, on), root, remote]);
+      if (!this.remoteHeads.has(at)) {
+        const r = await git(["ls-remote", "--symref", remote, "HEAD"]);
+        this.remoteHeads.set(at, r.code === 0 ? /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(r.stdout)?.[1] ?? null : null);
+      }
+      const told = this.remoteHeads.get(at);
+      if (told && told !== named) { name = told; base = await commit(name); }
+    }
+    if (base.code !== 0) return asked(`The default branch is unknown: there is no ${remote}/HEAD${named ? ` or ${remote}/${named}` : ""}, and \`git ls-remote --symref ${remote} HEAD\` named none that is fetched (\`git remote set-head ${remote} --auto\` sets it).`);
+    const a = base.stdout.trim(), from = `${remote}/${name}`, shown = { from: `${from} (${a.slice(0, 7)})`, base: from };
+    // Two dots: the configuration at the default branch's tip against the one the agent gets, so a branch
+    // older than a change there (a hook removed) asks too. Three dots say which of those the branch changed
+    // itself. Every path is listed and matched here (isConfigPath()), not by git's case rules.
+    const diffOf = async revs => git(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", ...revs]);
+    const two = await diffOf([a, b]);
+    if (two.code !== 0) return asked(failed("diff", two), shown);
+    const paths = pathsOf(two.stdout).filter(isConfigPath);
+    let changed = [], why = null;
+    if (paths.length) {
+      const three = await diffOf([`${a}...${b}`]);
+      if (three.code !== 0) why = `git couldn't tell what this branch changed since it left ${from}${said(three) ? ` (${said(three)})` : ""}.`;
+      else { const own = new Set(pathsOf(three.stdout)); changed = paths.filter(p => own.has(p)); }
+    }
     let own = [];
     if (tab) {
-      const mine = await git(["diff", "--name-only", "--no-renames", "--no-ext-diff", "HEAD", "--", ...AGENT_CONFIG]);
-      if (mine.code !== 0) return asked(`git diff failed${said(mine) ? `: ${said(mine)}` : ""}.`, shown);
-      own = lines(mine);
+      const mine = await diffOf(["HEAD"]);
+      if (mine.code !== 0) return asked(failed("diff", mine), shown);
+      own = pathsOf(mine.stdout).filter(isConfigPath);
     }
-    // Symbolic links and submodules at the commit that are configuration, or (a link) point into it:
-    // what they lead to is not in the comparison.
-    const tree = await git(["ls-tree", "-r", "-z", b]);
-    if (tree.code !== 0) return asked(`git ls-tree failed${said(tree) ? `: ${said(tree)}` : ""}.`, shown);
-    const found = linksOf(tree.stdout), links = [];
-    if (found.filter(l => l.mode === "120000" && !isConfigPath(l.path)).length > MAX_LINKS) return asked(`This commit has more than ${MAX_LINKS} symbolic links, too many to read where each points.`, shown);
-    for (const l of found) {
-      const kind = l.mode === "160000" ? "submodule" : "symbolic link";
-      if (isConfigPath(l.path)) { links.push(`${l.path} (${kind})`); continue; }
-      if (l.mode !== "120000") continue;
-      const target = await git(["cat-file", "blob", l.oid]);
-      if (target.code !== 0) return asked(`git cat-file failed${said(target) ? `: ${said(target)}` : ""}.`, shown);
-      if (isConfigPath(target.stdout.trim())) links.push(`${l.path} → ${target.stdout.trim()} (${kind})`);
+    // Symbolic links and submodules at the commit that are configuration or a folder of it, or (a link)
+    // point there: what they lead to is not in the comparison. The links' targets are read in one go, cut
+    // by the sizes `ls-tree -l` gives (`targetsOf`).
+    const tree = await git(["ls-tree", "-r", "-l", "-z", b]);
+    if (tree.code !== 0) return asked(failed("ls-tree", tree), shown);
+    const entries = linksOf(tree.stdout), links = [];
+    const kind = l => l.mode === "160000" ? "submodule" : "symbolic link";
+    for (const l of entries) if (isConfigPath(l.path)) links.push(`${l.path} (${kind(l)})`);
+    const elsewhere = entries.filter(l => l.mode === "120000" && !isConfigPath(l.path));
+    if (elsewhere.length > MAX_LINKS) return asked(`This commit has more than ${MAX_LINKS} symbolic links, too many to read where each points.`, shown);
+    if (elsewhere.length) {
+      const read = await git(["show", "--no-textconv", ...elsewhere.map(l => l.oid)]);
+      if (read.code !== 0) return asked(failed("show", read), shown);
+      const targets = targetsOf(read.stdout, elsewhere);
+      for (const l of elsewhere) {
+        const target = targets.get(l.path);
+        if (target === undefined || isConfigPath(target)) links.push(`${l.path} → ${target ?? "(not read)"} (${kind(l)})`);
+      }
     }
     // An agent whose configuration the list doesn't cover asks whatever the rest says.
-    const why = COVERED_AGENTS.has(agent?.key) ? null : `${agent?.name ?? agent?.key ?? "This agent"} is not one whose configuration files the panel knows, so it can't tell what it would load.`;
-    const paths = lines(diff);
+    const unknown = COVERED_AGENTS.has(agent?.key) ? null : `${agent?.name ?? agent?.key ?? "This agent"} is not one whose configuration files the panel knows, so it can't tell what it would load.`;
+    why = [why, unknown].filter(Boolean).join(" ") || null;
     if (!paths.length && !links.length && !why) return null;
-    return { paths, own, links, ...shown, to, why, key: JSON.stringify([a, b, paths, links, why]) };
+    const older = paths.filter(p => !changed.includes(p));
+    return { paths, changed, older, own, links, ...shown, to, why, key: JSON.stringify([a, b, paths, links, why]) };
   }
 
   // A new worktree's branch for an issue that no local branch has yet (`freeBranch`).
@@ -1369,22 +1400,23 @@ export default class Issues extends View {
   // Before checking out an outsider's branch: what is in it applies to whatever runs in that folder.
   // The launch guard's question (`configAsk`): what differs, what was compared, and Start anyway. Plain text.
   configQuestion(i, t) {
-    const { paths, own, links = [], from, to, why } = this.configAsk.found, most = 20;
+    const { paths, changed = [], older = [], own, links = [], from, base, to, why } = this.configAsk.found, most = 20;
     const listed = list => list.slice(0, most).join("\n") + (list.length > most ? `\n… and ${list.length - most} more` : "");
     const box = (id, list) => v_flex().id(id).max_h(160).overflow_y_scroll().p(6).rounded(5).border_1().border_color(t.border).text_size(11).text_color(t.muted)
       .child(div().whitespace_normal().child(listed(list)));
-    const compared = from ? ` (${from} … ${to})` : "";
-    const lines = [
-      ...(why ? [`${why}${!paths.length && !links.length ? ` An agent started there will load its agent instructions, hooks and MCP servers unchecked.` : ""}`] : []),
-      ...(paths.length ? [`The agent configuration differs from the default branch${compared}, in what this branch changed. An agent started there will load these instructions, hooks and MCP servers:`] : []),
-    ];
+    const say = text => div().whitespace_normal().child(text);
+    // By cause: what this branch changed itself, and what differs because the default branch moved on.
+    const unread = changed.length + older.length < paths.length ? paths.filter(p => !changed.includes(p) && !older.includes(p)) : [];
     return v_flex().id(`config-ask-${i.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.blocked).bg(t.background).text_size(11.5)
-      .children(lines.map(line => div().whitespace_normal().child(line)))
-      .when(paths.length > 0, el => el.child(box(`config-paths-${i.number}`, paths)))
-      .when(links.length > 0, el => el.child(div().whitespace_normal().child("Symbolic links or submodules that are agent configuration, or point into it, which the comparison doesn't follow:"))
+      .when(!!why, el => el.child(say(`${why}${!paths.length && !links.length ? " An agent started there will load its agent instructions, hooks and MCP servers unchecked." : ""}`)))
+      .when(paths.length > 0, el => el.child(say(`The agent configuration an agent started there would load differs from ${from} (${from} … ${to}): its instructions, hooks and MCP servers.`)))
+      .when(changed.length > 0, el => el.child(say("This branch changed:")).child(box(`config-changed-${i.number}`, changed)))
+      .when(older.length > 0, el => el.child(say(`This branch is older than ${base} for:`)).child(box(`config-older-${i.number}`, older)))
+      .when(unread.length > 0, el => el.child(box(`config-paths-${i.number}`, unread)))
+      .when(links.length > 0, el => el.child(say("Symbolic links or submodules that are agent configuration or its folder, or point there, which the comparison doesn't follow:"))
         .child(box(`config-links-${i.number}`, links)))
       .when(own.length > 0, el => el.child(div().whitespace_normal().text_color(t.muted).child(`Your own uncommitted changes, not counted: ${own.slice(0, most).join(", ")}${own.length > most ? ` and ${own.length - most} more` : ""}.`)))
-      .child(div().whitespace_normal().text_color(t.muted).child("Hooks and MCP servers can also run other files of the branch, such as scripts, which are not compared."))
+      .child(div().whitespace_normal().text_color(t.muted).child("Hooks, MCP servers and imports in instructions can also run or read other files of the branch, such as scripts, which are not compared."))
       .child(h_flex().gap(6)
         .child(this.button(t, `config-yes-${i.number}`, "Start anyway", cx => this.configAnyway(i, cx), { kind: "primary" }))
         .child(this.button(t, `config-no-${i.number}`, "Cancel", () => { this.configAsk = null; })));

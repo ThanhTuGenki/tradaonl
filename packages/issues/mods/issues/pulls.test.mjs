@@ -173,7 +173,7 @@ test("the Pull requests tab writes nothing to GitHub: its read is one GraphQL qu
   assert.doesNotMatch(source("main.js"), /exec\("gh"|"-X"|mutation|--method|"push"|"pr", "(merge|review|comment|edit|close|ready)"/);
   // The git commands of a worktree: a fetch, a new local branch, and reads.
   const git = [...source("main.js").matchAll(/(?:exec\("git", |git\()\["([a-z-]+)"/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(git)].sort(), ["cat-file", "diff", "for-each-ref", "ls-tree", "remote", "rev-parse", "show-ref"]);
+  assert.deepEqual([...new Set(git)].sort(), ["diff", "for-each-ref", "ls-remote", "ls-tree", "remote", "rev-parse", "show", "show-ref"]);
   assert.deepEqual([...source("pulls.js").matchAll(/\[\["?([a-z]+)"?, |\["(branch)", "--track"/g)].map(m => m[1] ?? m[2]), ["fetch", "branch"]);
 });
 
@@ -510,27 +510,29 @@ test("the launch guard: an unchanged agent configuration starts at once, a chang
   const issue = p.panel.issues[0], start = async () => { p.panel.begin(issue, p.cx); await settle(); return startedOf(); };
   const ask = () => p.panel.configAsk;
   assert.deepEqual(await start(), ["#3 t3"]);
-  assert.deepEqual(app.diffs.splice(0), [DIFF], "the default branch's commit against HEAD's");
-  const diff = app.calls.find(c => c[0] === "diff" && c[4] === "def0001...c0ffee0");
-  assert.ok(diff, "three dots: what the branch changed since it left the default branch");
-  assert.deepEqual(diff.slice(diff.indexOf("--") + 1), pulls.AGENT_CONFIG);
-  const files = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".mcp.json", "opencode.json", "opencode.jsonc", ".cursorrules", ".windsurfrules", ".aider.conf.yml",
-    ".github/copilot-instructions.md", ".vscode/mcp.json"];
-  const dirs = [".claude", ".codex", ".cursor", ".gemini", ".opencode", ".agents", ".vibe", ".windsurf", ".amazonq", ".kiro", ".roo", ".junie", ".continue", ".clinerules",
-    ".github/instructions", ".github/agents", ".github/hooks"];
-  assert.deepEqual([...pulls.AGENT_CONFIG].sort(), [...files, ...dirs.flatMap(d => [d, `${d}/**`])].map(p => `:(glob,icase)**/${p}`).sort(), "a folder as an entry too: a link or a submodule in its place");
-  // Each kind of change asks, and nothing starts.
-  for (const path of ["CLAUDE.md", ".claude/settings.json", ".mcp.json", "packages/x/AGENTS.md"]) {
-    app.configDiff[DIFF] = [path];
+  assert.deepEqual(app.diffs.splice(0), [DIFF], "two dots: the default branch's tip against HEAD");
+  const diff = app.calls.find(c => c[0] === "diff" && c[5] === "def0001");
+  assert.deepEqual(diff.slice(1), ["--name-only", "-z", "--no-renames", "--no-ext-diff", "def0001", "c0ffee0"], "every path, matched by the panel: no pathspec");
+  // Each kind of change asks, and nothing starts. Paths that aren't configuration don't.
+  for (const path of ["CLAUDE.md", ".claude/settings.json", ".mcp.json", "packages/x/AGENTS.md", ".github/skills/s.md", ".roorules-code", ".env", "ＣＬＡＵＤＥ.md"]) {
+    app.configDiff[DIFF] = ["README.md", path];
     assert.deepEqual(await start(), [], path);
     assert.deepEqual([ask().number, ask().found.paths, ask().found.from, ask().found.to, p.panel.expanded.has(3)], [3, [path], "origin/HEAD (def0001)", "HEAD (c0ffee0)", true]);
   }
-  // What the card says: the comparison, at most 20 paths, and what an agent would load.
+  // Worded by cause: what this branch changed, and what differs because the default branch moved on.
+  app.configDiff[DIFF] = ["CLAUDE.md", ".claude/hooks/check.sh"]; app.ownChanges[DIFF] = ["CLAUDE.md"];
+  await start();
+  assert.deepEqual([ask().found.changed, ask().found.older], [["CLAUDE.md"], [".claude/hooks/check.sh"]]);
+  app.texts = []; await p.draw();
+  let said = app.texts.join("\n"); app.texts = null;
+  for (const text of ["This branch changed:", "This branch is older than origin/HEAD for:", "CLAUDE.md", ".claude/hooks/check.sh"]) assert.ok(said.includes(text), text);
+  app.ownChanges = {};
+  // What the card says: the comparison, at most 20 paths a list, and what an agent would load.
   app.configDiff[DIFF] = Array.from({ length: 25 }, (_, k) => `d${k}/AGENTS.md`);
   await start();
   app.texts = []; await p.draw();
-  const said = app.texts.join("\n"); app.texts = null;
-  for (const text of ["origin/HEAD (def0001) … HEAD (c0ffee0)", "will load these instructions, hooks and MCP servers", "d19/AGENTS.md", "… and 5 more", "Start anyway"]) assert.ok(said.includes(text), text);
+  said = app.texts.join("\n"); app.texts = null;
+  for (const text of ["origin/HEAD (def0001) … HEAD (c0ffee0)", "its instructions, hooks and MCP servers", "d19/AGENTS.md", "… and 5 more", "Start anyway", "imports in instructions"]) assert.ok(said.includes(text), text);
   assert.ok(!said.includes("d20/AGENTS.md"));
   // Start anyway goes on, with the finding it showed.
   p.panel.configAnyway(issue, p.cx); await settle();
@@ -563,10 +565,10 @@ test("the launch guard asks when it can't compare, and finds the default branch 
   app.commitsOf = { HEAD: "c0ffee0", "refs/remotes/origin/trunk": "def0002" };
   assert.deepEqual(await start(), ["#3 t3"]);
   assert.deepEqual(app.diffs.splice(0), ["def0002 c0ffee0"]);
-  // Neither: it asks, and Start anyway still goes on.
+  // Neither, and the remote doesn't say: it asks, and Start anyway still goes on.
   app.commitsOf = { HEAD: "c0ffee0" };
   assert.deepEqual(await start(), []);
-  assert.equal(why(), "The default branch is unknown: there is no origin/HEAD and no origin/trunk (`git remote set-head origin --auto` sets it).");
+  assert.equal(why(), "The default branch is unknown: there is no origin/HEAD or origin/trunk, and `git ls-remote --symref origin HEAD` named none that is fetched (`git remote set-head origin --auto` sets it).");
   p.panel.configAnyway(issue, p.cx); await settle();
   assert.deepEqual(startedOf(), ["#3 t3"]);
   // A git command that fails asks.
@@ -626,28 +628,50 @@ test("Start anyway reads the launched commit again: one that moved since the que
 });
 
 test("agents whose configuration the list doesn't cover ask; links and submodules into the configuration ask", async () => {
-  assert.ok(["claude", "codex", "gemini", "opencode", "copilot"].every(k => pulls.COVERED_AGENTS.has(k)));
-  assert.ok(!pulls.COVERED_AGENTS.has("agy"));
-  for (const path of ["CLAUDE.md", "docs/AGENTS.override.md", "x/.claude/hooks/a.sh", ".claude", ".github/hooks/h.json", ".github/instructions", ".vscode/mcp.json", "a/.CLINERULES", "../.kiro/steering/x.md"]) {
+  assert.deepEqual([...pulls.COVERED_AGENTS].sort(), ["amazonq", "claude", "cline", "codex", "cursor", "gemini", "junie", "kiro", "opencode", "q", "windsurf"]);
+  for (const path of ["CLAUDE.md", "docs/AGENTS.override.md", "AmazonQ.md", "x/.claude/hooks/a.sh", ".claude", ".github", "a/.VSCODE", ".github/hooks/h.json", ".github/instructions",
+    ".github/skills/s/SKILL.md", ".github/copilot", ".github/prompts/p.md", ".vscode/mcp.json", "a/.CLINERULES", "../.kiro/steering/x.md", ".roomodes", ".roorules-code", ".continuerules",
+    ".aider.model.settings.yml", ".aider.model.metadata.json", ".env", "evil/../.github"]) {
     assert.ok(pulls.isConfigPath(path), path);
   }
-  for (const path of ["README.md", ".github/workflows/ci.yml", ".github/copilot-instructions.md/x", ".vscode/settings.json", "src/claude.ts", "agents/x.md"]) {
+  // Names a disk that ignores case may read as one of them: compatibility forms, long s, dotless and dotted i.
+  for (const path of ["ＣＬＡＵＤＥ.md", ".github/ſkills/x.md", ".kİro/x", ".gıthub/hooks/h.json", "AGENTS.MD"]) assert.ok(pulls.isConfigPath(path), path);
+  for (const path of ["README.md", ".github/workflows/ci.yml", ".github/copilot-instructions.md/x", ".vscode/settings.json", "src/claude.ts", "agents/x.md", ".envrc", "evil"]) {
     assert.ok(!pulls.isConfigPath(path), path);
   }
   const p = await open({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })] });
   const issue = p.panel.issues[0], start = async () => { p.panel.begin(issue, p.cx); await settle(); return startedOf(); };
-  app.trees.c0ffee0 = ["100644 blob aaa\tREADME.md", "120000 blob b01\tdocs/link", "120000 blob b02\ttools/settings", "160000 commit c03\tvendor/lib"].map(e => `${e}\0`).join("");
-  app.blobs = { b01: "../README.md", b02: "../.claude/settings.json" };
+  
+  app.trees.c0ffee0 = ["100644 blob aaa\tREADME.md", "120000 blob b01\tdocs/link", "120000 blob b02\ttools/settings", "120000 blob b04\ttools/top", "160000 commit c03\tvendor/lib"].map(e => `${e}\0`).join("");
+  app.blobs = { b01: "../README.md", b02: "../.claude/settings.json", b04: "../.github" };
+  app.calls = [];
   assert.deepEqual(await start(), []);
-  assert.deepEqual([p.panel.configAsk.found.paths, p.panel.configAsk.found.links], [[], ["tools/settings → ../.claude/settings.json (symbolic link)"]]);
-  app.trees.c0ffee0 = "160000 commit c03\t.codex\0";
-  assert.deepEqual(await start(), []);
-  assert.deepEqual(p.panel.configAsk.found.links, [".codex (submodule)"]);
+  assert.deepEqual([p.panel.configAsk.found.paths, p.panel.configAsk.found.links], [[], ["tools/settings → ../.claude/settings.json (symbolic link)", "tools/top → ../.github (symbolic link)"]]);
+  assert.equal(app.calls.filter(c => c[0] === "show").length, 1, "the three links' targets in one read");
+  for (const [entry, link] of [["160000 commit c03\t.codex", ".codex (submodule)"], ["120000 blob b05\t.github", ".github (symbolic link)"], ["160000 commit c03\t.vscode", ".vscode (submodule)"]]) {
+    app.trees.c0ffee0 = `${entry}\0`;
+    assert.deepEqual(await start(), [], entry);
+    assert.deepEqual(p.panel.configAsk.found.links, [link]);
+  }
   app.trees.c0ffee0 = "120000 blob b01\tdocs/link\x00160000 commit c03\tvendor/lib\0";
   assert.deepEqual(await start(), ["#3 t3"], "a link and a submodule elsewhere");
-  app.gitBroken = "cat-file";
+  // A link whose target isn't read asks.
+  app.trees.c0ffee0 = "120000 blob b09\tdocs/gone\0";
   assert.deepEqual(await start(), []);
-  assert.match(p.panel.configAsk.found.why, /^git cat-file failed/);
+  assert.deepEqual(p.panel.configAsk.found.links, ["docs/gone → (not read) (symbolic link)"]);
+  app.gitBroken = "show";
+  assert.deepEqual(await start(), []);
+  assert.match(p.panel.configAsk.found.why, /^git show failed/);
+
+});
+
+test("without the remote's HEAD or a read of the pull requests, the remote names the default branch, once a session", async () => {
+  const p = await open({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })], remoteHead: "trunk" });
+  const issue = p.panel.issues[0], start = async () => { p.panel.begin(issue, p.cx); await settle(); return startedOf(); };
+  app.commitsOf = { HEAD: "c0ffee0", "refs/remotes/origin/trunk": "def0002" };
+  assert.deepEqual(await start(), ["#3 t3"]);
+  assert.deepEqual(await start(), ["#3 t3"]);
+  assert.deepEqual([app.diffs.splice(0), app.lsRemotes], [["def0002 c0ffee0", "def0002 c0ffee0"], ["origin"]]);
 });
 
 // A real repository in a folder of its own, with git's own variables and the person's settings left out.
@@ -662,40 +686,56 @@ function scratch() {
   return { dir, git, write, run };
 }
 
-test("the launch guard on a real repository: what a branch changed since it left the default branch, its links and submodules", async () => {
+test("the launch guard on a real repository: changes against the default branch's tip, by cause, and links into the configuration", async () => {
   const r = scratch(), git = (...args) => r.git(args);
   const publish = () => { git("update-ref", "refs/remotes/origin/main", "main"); git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"); };
-  r.write("CLAUDE.md", "one\n"); r.write("README.md", "r\n");
+  // Puts `text` at `path` in the index as a blob of `mode` (a link's text is where it points), outside the disk.
+  const put = (mode, path, text) => git("update-index", "--add", "--cacheinfo", `${mode},${r.git(["hash-object", "-w", "--stdin"], text)},${path}`);
+  r.write("CLAUDE.md", "one\n"); r.write("README.md", "r\n"); r.write(".claude/hooks/guard.sh", "check\n"); r.write(".github/workflows/ci.yml", "ci\n");
   git("add", "-A"); git("commit", "-qm", "one");
   git("remote", "add", "origin", "https://github.com/me/a.git");
   git("branch", "old");
-  r.write("CLAUDE.md", "two\n"); git("commit", "-qam", "the default branch changes its instructions");
+  // The default branch changes its instructions and removes a hook since.
+  r.write("CLAUDE.md", "two\n"); git("rm", "-q", ".claude/hooks/guard.sh"); git("commit", "-qam", "the default branch moves on");
   publish();
   const p = await open({ kept: { start: claude }, issues: [node(3, { authorAssociation: "MEMBER" })], realGit: r.run });
   const issue = p.panel.issues[0], start = async () => { p.panel.begin(issue, p.cx); await settle(); return startedOf(); };
   const found = () => p.panel.configAsk?.found;
   assert.deepEqual(await start(), ["#3 t3"], "on the default branch");
-  // A branch older than that change: it changed nothing itself.
+  // A branch older than that: it asks, as older, for what it didn't change itself.
   git("checkout", "-q", "old");
-  assert.deepEqual(await start(), ["#3 t3"]);
-  // A branch that changes AGENTS.md, then merges the default branch: still its own change.
+  assert.deepEqual(await start(), []);
+  assert.deepEqual([found().changed, found().older], [[], [".claude/hooks/guard.sh", "CLAUDE.md"]]);
+  // A branch that changes AGENTS.md, then merges the default branch: its own change.
   git("checkout", "-q", "-b", "feat");
   r.write("sub/AGENTS.md", "mine\n"); git("add", "sub/AGENTS.md"); git("commit", "-qm", "agents");
   git("merge", "-q", "--no-edit", "main");
   assert.deepEqual(await start(), []);
-  assert.deepEqual(found().paths, ["sub/AGENTS.md"]);
-  // A symbolic link into the configuration, and a submodule in place of a configuration folder.
-  git("checkout", "-q", "-b", "links", "main");
-  const target = r.git(["hash-object", "-w", "--stdin"], ".claude/settings.json");
-  git("update-index", "--add", "--cacheinfo", `120000,${target},tools/settings`);
-  git("update-index", "--add", "--cacheinfo", `160000,${r.git(["rev-parse", "main"])},.codex`);
-  git("commit", "-qm", "links");
+  assert.deepEqual([found().changed, found().older], [["sub/AGENTS.md"], []]);
+  // A name that only a fold makes CLAUDE.md.
+  git("checkout", "-q", "-b", "wide", "main");
+  put("100644", "ＣＬＡＵＤＥ.md", "wide\n"); git("commit", "-qm", "wide");
   assert.deepEqual(await start(), []);
-  assert.deepEqual([found().paths, found().links], [[".codex"], [".codex (submodule)", "tools/settings → .claude/settings.json (symbolic link)"]]);
-  // No merge base with the default branch: it asks.
+  assert.deepEqual(found().changed, ["ＣＬＡＵＤＥ.md"]);
+  // `.github -> evil/` (Copilot's instructions and hooks there), `.vscode -> v`, a link into .claude, a submodule.
+  for (const [what, make, link] of [
+    [".github", () => { git("rm", "-rq", "--cached", ".github"); put("120000", ".github", "evil/"); }, ".github (symbolic link)"],
+    [".vscode", () => put("120000", ".vscode", "v"), ".vscode (symbolic link)"],
+    ["into .claude", () => put("120000", "tools/settings", ".claude/settings.json"), "tools/settings → .claude/settings.json (symbolic link)"],
+  ]) {
+    git("checkout", "-q", "-f", "main"); git("checkout", "-q", "-B", "links");
+    make(); git("commit", "-qm", what);
+    assert.deepEqual(await start(), [], what);
+    assert.ok(found().links.includes(link), `${what}: ${found().links}`);
+  }
+  git("checkout", "-q", "-f", "main"); git("checkout", "-q", "-B", "links");
+  git("update-index", "--add", "--cacheinfo", `160000,${r.git(["rev-parse", "main"])},.codex`); git("commit", "-qm", "submodule");
+  assert.deepEqual(await start(), []);
+  assert.deepEqual([found().changed, found().links], [[".codex"], [".codex (submodule)"]]);
+  // No merge base with the default branch: it asks, and says it can't tell what the branch changed.
   git("checkout", "-q", "--orphan", "lone"); git("commit", "-qm", "alone");
   assert.deepEqual(await start(), []);
-  assert.match(found().why, /^git diff failed/);
+  assert.match(found().why, /^git couldn't tell what this branch changed since it left origin\/HEAD/);
 });
 
 test("a worktree's destination: an issue's branch name that is taken gets a number, a pull request's local branch must be its own", async () => {
